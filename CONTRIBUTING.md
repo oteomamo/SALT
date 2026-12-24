@@ -67,6 +67,7 @@ The table it wraps, for reference:
 |---|---|
 | `salt/chat/ingest.py`, `salt/chat/cli.py`, `salt/engine/session_trie.py` | `python scripts/chat_ingest_regression.py` and `python scripts/chat_theme_regression.py` |
 | `salt/engine/chat_text.py` (chat ingest cleaning) | `python scripts/chat_textclean_regression.py` |
+| The question of a message with a text beside it (`salt/chat/asked.py`) | `python scripts/chat_prompt_regression.py` |
 | Cross-turn coverage keys (`salt/engine/session_trie.py`, `salt/engine/celf.py`) | `python scripts/chat_keystab_regression.py` |
 | The near-duplicate gate (`--dedup-cos` paths) | `python scripts/chat_dedup_regression.py` |
 | The session cap (`--max-sentences` paths) | `python scripts/chat_evict_regression.py` |

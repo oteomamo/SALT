@@ -3,14 +3,14 @@
 # a memory exercise. Wraps the regression table in CONTRIBUTING.md.
 #
 # Usage:
-#   bash scripts/verify.sh chat      # ingest, themes, scope, turns, summary, when, gate, floor
+#   bash scripts/verify.sh chat      # ingest, themes, prompt, scope, turns, summary, when, gate, floor
 #   bash scripts/verify.sh all      # every CPU suite + eval smoke + docs
 #   SALT_ENV=salt-next bash scripts/verify.sh all    # the same, in another conda env
 #   SALT_PY=/path/to/python bash scripts/verify.sh all  # or under any interpreter
 #   SMOKE_BASE=runs/base bash scripts/verify.sh smoke   # compare with a reference run
 #
-# Areas: chat, engine, salt, dedup, keys, evict, incr, tail, text, scope, turns, summary, when,
-# gate, floor, agents, mcp, models, pdf, docs, smoke, vllm, serve, all. `all` covers everything that
+# Areas: chat, engine, salt, dedup, keys, evict, incr, tail, text, prompt, scope, turns, summary,
+# when, gate, floor, agents, mcp, models, pdf, docs, smoke, vllm, serve, all. `all` covers everything that
 # runs on CPU with no server (vllm and serve need a GPU or a running server, run
 # them explicitly).
 #
@@ -93,14 +93,15 @@ smoke_suite() {
 
 area_chat()   { run "chat ingest"     "${PY[@]}" scripts/chat_ingest_regression.py
                 run "chat themes"     "${PY[@]}" scripts/chat_theme_regression.py
-                area_scope; area_turns; area_summary; area_when; area_gate
-                area_floor; }
+                area_prompt; area_scope; area_turns; area_summary; area_when
+                area_gate; area_floor; }
 area_dedup()  { run "near-dup gate"   "${PY[@]}" scripts/chat_dedup_regression.py; }
 area_keys()   { run "coverage keys"   "${PY[@]}" scripts/chat_keystab_regression.py; }
 area_evict()  { run "session cap"     "${PY[@]}" scripts/chat_evict_regression.py; }
 area_incr()   { run "carried caches"  "${PY[@]}" scripts/chat_incremental_regression.py; }
 area_tail()   { run "tail exclusion"  "${PY[@]}" scripts/chat_tail_regression.py; }
 area_text()   { run "chat text"       "${PY[@]}" scripts/chat_textclean_regression.py; }
+area_prompt() { run "typed text"      "${PY[@]}" scripts/chat_prompt_regression.py; }
 area_scope()  { run "branch scope"    "${PY[@]}" scripts/chat_scope_regression.py; }
 area_turns()  { run "scripted turns"  "${PY[@]}" scripts/chat_turns_regression.py; }
 area_summary() { run "summary coverage" "${PY[@]}" scripts/chat_summary_regression.py; }
@@ -122,7 +123,7 @@ area_all()    { area_text; area_keys; area_chat; area_dedup; area_evict
                 area_salt; area_smoke; area_docs; }
 
 case "${1:-}" in
-  chat|engine|salt|dedup|keys|evict|incr|tail|text|scope|turns|summary|when|gate|floor|agents|mcp|models|pdf|docs|smoke|vllm|serve|all)
+  chat|engine|salt|dedup|keys|evict|incr|tail|text|prompt|scope|turns|summary|when|gate|floor|agents|mcp|models|pdf|docs|smoke|vllm|serve|all)
     "area_$1" ;;
   *)
     awk 'NR == 1 { next } !/^#/ { exit } { sub(/^# ?/, ""); print }' "$0"

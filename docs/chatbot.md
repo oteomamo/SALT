@@ -349,6 +349,22 @@ came out. The ledger carries the window's label and the rows held out
 on such turns. A scripted turn's `timestamp` is the moment of asking
 for its relative spans.
 
+## A question beside a long text
+
+A message can hold a question and a text that has little to do with it,
+an article or a log. Memory is then searched by meaning with both, and
+the question counts twice as much as the whole. It is known by its
+question mark, among the first or the last three lines of the message,
+and needs 40 words of other text beside it. A single line is parted from
+250 words on, by its sentences. A question that says nothing without the
+text, such as `Why does this fail?` or `What do you think?`, is searched
+together with it like any shorter message. The keywords of the whole
+message count either way.
+
+The time a turn searches is read off the question too, and off a line
+there that speaks of you, such as `Summarize what I told you in May.`,
+so a date in a log sets no window.
+
 ## Whether a turn searches
 
 Some turns carry everything they need: a passage to summarize, a sum

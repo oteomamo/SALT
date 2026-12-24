@@ -68,6 +68,8 @@ from salt.chat import when as when_module
 from salt.chat import scoring
 from salt.chat import support
 from salt.chat.serve import default_gpu_mem_util, parse_gpu_list
+from salt.chat.asked import (TEXT_SHARE, asked_part, dated_part,
+                             search_part)
 from salt.chat.shortturn import acknowledgement_only, fuse_with_question
 from salt.engine.chat_text import count_words, keep_chat_unit
 from salt.engine.compressor import load_bge
@@ -3149,11 +3151,18 @@ def branch_query(state, line, switches):
     """This turn's branch scores, None when the session was not asked for
     them, and the question's vector, None when the line holds no query.
     The vector goes on to the time window and the compressor, so a turn
-    pays the encoder once."""
+    pays the encoder once. The words of the whole message count, and with
+    a text beside the question the vector leans to the question."""
     query = line.strip()
     if not query:
         return None, None
-    vec = embed_query(query, state.bge_tok, state.bge_model, state.bge_device)
+    vec = embed_query(query, state.bge_tok, state.bge_model,
+                      state.bge_device)
+    asked = search_part(query)
+    if asked is not None:
+        vec = TEXT_SHARE * vec + embed_query(
+            asked, state.bge_tok, state.bge_model, state.bge_device)
+        vec = vec / math.sqrt(vec @ vec)
     if not (state.branch_stats or state.scope_mode != "off"):
         return None, vec
     keywords = extract_query_keywords(query)
@@ -3350,14 +3359,15 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
         excl = (tail_resident_sent_idx(state.trie, state.tail)
                 if switches["tail_exclude"] else None)
         rows, q_vec = branch_query(state, line, switches)
+        asked = f"{asked_part(line)} {dated_part(line)}"
         scope_sources, scope_note = scope_module.decide(
             state.scope_mode, rows, state.scope_margin,
             state.scope_peak_margin, state.scope_names,
             state.trie.attached_sources)
         # a summary of a time wants that time alone
-        strict = state.summary_next or summary_module.is_summary_ask(line)
+        strict = state.summary_next or summary_module.is_summary_ask(asked)
         held, when_rec = when_module.decide(
-            state.when_mode, line, state.trie,
+            state.when_mode, dated_part(line), state.trie,
             anchor=filed_at if filed_at is not None else time.time(),
             pinned=state.when_pinned, vector=None if strict else q_vec,
             hidden=excl or (), budget=block_words(state, line, scope_sources))
@@ -3368,7 +3378,7 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
             when_module.count(state.when_stats, when_rec)
         state.last_branch_scores = rows if state.branch_stats else None
         summary_on, summary_why = summary_module.decide(
-            state.summary_mode, line, state.summary_next)
+            state.summary_mode, asked, state.summary_next)
         state.summary_next = False
         knobs = ((state.summary_themes, state.summary_lam) if summary_on
                  else (None, None))

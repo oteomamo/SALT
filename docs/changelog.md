@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.68
+## 3.0.0 - 3.0.69
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -234,6 +234,12 @@ the details, and the 2.11 section below lists each step.
   runs a tool on a thread of its own and the helper's handle refused
   that thread. A task also takes along at least the sentence closest to
   it, where a short conversation sent nothing.
+- **3.0.69** A question with a long text beside it finds what you said
+  before. One vector stood for the whole message, so an article or a log
+  drowned the question, and a fact asked for in other words was not
+  found. With 40 words or more beside it, the question at the start or
+  the end of a message now counts twice as much as the whole. A date in
+  such a text no longer limits the turn to that day.
 
 ## 2.11.0 - 2.11.123
 
