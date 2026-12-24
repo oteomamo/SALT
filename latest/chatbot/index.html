@@ -1935,20 +1935,28 @@ for the session. <code>/stats</code> shows what a summary turn selected under an
 a census of how many turns were treated that way. The two knobs'
 defaults are a starting point rather than a measured optimum.</p>
 <h2 id="when-a-turn-searches">When a turn searches</h2>
-<p>A question about what was said on a given day is answered from the
-whole history unless something holds the other days out. Every turn
-reads the time off the question, a day (<code>on 8 May 2023</code>, <code>May 8</code>,
-<code>2023-05-08</code>), a month (<code>in May</code>, <code>May 2023</code>), a year (<code>during 2023</code>)
-or a span relative to the moment of asking (<code>yesterday</code>, <code>three days
-ago</code>, <code>last week</code>, <code>the last two weeks</code>, <code>last month</code>, <code>last Monday</code>),
-and holds the conversation rows filed outside that window out of the
-turn's selection. A day or a month without a year takes the
-conversation's own years, latest first. Attached files are never held
-out, since their rows are filed when they are attached and a date on
-the line says nothing about them, and a window that holds no
-conversation rows is not applied. The budget is not resized, so a day
-that fits inside it is handed over whole. <code>--when off</code> searches every
-row as before.</p>
+<p>A question about what was said on a given day is answered from the whole
+history unless something holds the other days out. Every turn reads the
+time off the question, a day (<code>on 8 May 2023</code>, <code>May 8</code>, <code>2023-05-08</code>), a
+month (<code>in May</code>, <code>May 2023</code>), a year (<code>during 2023</code>) or a span relative
+to the moment of asking (<code>yesterday</code>, <code>three days ago</code>, <code>last week</code>,
+<code>the last two weeks</code>, <code>last month</code>, <code>last Monday</code>), and searches the
+conversation rows filed inside that window. The time in a question is
+often when something happens and not when it was said. <code>When does my
+flight leave on Friday?</code> needs the booking you mentioned weeks ago. So
+when the question's own words are found better outside the window than
+inside it, or the window holds only a few rows, the closest rows from
+outside stay in as well, up to twenty of them and as many as the block
+has room for beside the rows of that time. A request for a summary of
+that time gets the window alone, and so does a question about nothing
+but a time gone by, such as <code>what happened yesterday?</code>, and every turn
+under a window you pin by hand. A day or a month without a year takes
+the conversation's own years, latest first. Attached files are never
+held out, since their rows are filed when they are attached and a date
+on the line says nothing about them, and a window that holds no
+conversation rows, or only ones still among the recent messages, is not
+applied. The budget is not resized, so a day that fits inside it is
+handed over whole. <code>--when off</code> searches every row as before.</p>
 <p><code>/when auto</code> and <code>/when off</code> set the mode for the session, and <code>/when
 &lt;time&gt;</code> pins a window, <code>/when last week</code> for instance, for every turn
 until the next <code>/when</code>. <code>/stats</code> shows the window a turn searched, how
@@ -2117,9 +2125,10 @@ page lists them all with when to reach for each. In concept:</p>
   <code>--scope off</code> searches every file, <code>/scope</code> names files by hand. See
   <a href="#where-a-turn-searches">Where a turn searches</a>.</li>
 <li><strong>When a turn searches.</strong> A question that names a day, a month, a
-  year or a span such as last week searches only the conversation rows
-  filed inside it. <code>--when off</code> searches every row, <code>/when</code> pins a
-  window by hand. See <a href="#when-a-turn-searches">When a turn searches</a>.</li>
+  year or a span such as last week searches the conversation rows filed
+  inside it, and a few from outside when the question's words are found
+  better there. <code>--when off</code> searches every row, <code>/when</code> pins a window
+  by hand. See <a href="#when-a-turn-searches">When a turn searches</a>.</li>
 <li><strong>Summary turns.</strong> <code>--summary auto</code> profiles more themes and spreads
   the budget wider on a turn that asks for a summary. Off by default.
   See <a href="#summary-turns">Summary turns</a>.</li>
