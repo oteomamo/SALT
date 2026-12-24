@@ -1074,10 +1074,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#300-3075" class="md-nav__link">
+  <a href="#300-3076" class="md-nav__link">
     <span class="md-ellipsis">
       
-        3.0.0 - 3.0.75
+        3.0.0 - 3.0.76
       
     </span>
   </a>
@@ -1270,10 +1270,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#300-3075" class="md-nav__link">
+  <a href="#300-3076" class="md-nav__link">
     <span class="md-ellipsis">
       
-        3.0.0 - 3.0.75
+        3.0.0 - 3.0.76
       
     </span>
   </a>
@@ -1448,7 +1448,7 @@
 match the git tags on the
 <a href="https://github.com/oteomamo/SALT">repository</a>. The patch versions
 listed under them are not tagged.</p>
-<h2 id="300-3075">3.0.0 - 3.0.75</h2>
+<h2 id="300-3076">3.0.0 - 3.0.76</h2>
 <p>The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
 grades the reply it wrote against the material it was written from,
@@ -1713,6 +1713,13 @@ the details, and the 2.11 section below lists each step.</p>
   latest messages and the files attached with <code>attach@</code> too, cut to what
   fits the model that answers. A file that does not fit is named on the
   screen.</li>
+<li><strong>3.0.76</strong> A small model no longer opens its reply with a memory block
+  of its own. The guide in the system prompt quoted the headers of the
+  block, and Llama 3.1 8B began most new chats by writing such a block,
+  with made-up sentences under it. The guide now says in words what a
+  header means, and that only SALT writes one. It also tells the model
+  to answer from what it knows when the memory has nothing to do with
+  the question.</li>
 </ul>
 <h2 id="2110-211123">2.11.0 - 2.11.123</h2>
 <p>The MCP milestone. SALT is a working memory layer for any MCP client:

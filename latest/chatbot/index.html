@@ -2129,10 +2129,12 @@ before this behavior keep their previously stored text as is.</p>
 (<a href="https://github.com/oteomamo/SALT/blob/main/salt/chat/instructions.md"><code>salt/chat/instructions.md</code></a>)
 plus an inventory of attached files, and the compressed memory arrives
 at the top of the newest user message, grouped by origin: <code>[from
-attached file 'paper.pdf' - 42 of 358 indexed sentences]</code> versus
-<code>[from the earlier conversation - turn 12, user, 2h ago]</code>. On a turn
-<code>--gate auto</code> skips, the newest user message carries the question
-alone.</p>
+attached file 'paper.pdf' - 42 of 358 indexed sentences]</code> versus <code>[from
+the earlier conversation - turn 12, user, 2h ago]</code>. On a turn <code>--gate
+auto</code> skips, the newest user message carries the question alone. The
+guide describes these headers in words and never quotes one, because a
+small model that is shown a header writes one itself, with made-up
+contents under it.</p>
 <p>Conversation excerpts carry their <strong>provenance</strong>: the turn, the
 speaker, and how long ago. The model can tell your words from its own,
 see which of two conflicting statements came later, and answer "what
