@@ -708,6 +708,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#pasting-text" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pasting text
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#letting-another-model-answer" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1415,6 +1426,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#pasting-text" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pasting text
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#letting-another-model-answer" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1789,6 +1811,19 @@ wrote last. A <code>/clear</code> in one empties the conversation for both. The
 <p>TAB completes <code>/commands</code>, <code>@worker</code> names, <code>salt@&lt;file&gt;</code>, and
 <code>attach@&lt;file&gt;</code> names (see
 <a href="https://github.com/oteomamo/SALT/blob/main/salt/files/README.md"><code>salt/files/README.md</code></a>).</p>
+<h2 id="pasting-text">Pasting text</h2>
+<p>A paste of several lines arrives as one message, with its line breaks
+and tabs kept. Enter sends it, so a question can be typed above the text
+or below it. <code>@NAME</code>, <code>/agent</code> and <code>/offload</code> take the whole text that
+follows them.</p>
+<p>Commands and attachments on the first lines of a paste still run one by
+one. Pasting <code>salt@notes.txt</code> with a question on the next line attaches
+the file and then asks. Further down a line such as <code>/exit</code> is part of
+the message. A message can also start with a file path, as in
+<code>/etc/hosts what is this for?</code>, or with the name of a command that takes
+no text, as in <code>/clear the cache first, is that right?</code>.</p>
+<p>The terminal has to mark a paste for this, which the common ones do. In
+one that does not, every line is still sent on its own.</p>
 <h2 id="letting-another-model-answer">Letting another model answer</h2>
 <p>A line that starts with <code>@NAME</code> gives this one turn to a worker from the
 <a href="../agents/">roster</a>. The prompt is the turn's own, memory and recent
