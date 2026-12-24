@@ -1710,11 +1710,19 @@ It takes one <code>text</code> with a <code>role</code> of <code>user</code> or 
 saves a round trip. The work happens on the session's own worker, in
 the order it arrived. Pass <code>sync</code> to wait for it, which is worth doing
 when the next thing you do is read.</p>
-<p><code>session_memory</code> is the read. Give it a query and it returns the
-labeled memory block a chat turn would be given: excerpts grouped by
-where they came from, each conversation excerpt marked with the turn
-and the speaker. <code>budget_pct</code> sets how much of the conversation the
-block may spend, defaulting to the session's own budget.</p>
+<p>A short message such as "Door code: 4471" is remembered like any other.
+In the reply <code>added</code> counts the messages the call took in, and
+<code>new_sentences</code> the sentences of theirs that are stored so far, which is
+the final number when <code>sync</code> was set. It is 0 for a message the
+conversation already holds word for word, and for one that has no words
+in it or is mostly a link.</p>
+<p><code>session_memory</code> is the read. Give it a query and it returns the labeled
+memory block a chat turn would be given: excerpts grouped by where they
+came from, each conversation excerpt marked with the turn and the
+speaker. <code>budget_pct</code> sets how much of the conversation the block may
+spend, defaulting to the session's own budget. A fraction of a short
+conversation can be less than one sentence, so a read always has room
+for the one closest to the query.</p>
 <p>The block stops at the ceiling a chat turn has, however long the
 conversation is and whatever <code>budget_pct</code> asks for. The server has no
 model to count tokens with, so it counts 1.6 tokens a word, which puts
@@ -1729,11 +1737,13 @@ finished first, so a turn added a moment earlier is never missed.</p>
 <p>Open sessions are held warm, up to <code>--max-open-sessions</code> of them. Past
 that the one used longest ago is closed, and closing writes it first,
 so a conversation is never dropped with unsaved turns in it.</p>
-<p>Anything a client should know about a conversation that is not a
-refusal comes back in a <code>warnings</code> list on the reply, such as a repair
-its files needed. A conversation whose files disagree after a crash is
-rolled back to its last complete state as it opens, the dropped text is
-kept in <code>load_repairs.jsonl</code> beside it, and the reply says what was
+<p>Anything a client should know about a conversation that is not a refusal
+comes back in a <code>warnings</code> list on the reply, such as a message that
+could not be stored or a repair its files needed. A message that failed
+is named once, by the reply that waited for it or else by the next one,
+and can be sent again. A conversation whose files disagree after a crash
+is rolled back to its last complete state as it opens, the dropped text
+is kept in <code>load_repairs.jsonl</code> beside it, and the reply says what was
 dropped.</p>
 <p>However the server ends, it ends the same way. A client hanging up, a
 Ctrl-C or a kill all drain every open conversation and write the ones

@@ -1074,10 +1074,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#300-3065" class="md-nav__link">
+  <a href="#300-3066" class="md-nav__link">
     <span class="md-ellipsis">
       
-        3.0.0 - 3.0.65
+        3.0.0 - 3.0.66
       
     </span>
   </a>
@@ -1270,10 +1270,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#300-3065" class="md-nav__link">
+  <a href="#300-3066" class="md-nav__link">
     <span class="md-ellipsis">
       
-        3.0.0 - 3.0.65
+        3.0.0 - 3.0.66
       
     </span>
   </a>
@@ -1448,7 +1448,7 @@
 match the git tags on the
 <a href="https://github.com/oteomamo/SALT">repository</a>. The patch versions
 listed under them are not tagged.</p>
-<h2 id="300-3065">3.0.0 - 3.0.65</h2>
+<h2 id="300-3066">3.0.0 - 3.0.66</h2>
 <p>The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
 grades the reply it wrote against the material it was written from,
@@ -1656,6 +1656,14 @@ the details, and the 2.11 section below lists each step.</p>
   how many sentences came in. Two chats started in the same second get
   names of their own. Restart servers and chats that ran before the
   update, an older version still saves over the others.</li>
+<li><strong>3.0.66</strong> <code>salt-mcp</code> keeps a short message such as "Door code: 4471",
+  which it reported as added and then dropped. <code>new_sentences</code> counts
+  what the call's own messages stored. A message that fails to store is
+  named once in the <code>warnings</code> of a reply and can be sent again, where a
+  second try used to count as a repeat. Two conversations that stored at
+  the same moment could lose a message, and now take turns. A read of a
+  short conversation has room for at least the sentence closest to the
+  query.</li>
 </ul>
 <h2 id="2110-211123">2.11.0 - 2.11.123</h2>
 <p>The MCP milestone. SALT is a working memory layer for any MCP client:
