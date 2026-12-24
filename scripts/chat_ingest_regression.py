@@ -37,6 +37,8 @@ worker mirroring chat_turn's order - and asserts:
      returned commit callable runs; dropping it discards the turn.
  16. A deferred-then-committed turn ends identical to the default
      commit-in-the-call path, and a second commit() call is a no-op.
+ 17. A message, a reply and a file keep every sentence in Russian, Greek,
+     Arabic and Korean, and a sentence said twice is stored once.
 
 Needs the BGE encoder (fetched to the HF cache on first use). The CPU
 run takes under a minute. Refuses to run under `python -O`.
@@ -69,6 +71,29 @@ from salt.engine.session_trie import SessionTrie
 
 BGE_MODEL = "BAAI/bge-small-en-v1.5"
 DEDUP_COS = 0.92
+
+ALPHABETS = {
+    "Russian": (
+        "Склад на Речной улице открывается в восемь часов утра.",
+        "Код от задней двери меняют каждый понедельник вечером.",
+        "Аренда составляет семьсот сорок евро в месяц.",
+        "Ключ от подвала хранится у нашей соседки Марины."),
+    "Greek": (
+        "Η αποθήκη στην οδό Ποταμού ανοίγει στις οκτώ το πρωί.",
+        "Ο κωδικός της πίσω πόρτας αλλάζει κάθε Δευτέρα βράδυ.",
+        "Το ενοίκιο είναι εφτακόσια σαράντα ευρώ τον μήνα.",
+        "Το κλειδί του υπογείου το κρατά η γειτόνισσα Μαρίνα."),
+    "Arabic": (
+        "يفتح المخزن في شارع النهر عند الساعة الثامنة صباحا.",
+        "يتغير رمز الباب الخلفي مساء كل يوم اثنين.",
+        "تبلغ قيمة الإيجار سبعمئة وأربعين يورو في الشهر.",
+        "تحتفظ الجارة مارينا بمفتاح القبو في بيتها دائما."),
+    "Korean": (
+        "강변로에 있는 우리 창고는 매일 아침 여덟 시에 문을 엽니다.",
+        "뒷문의 비밀번호는 매주 월요일마다 새로운 번호로 바뀝니다.",
+        "월세는 한 달에 칠백사십 유로이고 매달 첫날에 보내야 합니다.",
+        "지하실 열쇠는 옆집에 사는 이웃 마리나가 항상 보관하고 있습니다."),
+}
 
 R_ORIG = ("The reservoir holds four million liters and feeds the eastern "
           "irrigation district through the whole dry season.")
@@ -437,6 +462,26 @@ def main():
             "the link sentence did not survive with its prose")
         print("faithful corpus: generics, table rows and the <url> "
               "sentence stored as typed")
+
+        # assert 17: every alphabet, in all three ways in
+        from salt.chat.pdfio import is_protected_unit, split_document_sentences
+        for name, said in ALPHABETS.items():
+            ways = {"message": dict(text=" ".join(said + said[:1]),
+                                    role="user"),
+                    "reply": dict(text=" ".join(said), role="assistant"),
+                    "file": dict(
+                        text="", role="doc", source="notes.txt",
+                        sentences=split_document_sentences(" ".join(said)),
+                        keep=is_protected_unit)}
+            for way, call in ways.items():
+                ta = SessionTrie(f"alphabet-{name}-{way}", cache_dir=tmp,
+                                 model_name=BGE_MODEL)
+                ta.add_turn(**call, tokenizer=tok, model=mdl,
+                            device=args.device)
+                assert ta.texts == list(said), (
+                    f"a {way} in {name} lost sentences: {ta.texts}")
+        print(f"alphabets: a message, a reply and a file keep every "
+              f"sentence in {', '.join(ALPHABETS)}, repeats stored once")
 
         # assert 10: failed-generation survival (background order)
         line = ("Please remember that the maintenance window moves to "

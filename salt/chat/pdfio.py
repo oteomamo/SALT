@@ -436,9 +436,12 @@ _ALL_ABBREVIATIONS = sorted(set(_BASE_ABBREVIATIONS) | set(_EXTRA_ABBREVIATIONS)
 # mistaken for the abbreviation "p."
 _ABBR_RE = re.compile(
     r"(?<![A-Za-z])(?:" + "|".join(re.escape(a) for a in _ALL_ABBREVIATIONS) + r")")
-_INITIAL_RE = re.compile(r"\b([A-Z])\.(?=\s)")
+# initials, and the short forms of a Russian address or date
+_INITIAL_RE = re.compile(r"\b([A-ZÀ-ÖØ-ÞΑ-ΩА-ЯЁ]|[гдклмпрстч]"
+                         r"|ул|кв|пл|пр|стр|тел|им|см|руб)\.(?=\s)")
 _PH = "\x00"  # placeholder for protected periods; never appears in text
-_BOUND_RE = re.compile(r"([.!?]+[\"'”’)\]]*)\s+(?=[\"'“‘(\[]*[A-Z0-9])")
+_BOUND_RE = re.compile(
+    r"([.!?…؟]+[\"'”’»)\]]*)\s+(?=[\"'“‘«¿¡(\[*_`]*(\w))")
 # pypdf writes a spurious space inside decimals ("16. 70 GB"); suppress the
 # false sentence boundary (years like "2019. 40 people" stay boundaries)
 _SPLIT_DECIMAL_RE = re.compile(r"(?<=\d)(?<!19\d\d)(?<!20\d\d)\.(?=\s+\d)")
@@ -462,8 +465,8 @@ def _restore_math_glyphs(text):
 
 
 def _split_block_sentences(text):
-    """Sentence-split one reflowed block. Boundaries need terminal .!? plus
-    a following capital/digit; abbreviations and single-letter initials are
+    """Sentence-split one reflowed block. Boundaries need terminal .!? and
+    no small letter after it; abbreviations and single-letter initials are
     protected; when the block's brackets are balanced, boundaries inside
     parentheses/brackets (citation lists, asides) are skipped."""
     prot = _ABBR_RE.sub(lambda m: m.group(0).replace(".", _PH), text)
@@ -487,7 +490,7 @@ def _split_block_sentences(text):
 
     sents, prev = [], 0
     for m in _BOUND_RE.finditer(prot):
-        if gated and depth[m.start()] > 0:
+        if m.group(2).islower() or (gated and depth[m.start()] > 0):
             continue
         sents.append(prot[prev:m.end(1)])
         prev = m.end()

@@ -506,8 +506,10 @@ class SessionTrie:
             all_texts = resolve_chat_urls([s for s, _, _ in raw])
         if keep is None and sentences is None:
             keep = is_protected_chat_unit
+        # repeats drop by hash below: the filter's own check reads only a-z
+        # and 0-9, so two sentences in any other alphabet look the same to it
         sentences, *_ = filter_texts(all_texts, aggressive=True,
-                                     remove_urls=True, deduplicate=True,
+                                     remove_urls=True, deduplicate=False,
                                      strip_urls=True, lenient=True, keep=keep)
         # cross-turn dedupe: drop sentences already present in the corpus
         fresh = []

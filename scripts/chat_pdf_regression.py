@@ -116,6 +116,12 @@ def synthetic_checks():
         "needs 23. 70 GB.\n")
     check("spaced decimal does not split the sentence", len(units) == 1)
 
+    signed = ["Договор подписал А. С. Петров в г. Казани при свидетелях.",
+              "Он живёт на ул. Мира, д. 2, кв. 11 со своей семьёй.",
+              "Le contrat a été signé par É. Dupont à la mairie de Lyon."]
+    check("initials and the short forms of an address end no sentence",
+          split_document_sentences(" ".join(signed)) == signed)
+
     units = split_document_sentences(
         "The uncovered mass is Uv(R) = X w∈Γ(v) cSF(w). (3) Thus, a branch\n"
         "can be represented compactly today.\n")

@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.59
+## 3.0.0 - 3.0.60
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -168,6 +168,11 @@ the details, and the 2.11 section below lists each step.
   is called. Under a name that did not end in `.jsonl` the run's
   statistics replaced the text. They now always go beside it, to
   `result_metadata.jsonl` for `--output result.json`.
+- **3.0.60** Conversations and attached files are remembered in Russian,
+  Greek, Arabic, Korean and other alphabets that put spaces between
+  words. The check for repeated sentences read only the letters a to z,
+  so a message in one of them kept its first sentence and lost nearly
+  everything after it.
 
 ## 2.11.0 - 2.11.123
 
