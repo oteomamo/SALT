@@ -45,11 +45,13 @@ def scope_of(rows, centroid_margin=SCOPE_CENTROID_MARGIN,
 
 
 def decide(mode, rows, centroid_margin=SCOPE_CENTROID_MARGIN,
-           peak_margin=SCOPE_PEAK_MARGIN, names=None):
+           peak_margin=SCOPE_PEAK_MARGIN, names=None, attached=()):
     """The scope for one turn as (sources, note): `sources` is None when
     the turn is not scoped, and `note` says why when the rule could not
     run. Under the named mode the files named by hand are the scope and
-    the rule is not asked. Never raises into a turn."""
+    the rule is not asked. `attached` names every attached file: one
+    without a row of its own was scored with the conversation, so it is
+    searched with the conversation. Never raises into a turn."""
     if rows is None:
         return None, None
     if mode == NAMED:
@@ -57,17 +59,20 @@ def decide(mode, rows, centroid_margin=SCOPE_CENTROID_MARGIN,
     if mode != "auto":
         return None, None
     try:
-        return scope_of(rows, centroid_margin, peak_margin), None
+        keep = scope_of(rows, centroid_margin, peak_margin)
+        if keep is not None:
+            keep |= set(attached) - {r["name"] for r in rows}
+        return keep, None
     except Exception as exc:
         return None, f"{type(exc).__name__}: {exc}"
 
 
-def record(mode, rows, sources, note, stats):
+def record(mode, rows, sources, note, stats, attached=()):
     """What one turn's scope was, for /stats and the trace, or None on a
     turn that was neither scoped nor stopped by a failing rule."""
     if sources is None and note is None:
         return None
-    files = [r["name"] for r in (rows or []) if r["name"] is not None]
+    files = ({r["name"] for r in (rows or [])} | set(attached)) - {None}
     kept = sorted(n for n in files if sources is not None and n in sources)
     out = sorted(n for n in files if sources is None or n not in sources)
     rec = {"mode": mode, "kept": kept, "out": out,

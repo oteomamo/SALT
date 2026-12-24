@@ -100,7 +100,7 @@ Memory sizing:
 | `--memory-floor N\|auto\|off` | `off` | the least a turn reads of memory, in words: a young session is read through at least that many, or all of it when it holds less, `auto` is 400 |
 | `--memory-hold N\|auto\|off` | `off` | the most a turn reads when memory holds nothing for it, in words: a turn the remembered rows do not bear on reads a block of that size in place of the full one, on a memory of 5000 words or more and never on a turn about the memory itself, `auto` is 400 |
 | `--branch-stats` | off | show in `/stats` how each branch of the memory trie, every attached file and the conversation, relates to the last question |
-| `--scope off\|auto` | `auto` | `auto` searches only the attached files a question is about, plus the conversation, and sizes the block from the words in that scope, `off` searches every file |
+| `--scope off\|auto` | `auto` | `auto` searches only the attached files a question is about, plus the conversation and any file of one or two sentences, and sizes the block from the words in that scope, `off` searches every file |
 | `--scope-margin M` | `0.02` | under `--scope auto`, how far below the best file's whole-file similarity a file may sit and stay in scope |
 | `--scope-peak-margin M` | `0.10` | under `--scope auto`, how far below the best file's best-sentence similarity a file may sit and stay in scope |
 | `--summary off\|auto` | `off` | `auto` profiles more themes and spreads the budget across them on a turn that asks for a summary |

@@ -439,21 +439,21 @@ answered worse: it held the evidence more often and used it less well.
 `--memory-cap window` keeps the old window-only fit.
 
 A turn searches only the branches it is about. Before selecting, the
-session scores every branch against the question: the similarity of
-the question to the branch as a whole and to its best single sentence,
-and how many of the question's keywords and names the branch contains,
-all from the embeddings and keywords the session already holds, at one
-encoder call per turn. A file stays in scope when it sits within a
-small margin of the best file on either similarity, or carries the
-most of the question's names, at least one, and the conversation is
-always in. The
-other files leave that turn's candidacy the way sentences already
-visible in the recent messages do, and the budget fraction is taken of
-the words inside the scope, with a floor so a short file is still
-read. The theme map, the keyword order and the remembered discounts
-still describe the whole session, so the trie keeps its shape, and
-nothing about the decision persists: the next question is routed
-again.
+session scores every branch against the question: the similarity of the
+question to the branch as a whole and to its best single sentence, and
+how many of the question's keywords and names the branch contains, all
+from the embeddings and keywords the session already holds, at one
+encoder call per turn. A file stays in scope when it sits within a small
+margin of the best file on either similarity, or carries the most of the
+question's names, at least one, and the conversation is always in, with
+every file too short to be scored on its own. The other files leave that
+turn's candidacy the way sentences already visible in the recent
+messages do, and the budget fraction is taken of the words inside the
+scope, with room for at least the file row closest to the question, so a
+file of one line is still read. The theme map, the keyword order and the
+remembered discounts still describe the whole session, so the trie keeps
+its shape, and nothing about the decision persists: the next question is
+routed again.
 
 What it is worth. Measured at a fixed block size on ten conversations
 attached as files, drawing the block from the right branch is worth

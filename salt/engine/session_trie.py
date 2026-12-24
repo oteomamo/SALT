@@ -930,6 +930,17 @@ class SessionTrie:
         else:
             self.dirty = True
 
+    def closest_words(self, vector, attached=False):
+        """How many words the living row closest to a query's vector has, 0
+        without one, which a budget must reach to hold it. `attached`
+        looks at the rows of attached files alone."""
+        rows = [i for i in range(self.n_sentences)
+                if self.alive[i] and (self.sources[i] or not attached)]
+        if not rows:
+            return 0
+        return self.n_words[rows[int(np.argmax(self.embeddings[rows]
+                                               @ vector))]]
+
     def branch_scores(self, query_embedding, query_keywords=None,
                       query_proper_nouns=None):
         """How each branch of the trie relates to one query. One row per

@@ -243,23 +243,24 @@ a query-biased context block under the token budget.
 saltChat --model qwen05 --conversation-id demo1 --doc report.txt
 ```
 
-Each turn searches only the attached files the question is about and,
-when the question names a day, a month or a span, only the exchanges
-filed inside it, so the memory block comes from where the answer is.
-The block is a fifth of that, and a ceiling that is on by default stops
-it at 4096 tokens, so in a long session it keeps the same size and
-covers a smaller share of what is remembered. Two opt-in numbers size that block at its edges: `--memory-floor` reads
-at least 400 words while a session is young, and `--memory-hold` reads
-at most 400 on a turn the memory holds nothing for. A
-persistent server started with `saltServe` keeps the model loaded and
-its cache warm between chats, so a resumed conversation picks up without
-re-reading its documents. The
-[Chatbot mode guide](https://oteomamo.github.io/SALT/latest/chatbot/) covers
-the concepts, the [Serving](https://oteomamo.github.io/SALT/latest/serving/)
+Each turn searches the attached files the question is about, any file of
+one or two sentences and, when the question names a day, a month or a
+span, only the exchanges filed inside it, so the memory block comes from
+where the answer is. The block is a fifth of that, and a ceiling that is
+on by default stops it at 4096 tokens, so in a long session it keeps the
+same size and covers a smaller share of what is remembered. Two opt-in
+numbers size that block at its edges: `--memory-floor` reads at least
+400 words while a session is young, and `--memory-hold` reads at most
+400 on a turn the memory holds nothing for. A persistent server started
+with `saltServe` keeps the model loaded and its cache warm between
+chats, so a resumed conversation picks up without re-reading its
+documents. The [Chatbot mode
+guide](https://oteomamo.github.io/SALT/latest/chatbot/) covers the
+concepts, the [Serving](https://oteomamo.github.io/SALT/latest/serving/)
 page covers the server, and the
-[Options](https://oteomamo.github.io/SALT/latest/options/) page lists every
-flag in one line each, including the off-by-default switches that make
-long sessions better.
+[Options](https://oteomamo.github.io/SALT/latest/options/) page lists
+every flag in one line each, including the off-by-default switches that
+make long sessions better.
 
 Helper models can take a turn apart and answer the pieces before the
 reply is written. The

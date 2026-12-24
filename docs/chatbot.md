@@ -268,24 +268,26 @@ its memory block from all of them, and the block grew with every file
 added. By default (`--scope auto`) a turn keeps the attached files whose
 content as a whole is about the question or holds a strong match for it,
 or that carry the most of the question's names, at least one, plus the
-conversation, which is always searched. The other files stay out of that turn's
-selection, and the block is sized from the words inside the scope rather
-than the whole session, with a floor so a short file is still read.
-Nothing about the files changes: the next question is routed again from
-scratch. Two margins set how close to the best file a file must be to
-stay in, `--scope-margin` for the whole-file similarity and
-`--scope-peak-margin` for the best-sentence one, and `/stats` prints
-which files the last turn searched, which it kept out, the words in
-scope and the budget. It also keeps a census of the session: how many
-turns were routed, how many had nothing to route, how many files each
-routed turn kept and how often each file was kept, so a rule that has
-stopped keeping anything out is visible rather than silent. The files
-can also be named by hand: `/scope notes.pdf,report.pdf` searches those
-two until the next `/scope`, `/scope auto` returns the choice to the
-rule and `/scope off` searches every file, as `--scope off` does for the
-whole session. An unknown name lists what is attached and changes
-nothing. A session without attachments is not routed and selects
-exactly as before.
+conversation, which is always searched. A file of one or two sentences
+is too short to be judged as a whole, so it is always searched too. The
+other files stay out of that turn's selection, and the block is sized
+from the words inside the scope rather than the whole session. It always
+has room for the line of the files that is closest to the question, so a
+file of one line is read too. Nothing about the files changes: the next
+question is routed again from scratch. Two margins set how close to the
+best file a file must be to stay in, `--scope-margin` for the whole-file
+similarity and `--scope-peak-margin` for the best-sentence one, and
+`/stats` prints which files the last turn searched, which it kept out,
+the words in scope and the budget. It also keeps a census of the
+session: how many turns were routed, how many had nothing to route, how
+many files each routed turn kept and how often each file was kept, so a
+rule that has stopped keeping anything out is visible rather than
+silent. The files can also be named by hand: `/scope
+notes.pdf,report.pdf` searches those two until the next `/scope`,
+`/scope auto` returns the choice to the rule and `/scope off` searches
+every file, as `--scope off` does for the whole session. An unknown name
+lists what is attached and changes nothing. A session without
+attachments is not routed and selects exactly as before.
 
 ## Summary turns
 
@@ -501,10 +503,11 @@ page lists them all with when to reach for each. In concept:
   match nothing anymore, and `--coverage-max-keys` puts a hard limit
   on the remembered dictionary.
 - **Where a turn searches.** With several files attached, a turn
-  searches only the files the question is about plus the conversation,
-  and sizes the block from the words in that scope, never past a
-  ceiling of 4096 tokens. `--scope off` searches every file, `/scope`
-  names files by hand. See [Where a turn searches](#where-a-turn-searches).
+  searches only the files the question is about plus the conversation
+  and any file of one or two sentences, and sizes the block from the
+  words in that scope, never past a ceiling of 4096 tokens.
+  `--scope off` searches every file, `/scope` names files by hand. See
+  [Where a turn searches](#where-a-turn-searches).
 - **When a turn searches.** A question that names a day, a month, a
   year or a span such as last week searches only the conversation rows
   filed inside it. `--when off` searches every row, `/when` pins a

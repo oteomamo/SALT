@@ -3122,17 +3122,19 @@ def turn_switch_values(state):
 
 
 def branch_query(state, line, switches):
-    """This turn's branch scores and the query vector they were scored
-    with, or (None, None) when the session was not asked for them or
-    the line holds no query. The vector goes on to the compressor, so a
-    turn that scores its branches still pays the encoder once."""
+    """This turn's branch scores, None when the session was not asked for
+    them, and the question's vector, None when the line holds no query.
+    The vector goes on to the compressor, so a turn pays the encoder
+    once."""
     query = line.strip()
-    if not (state.branch_stats or state.scope_mode != "off") or not query:
+    if not query:
         return None, None
+    vec = embed_query(query, state.bge_tok, state.bge_model, state.bge_device)
+    if not (state.branch_stats or state.scope_mode != "off"):
+        return None, vec
     keywords = extract_query_keywords(query)
     if switches["query_identifiers"]:
         keywords |= extract_query_identifiers(query)
-    vec = embed_query(query, state.bge_tok, state.bge_model, state.bge_device)
     rows = state.trie.branch_scores(vec, keywords,
                                     extract_proper_nouns_in_query(query))
     return rows, vec
@@ -3209,13 +3211,20 @@ def compress_kwargs(state, line, excl, switches, query_embedding=None,
                     hold_ok=True):
     """Everything this turn asks the compressor for. Assembled in one
     place so what a turn selects under is a thing that can be read,
-    decided about and pinned, rather than a call site."""
+    decided about and pinned, rather than a call site. A fraction of a
+    short file holds none of its lines, so a turn has room for the one
+    closest to the question."""
+    selection = policy.selection_kwargs(switches.__getitem__)
+    if query_embedding is not None:
+        selection["memory_floor"] = max(
+            selection["memory_floor"] or 0,
+            state.trie.closest_words(query_embedding, attached=True)) or None
     return {"query": line,
             "budget_pct": state.budget,
             "tokenizer": state.bge_tok,
             "model": state.bge_model,
             "device": state.bge_device,
-            **policy.selection_kwargs(switches.__getitem__),
+            **selection,
             "max_words": memory_word_cap(state, line),
             "hold_ok": hold_ok,
             "query_embedding": query_embedding,
@@ -3329,7 +3338,8 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
         state.last_branch_scores = rows if state.branch_stats else None
         scope_sources, scope_note = scope_module.decide(
             state.scope_mode, rows, state.scope_margin,
-            state.scope_peak_margin, state.scope_names)
+            state.scope_peak_margin, state.scope_names,
+            state.trie.attached_sources)
         summary_on, summary_why = summary_module.decide(
             state.summary_mode, line, state.summary_next)
         state.summary_next = False
@@ -3348,7 +3358,8 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
                                              comp["stats"], hold_why)
         hold_module.count(state.hold_stats, state.last_hold)
         state.last_scope = scope_module.record(
-            state.scope_mode, rows, scope_sources, scope_note, comp["stats"])
+            state.scope_mode, rows, scope_sources, scope_note, comp["stats"],
+            state.trie.attached_sources)
         if state.scope_mode != "off" and rows is not None:
             scope_module.count(state.scope_stats, state.last_scope)
         state.last_summary = summary_module.record(summary_on, summary_why,
@@ -4068,9 +4079,10 @@ def build_parser():
     p.add_argument("--scope", default="auto", choices=list(scope_module.MODES),
                    help="which branches of the memory trie a turn searches: "
                         "'auto' keeps the attached files the question is "
-                        "about, plus the conversation, and sizes the block "
-                        "from the words in that scope; 'off' searches every "
-                        "branch (default: auto)")
+                        "about, plus the conversation and any file of one or "
+                        "two sentences, and sizes the block from the words "
+                        "in that scope; 'off' searches every branch "
+                        "(default: auto)")
     p.add_argument("--scope-margin", type=float,
                    default=scope_module.SCOPE_CENTROID_MARGIN,
                    help="under --scope auto, how far below the best file's "

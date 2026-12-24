@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.60
+## 3.0.0 - 3.0.61
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -173,6 +173,13 @@ the details, and the 2.11 section below lists each step.
   words. The check for repeated sentences read only the letters a to z,
   so a message in one of them kept its first sentence and lost nearly
   everything after it.
+- **3.0.61** A short attached file is read. The memory block is a fifth
+  of what is searched, which for a file of three lines is less than one
+  line, so a small file attached on its own was never quoted. Beside a
+  longer file one of one or two sentences was not even searched. Every
+  turn now has room for the line of the files that is closest to the
+  question, and a file too short to be compared with the others is
+  searched on every turn, as `/stats` shows.
 
 ## 2.11.0 - 2.11.123
 

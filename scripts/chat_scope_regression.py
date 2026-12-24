@@ -58,8 +58,14 @@ query and the seam that lets a caller encode the query once. Groups:
      nothing, /scope auto and /scope off return to the rule and to
      everything, the census counts named turns on their own, and a new
      session starts from the launch setting.
+  J. SHORT FILES - a file with fewer rows than a branch needs is
+     searched with the conversation whatever the rule keeps, so the
+     question it answers finds it beside a longer file; the record,
+     /stats and the trace name it, and /scope can name it or leave it
+     out. Attached by itself, each line of a small file is found, though
+     the budget is less than a line.
 
-Groups B to I need the BGE encoder (downloaded to the HF cache on first
+Groups B to J need the BGE encoder (downloaded to the HF cache on first
 use). CPU is the default device; the run takes about two minutes.
 
 Usage:
@@ -118,6 +124,9 @@ DOC2_TEXT = (
     "Ground crews check the mast winch cable before every mooring. "
     "A red beacon on the mast warns aircraft after dusk.")
 DOC_QUERY = "How long does the timer valve open the drip line?"
+NOTE_NAME = "hangar-door.txt"
+NOTE_TEXT = "The code for the back door of the old hangar is 4471."
+NOTE_QUERY = "What is the code for the back door of the old hangar?"
 SCOPE_STATS = ("scope_branches", "scope_words", "scope_excluded")
 
 
@@ -689,6 +698,77 @@ def check_scope_command(tmp, tok, mdl, device):
           "starts from the launch setting")
 
 
+def check_short_file(tmp, tok, mdl, device):
+    from salt.chat import cli
+    st = chat_session(tmp / "j_on", tok, mdl, device,
+                      ["--scope", "auto", "--scope-margin", "0",
+                       "--scope-peak-margin", "0"], docs=2)
+    st.trie.add_turn(NOTE_TEXT, "doc", tokenizer=tok, model=mdl,
+                     device=device, source=NOTE_NAME, save=False)
+
+    def asked(question):
+        with redirect_stdout(io.StringIO()):
+            cli.chat_turn(st, question)
+        rec, ev = st.last_scope, cli.build_stats(st)["kv"]["last_event"]
+        assert ev["scope_kept"] == rec["kept"], (ev, rec)
+        assert ev["scope_out"] == len(rec["out"]), (ev, rec)
+        return rec, st.runner.prompts[-1][-1]["content"]
+
+    assert NOTE_NAME not in [r["name"] for r in st.trie.branch_scores(
+        st.trie.embeddings[0])], "the note is long enough to be scored"
+    rec, prompt = asked(NOTE_QUERY)
+    assert NOTE_TEXT in prompt, f"the short file was not searched: {rec}"
+    rec, prompt = asked(DOC_QUERY)
+    assert (rec["kept"], rec["out"]) == ([NOTE_NAME, DOC_NAME],
+                                         [DOC2_NAME]), rec
+    assert any(f"'{NOTE_NAME}'" in ln for ln in stats_text(st)
+               if ln.startswith("scope (auto): searched")), stats_text(st)
+
+    with redirect_stdout(io.StringIO()):
+        cli.handle_command(f"/scope {NOTE_NAME}", st)
+    rec, prompt = asked(NOTE_QUERY)
+    assert (rec["kept"], rec["out"]) == ([NOTE_NAME],
+                                         [DOC_NAME, DOC2_NAME]), rec
+    assert NOTE_TEXT in prompt
+    with redirect_stdout(io.StringIO()):
+        cli.handle_command(f"/scope {DOC_NAME}", st)
+    rec, prompt = asked(DOC_QUERY)
+    assert (rec["kept"], rec["out"]) == ([DOC_NAME],
+                                         [NOTE_NAME, DOC2_NAME]), rec
+    assert f"[from attached file '{NOTE_NAME}'" not in prompt, (
+        "a short file left out by hand reached the prompt")
+
+    house = (("The boat house at the old jetty has the code 7319.",
+              "What is the code of the boat house?"),
+             ("Our plumber is called Agron and works on Saturdays.",
+              "Who is our plumber?"),
+             ("The spare fuses are in the tin box on the cellar sill.",
+              "Where are the spare fuses?"))
+    args = cli.build_parser().parse_args(["--device", device, "--sync-ingest"])
+    for n in (1, 2, 3):
+        for line, question in house[:n]:
+            trie = SessionTrie(f"house_{n}_{line[4:9]}", cache_dir=tmp / "j_one",
+                               model_name=BGE_MODEL)
+            trie.add_turn(" ".join(text for text, _ in house[:n]), "doc",
+                          tokenizer=tok, model=mdl, device=device,
+                          source="house.txt", save=False)
+            alone = cli.ChatState(args, tok, mdl, _FakeRunner(tok), trie)
+            with redirect_stdout(io.StringIO()):
+                cli.chat_turn(alone, question)
+            assert line in alone.runner.prompts[-1][-1]["content"], (n, line)
+    vec = st_mod.embed_query(house[0][0], tok, mdl, device)
+    size = len(house[0][0].split())
+    assert trie.closest_words(vec) == size == trie.closest_words(vec, True)
+    trie.sources = [None] * trie.n_sentences
+    assert trie.closest_words(vec) and not trie.closest_words(vec, True)
+    trie.alive = [False] * trie.n_sentences
+    assert trie.closest_words(vec) == 0
+    print("J. short files: a one-sentence file is searched beside longer "
+          "ones whatever the rule keeps, record, /stats and trace name "
+          "it, /scope names it or leaves it out, and by themselves files of "
+          "one to three sentences answer for each of them")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--device", default="cpu")
@@ -708,6 +788,7 @@ def main():
         check_scope_flag(tmp, tok, mdl, args.device)
         check_scope_census(tmp, tok, mdl, args.device)
         check_scope_command(tmp, tok, mdl, args.device)
+        check_short_file(tmp, tok, mdl, args.device)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("PASS")
