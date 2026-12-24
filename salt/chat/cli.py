@@ -194,6 +194,11 @@ COMMANDS = ["/help", "/model", "/add", "/roster", "/worker", "/offload",
             "/offload!", "/agent", "/doc", "/budget", "/scope", "/summary",
             "/when", "/gate", "/stats", "/new",
             "/clear", "/exit"]
+# the ones whose text is a task, which may run over several lines
+TASK_COMMANDS = ("/agent", "/offload")
+# and the ones that take no text, so a pasted line such as "/clear the
+# cache first" is not one of them
+BARE_COMMANDS = ("/help", "/stats", "/clear", "/exit", "/quit", "/q")
 
 
 def cuda_index(device):
@@ -1320,8 +1325,7 @@ def worker_turn(state, line):
     is how a session changes model mid-conversation without losing the
     conversation, including under a backend where /model cannot.
     """
-    name, _, question = line[1:].partition(" ")
-    question = question.strip()
+    name, question = re.match(r"(\S*)\s*(.*)", line[1:], re.DOTALL).groups()
     if not question:
         print("Usage: @NAME <question>   (that worker answers this turn)")
         return
@@ -2899,6 +2903,11 @@ def handle_command(line, state):
     """Dispatch a slash command. Returns False to exit the REPL."""
     parts = line.split()
     cmd, rest = parts[0].lower(), parts[1:]
+    if cmd in TASK_COMMANDS:
+        # a task keeps its line breaks
+        rest = line.split(None, 1)[1:]
+        if cmd == "/offload" and rest and rest[0].startswith("@"):
+            rest = rest[0].split(None, 1)
 
     if cmd in ("/exit", "/quit", "/q"):
         return False
@@ -3986,41 +3995,130 @@ def _setup_completion(state=None):
     readline.set_completer_delims(" \t\n")
     readline.set_completer(complete)
     readline.parse_and_bind("tab: complete")
+    # Python leaves this off, and every line of a paste is then an Enter
+    if os.environ.get("TERM") != "dumb":
+        readline.parse_and_bind("set enable-bracketed-paste on")
+
+
+def mark_pastes(on):
+    """Ask the terminal to mark a paste made while an answer is written,
+    and to pass on what is typed as it comes: line by line it drops what
+    a line holds past 4095 bytes, the mark at its end too. The prompt
+    does both for itself, and takes them back at every Enter."""
+    lib = getattr(sys.modules.get("readline"), "__doc__", None)
+    if (lib and "libedit" not in lib and os.environ.get("TERM") != "dumb"
+            and sys.stdin.isatty() and sys.stdout.isatty()):
+        import termios
+        tty = termios.tcgetattr(sys.stdin)
+        tty[3] = (tty[3] & ~termios.ICANON if on else tty[3] | termios.ICANON)
+        termios.tcsetattr(sys.stdin, termios.TCSADRAIN, tty)
+        print(f"\x1b[?2004{'h' if on else 'l'}", end="", flush=True)
+
+
+def stands_alone(line):
+    """Whether a line of a pasted text is a command or an attachment of
+    its own."""
+    words = line.split()
+    if words[0].startswith(("salt@", "attach@")):
+        return True
+    cmd = words[0].lower()
+    if cmd in BARE_COMMANDS:
+        return len(words) == 1
+    return cmd in COMMANDS and cmd not in TASK_COMMANDS
+
+
+def typed_parts(text):
+    """What one Enter sent, as the inputs it holds: a text of several
+    lines is one message, after the commands and attachments that stand
+    on its first lines. The first line of pasted code keeps its indent."""
+    parts, lines = [], text.rstrip().split("\n")
+    while len(lines) > 1 and (not lines[0].strip() or stands_alone(lines[0])):
+        parts.append(lines.pop(0).strip())
+    rest = "\n".join(lines)
+    if len(lines) == 1 or rest.lstrip().startswith(("/", "@")):
+        rest = rest.strip()
+    return [p for p in parts if p] + [rest]
+
+
+def is_command(text):
+    """Whether a text that starts with '/' is a command. A message can
+    start with a file path or with the name of a command that takes no
+    text, and only a task runs over several lines."""
+    word = text.split(None, 1)[0]
+    cmd = word.lower()
+    if "\n" in text:
+        return cmd in TASK_COMMANDS
+    if word == text or cmd in BARE_COMMANDS:
+        return word == text
+    return cmd in COMMANDS or ("/" not in word[1:]
+                               and not os.path.exists(word))
+
+
+def known_worker(state, name):
+    """Whether @NAME is a persona, a roster entry, or the chat model
+    where personas have made it a worker."""
+    personas = state.personas or {}
+    entries = state.roster.entries if state.roster else []
+    return (name in personas or bool(personas) and name == CHAT_WORKER
+            or any(e.name == name for e in entries))
+
+
+def handle_input(state, text):
+    """Act on one input of the prompt. Returns False to leave."""
+    word, one_line = text.split(None, 1)[0], "\n" not in text
+    to_worker = word.startswith("@") and (one_line or
+                                          known_worker(state, word[1:]))
+    if word.startswith("@") and not to_worker and (state.roster or
+                                                   state.personas):
+        print(f"No worker is named {word[1:]!r}, so the chat model gets "
+              f"this text.")
+    if text.startswith("salt@") and one_line:
+        handle_salt_at(state, text)
+    elif text.startswith("attach@") and one_line:
+        handle_attach_at(state, text)
+    elif to_worker:
+        worker_turn(state, text)
+    elif text.startswith("/") and is_command(text):
+        return handle_command(text, state)
+    elif state.agent_mode:
+        agent_line(state, text)
+    else:
+        chat_turn(state, text)
+    return True
 
 
 def repl(state):
     _setup_completion(state)
     print("saltChat ready - /help lists commands, salt@ lists attachable "
           "files, /exit leaves.\n")
+    try:
+        prompt_loop(state)
+    finally:
+        mark_pastes(False)
+
+
+def prompt_loop(state):
     while True:
         try:
-            line = input("you> ").strip()
+            text = input("you> ")
         except (EOFError, KeyboardInterrupt):
             print()
             break
-        if not line:
+        mark_pastes(True)
+        if not text.strip():
             continue
-        try:
-            # barrier: no dispatch sees a trie with ingest in flight
-            settle(state)
-            if line.startswith("salt@"):
-                handle_salt_at(state, line)
-            elif line.startswith("attach@"):
-                handle_attach_at(state, line)
-            elif line.startswith("@"):
-                worker_turn(state, line)
-            elif line.startswith("/"):
-                if not handle_command(line, state):
-                    break
-            elif state.agent_mode:
-                agent_line(state, line)
-            else:
-                chat_turn(state, line)
-        except KeyboardInterrupt:
-            print("\n[interrupted]")
-        except Exception as exc:
-            # the REPL must survive any command/turn failure
-            print(f"[error] {type(exc).__name__}: {exc}")
+        for part in typed_parts(text):
+            try:
+                # barrier: no dispatch sees a trie with ingest in flight
+                settle(state)
+                if not handle_input(state, part):
+                    return
+            except KeyboardInterrupt:
+                print("\n[interrupted]")
+                break
+            except Exception as exc:
+                # the REPL must survive any command/turn failure
+                print(f"[error] {type(exc).__name__}: {exc}")
 
 
 def build_parser():

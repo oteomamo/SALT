@@ -110,6 +110,23 @@ TAB completes `/commands`, `@worker` names, `salt@<file>`, and
 `attach@<file>` names (see
 [`salt/files/README.md`](https://github.com/oteomamo/SALT/blob/main/salt/files/README.md)).
 
+## Pasting text
+
+A paste of several lines arrives as one message, with its line breaks
+and tabs kept. Enter sends it, so a question can be typed above the text
+or below it. `@NAME`, `/agent` and `/offload` take the whole text that
+follows them.
+
+Commands and attachments on the first lines of a paste still run one by
+one. Pasting `salt@notes.txt` with a question on the next line attaches
+the file and then asks. Further down a line such as `/exit` is part of
+the message. A message can also start with a file path, as in
+`/etc/hosts what is this for?`, or with the name of a command that takes
+no text, as in `/clear the cache first, is that right?`.
+
+The terminal has to mark a paste for this, which the common ones do. In
+one that does not, every line is still sent on its own.
+
 ## Letting another model answer
 
 A line that starts with `@NAME` gives this one turn to a worker from the

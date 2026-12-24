@@ -23,7 +23,8 @@ plain install stays green.
 - `chat_textclean_regression.py` covers chat-side text handling (what
   conversation memory stores verbatim).
 - `chat_prompt_regression.py` covers a message with a text pasted into
-  it: which part of it memory is searched with.
+  it: how it reaches the session from the prompt, on a pseudo terminal,
+  and which part of it memory is searched with.
 - `chat_keystab_regression.py` covers cross-turn coverage-key stability.
 - `chat_evict_regression.py` covers the bounded-session mask
   (`--max-sentences`).

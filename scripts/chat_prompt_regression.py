@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """Regression harness for what is typed or pasted into saltChat.
 
-Pins which part of a message memory is searched with. Groups:
+Pins which part of a message memory is searched with, and how a pasted
+text reaches the session. Groups:
 
   A. THE QUESTION - of a message with at least 40 words of text beside
      it, the questions at its start and its end; all of a message that
@@ -18,10 +19,22 @@ Pins which part of a message memory is searched with. Groups:
      log sets no time window and a date in the question does; a word in
      the log asks for no summary; a message of one line is searched with
      exactly as it stands.
+  C. THE INPUTS - of one Enter: a text of several lines is one message
+     after the commands and attachments on its first lines; a command
+     that takes no text is one only when it stands by itself; @NAME,
+     /agent and /offload take all that follows, line breaks kept; a
+     message can start with a file path, and a mistyped command or
+     worker is still reported; pasted code keeps the indent of its first
+     line.
+  D. THE PASTE - the real prompt on a pseudo terminal: it asks the
+     terminal to mark a paste, a pasted text arrives as one message with
+     its line breaks and tabs, also when it is pasted while an answer is
+     being written, the next line is a message of its own, an attachment
+     that fails costs no question, and /exit leaves with the marks off.
+     Skipped where Python has no GNU readline.
 
-Group A needs no encoder; B needs the BGE encoder (downloaded to the HF
-cache on first use). CPU is the default device; the run takes about half
-a minute.
+Only group B needs the BGE encoder (downloaded to the HF cache on first
+use). CPU is the default device; the run takes about half a minute.
 
 Usage:
     python scripts/chat_prompt_regression.py [--device cpu]
@@ -30,11 +43,18 @@ Usage:
 import argparse
 import io
 import json
+import os
+import re
+import select
 import shutil
+import signal
 import sys
 import tempfile
+import time
 from contextlib import redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 if not __debug__:
     sys.exit("this harness is assert-based - run it without python -O")
@@ -231,6 +251,198 @@ def check_search(tmp, tok, mdl, device):
           "stands")
 
 
+def check_inputs():
+    from salt.chat import cli
+    got = []
+
+    def files(*key):
+        return lambda state, *a, **kw: got.append((*key, *a))
+
+    state = SimpleNamespace(
+        agent_mode=False, personas=None, roster=SimpleNamespace(
+            entries=[SimpleNamespace(name="coder"),
+                     SimpleNamespace(name="planner")]))
+    code = "def f(x):\n\treturn x\n\nprint(f(2))"
+
+    def sent(text):
+        got.clear()
+        out = io.StringIO()
+        with redirect_stdout(out):
+            stays = all(cli.handle_input(state, p) for p in cli.typed_parts(text))
+        return list(got), stays, out.getvalue()
+
+    with mock.patch.multiple(
+            cli, handle_salt_at=files("file"), handle_attach_at=files("whole"),
+            worker_turn=files("worker"), chat_turn=files("chat"),
+            run_agent_turn=files("plan"), run_offload=files("offload"),
+            print_stats=files("stats")):
+        for text, want in (
+                ("one line", [("chat", "one line")]),
+                (f"What does this print?\n{code}",
+                 [("chat", f"What does this print?\n{code}")]),
+                ("salt@a.txt\nattach@b.txt\n\nWhat do they say?\nBriefly.",
+                 [("file", "salt@a.txt"), ("whole", "attach@b.txt"),
+                  ("chat", "What do they say?\nBriefly.")]),
+                ("salt@a.txt\nsalt@b.txt",
+                 [("file", "salt@a.txt"), ("file", "salt@b.txt")]),
+                ("/stats\nhello", [("stats",), ("chat", "hello")]),
+                ("/clear the cache first\nthen restart it",
+                 [("chat", "/clear the cache first\nthen restart it")]),
+                ("Rewrite this:\n/exit is what I typed\n/clear",
+                 [("chat", "Rewrite this:\n/exit is what I typed\n/clear")]),
+                ("/etc/hosts\n/etc/passwd\nwhat are these?",
+                 [("chat", "/etc/hosts\n/etc/passwd\nwhat are these?")]),
+                ("/etc/hosts what is this for?",
+                 [("chat", "/etc/hosts what is this for?")]),
+                ("/etc is full, why?", [("chat", "/etc is full, why?")]),
+                ("/clear the cache first, is that right?",
+                 [("chat", "/clear the cache first, is that right?")]),
+                ("salt@a.txt\n/exit closed my session, why?",
+                 [("file", "salt@a.txt"),
+                  ("chat", "/exit closed my session, why?")]),
+                ("\n\tif x:\n\t\tprint(x)\n",
+                 [("chat", "\tif x:\n\t\tprint(x)")]),
+                ("  one line ", [("chat", "one line")]),
+                (f"@coder fix it\n{code}", [("worker", f"@coder fix it\n{code}")]),
+                (f"@planner why?\n{code}",
+                 [("worker", f"@planner why?\n{code}")]),
+                ("@property only", [("worker", "@property only")]),
+                (f"/agent compare\n{code}", [("plan", f"compare\n{code}")]),
+                (f"/offload @coder fix it\n{code}",
+                 [("offload", f"fix it\n{code}", "coder")]),
+                (f"/offload fix it\n{code}", [("offload", f"fix it\n{code}", None)])):
+            assert sent(text) == (want, True, ""), (text, sent(text))
+        assert sent("salt@a.txt\n/exit\nnever sent") == (
+            [("file", "salt@a.txt")], False, "")
+        decorated = f"@property\n{code}"
+        seen, _, said = sent(decorated)
+        assert seen == [("chat", decorated)] and "'property'" in said, said
+        state.roster = None
+        assert sent(decorated) == ([("chat", decorated)], True, "")
+        for text in ("/sclear", "/sclear now", "/etc/hosts"):
+            seen, stays, said = sent(text)
+            assert (seen, stays) == ([], True) and "Unknown command" in said, (text, said)
+
+    def handle(state, name):
+        got.append(name)
+        return SimpleNamespace(name=name, cfg={}, opened=lambda: SimpleNamespace())
+
+    with mock.patch.multiple(cli, offload_handle=handle, chat_turn=files()):
+        for line, want in (("@coder fix\nthis", ["coder", ("fix\nthis",)]),
+                           ("@ go on", ["", ("go on",)])):
+            got.clear()
+            cli.worker_turn(state, line)
+            assert got == want, got
+    print("C. inputs: several lines are one message after the commands and "
+          "attachments on the first of them, a task keeps its line breaks, a "
+          "message can start with a file path or a command that takes no "
+          "text, and a mistyped command or worker is reported")
+
+
+CHILD = """
+import json, sys, time
+sys.path.insert(0, sys.argv[1])
+from types import SimpleNamespace
+from salt.chat import cli
+def turn(state, text):
+    print("GOT " + json.dumps(text) + " END", flush=True)
+    time.sleep(2 * (text == "slow"))
+def locked(state, text):
+    raise PermissionError("no entry")
+cli.settle = lambda state: None
+cli.chat_turn, cli.handle_attach_at = turn, locked
+cli.repl(SimpleNamespace(agent_mode=False, personas=None, roster=None))
+print("LEFT")
+"""
+
+
+def check_paste():
+    try:
+        import pty
+        import readline
+        import termios
+    except ImportError:
+        print("D. paste: SKIPPED, no pseudo terminal or no readline here")
+        return
+    if "libedit" in (readline.__doc__ or ""):
+        print("D. paste: SKIPPED, this Python has libedit in place of GNU readline")
+        return
+    from salt.chat import cli
+    with mock.patch.dict(os.environ, TERM="dumb"), \
+            mock.patch.object(readline, "parse_and_bind") as bind:
+        cli._setup_completion()
+        assert not any("paste" in str(c) for c in bind.mock_calls), (
+            "a terminal that knows no marks was asked for them")
+    env = dict(os.environ, TERM="xterm-256color", INPUTRC=os.devnull)
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execve(sys.executable,
+                  [sys.executable, "-c", CHILD, str(REPO)], env)
+    raw, at = b"", 0
+
+    def wait(needle, seconds=90):
+        nonlocal raw, at
+        end = time.monotonic() + seconds
+        while raw.find(needle, at) < 0:
+            assert time.monotonic() < end, (needle, raw[at:][-2000:])
+            if select.select([fd], [], [], 0.2)[0]:
+                try:
+                    raw += os.read(fd, 65536)
+                except OSError:
+                    break
+        assert raw.find(needle, at) >= 0, (needle, raw[at:][-2000:])
+        at = raw.find(needle, at) + len(needle)
+
+    def message():
+        start = at
+        wait(b" END")
+        sent = raw[start:at]
+        return json.loads(re.sub(rb"[\r\n]", b"", sent[sent.rindex(b"GOT ") + 4:-4]))
+
+    try:
+        wait(b"you> ")
+        assert b"\x1b[?2004h" in raw, "the prompt never asked the terminal to mark a paste"
+        text = "Why does this fail?\n  File \"app.py\", line 3\n\timport yaml\n/exit\ndone"
+        os.write(fd, b"\x1b[200~" + text.replace("\n", "\r").encode() + b"\x1b[201~")
+        os.write(fd, b"\r")
+        assert message() == text
+        wait(b"you> ")
+        os.write(fd, b"and now?\r")
+        assert message() == "and now?"
+        wait(b"you> ")
+        os.write(fd, b"slow\r")
+        assert message() == "slow"
+        os.write(fd, b"\x1b[200~" + text.encode() + b"\x1b[201~\r")
+        assert message() == text, "a paste during an answer came in lines"
+        wait(b"you> ")
+        os.write(fd, b"slow\r")
+        assert message() == "slow"
+        article = "The harbour library opened in the spring of 1987. " * 130
+        os.write(fd, b"\x1b[200~" + article.encode() + b"\x1b[201~\r")
+        assert message().strip() == article.strip(), (
+            "a long line pasted during an answer was cut")
+        wait(b"you> ")
+        os.write(fd, b"\x1b[200~attach@a.txt\rWhat does it say?\x1b[201~\r")
+        wait(b"PermissionError")
+        assert message() == "What does it say?"
+        wait(b"you> ")
+        os.write(fd, b"/exit\r")
+        wait(b"LEFT")
+        assert raw.rindex(b"\x1b[?2004l") > raw.rindex(b"\x1b[?2004h"), (
+            "the terminal was left marking pastes")
+        assert termios.tcgetattr(fd)[3] & termios.ICANON, (
+            "the terminal was left reading single keys")
+    finally:
+        os.kill(pid, signal.SIGKILL)
+        os.close(fd)
+        os.waitpid(pid, 0)
+    print("D. paste: the prompt asks the terminal to mark a paste, a pasted "
+          "text arrives as one message with its line breaks and tabs, also "
+          "while an answer is written and with a line of 6,500 characters, "
+          "what is typed next is a message of its own, and an attachment "
+          "that fails costs no question")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--device", default="cpu")
@@ -246,6 +458,8 @@ def main():
         check_search(tmp, tok, mdl, args.device)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+    check_inputs()
+    check_paste()
     print("PASS")
 
 

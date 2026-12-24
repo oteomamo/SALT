@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.69
+## 3.0.0 - 3.0.70
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -240,6 +240,13 @@ the details, and the 2.11 section below lists each step.
   found. With 40 words or more beside it, the question at the start or
   the end of a message now counts twice as much as the whole. A date in
   such a text no longer limits the turn to that day.
+- **3.0.70** A text of several lines pasted into `saltChat` is one
+  message, also when it is pasted while an answer is being written.
+  Every line of it used to be sent as a question of its own, with its
+  tabs gone, and a line that began with `/exit` ended the session.
+  Commands and attachments on the first lines of a paste still run one
+  by one. A message can now start with a file path, and `/clear the
+  cache first` is a message and no longer clears the conversation.
 
 ## 2.11.0 - 2.11.123
 
