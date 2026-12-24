@@ -73,10 +73,13 @@ adds a turn is usually about to read memory. Past
 means finishing what it was still encoding, writing it if it changed,
 and then letting go.
 
-One client per server, and one server per folder of conversations.
-Nothing locks a session folder, so two servers over the same folder
-would each save over the other. A server that sees signs of another one
-holding a conversation says so in the reply rather than refusing.
+One client per server. The folder of conversations can be shared, so
+`saltChat` at the prompt and a server in an editor may both have the
+same conversation open, and two servers may too. Before each use a
+conversation is read again when another program has saved it, and a save
+puts its own new turns after the ones already on disk. After an update,
+restart the ones that are still running, since a version from before
+3.0.65 saves over the others.
 
 No GPU is required. On a machine without one the encoder runs on the
 CPU, which is slower per call and needs nothing installed beyond the
@@ -200,18 +203,12 @@ Open sessions are held warm, up to `--max-open-sessions` of them. Past
 that the one used longest ago is closed, and closing writes it first,
 so a conversation is never dropped with unsaved turns in it.
 
-One server per set of conversations. Nothing locks a session folder, so
-two servers on the same folder would each save over the other. A server
-that notices another one holding a session says so in its reply rather
-than refusing, since a leftover marker from a crashed server must not
-be what stops the next one from working.
-
 Anything a client should know about a conversation that is not a
-refusal comes back in a `warnings` list on the reply: another server
-looking like it holds this one, or a repair the open had to make. A
-conversation whose files disagree after a crash is rolled back to its
-last complete state as it opens, the dropped text is kept in
-`load_repairs.jsonl` beside it, and the reply says what was dropped.
+refusal comes back in a `warnings` list on the reply, such as a repair
+its files needed. A conversation whose files disagree after a crash is
+rolled back to its last complete state as it opens, the dropped text is
+kept in `load_repairs.jsonl` beside it, and the reply says what was
+dropped.
 
 However the server ends, it ends the same way. A client hanging up, a
 Ctrl-C or a kill all drain every open conversation and write the ones
@@ -364,8 +361,7 @@ written down.
 A memory read normally counts as a turn: the selection is committed, so
 what has already surfaced shapes what surfaces next. Read-only drops
 that commit, and says so in the reply with `committed: false`. Nothing
-in the session folder is written at all, not even the marker a normal
-server leaves to notice a second one.
+in the session folder is written at all.
 
 This is what to point a shared or automated client at when it should
 be able to look at conversations without being able to change them.

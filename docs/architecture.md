@@ -282,7 +282,10 @@ runtime: compress one text, or open a conversation and add turns to it,
 read what it remembers about a question, put a document into it, and
 ask what it holds. They are the same conversations the REPL keeps, in
 the same folder, so one started in an editor can be resumed at the
-prompt and the other way round.
+prompt and the other way round. Both may hold one open at the same
+time. Rows are only ever added, so a program that finds the files newer
+than its own copy reads them again, and one that has rows of its own to
+save puts them after the rows already there.
 
 The process is the design. The encoder is loaded once, on the first
 call that needs it, and stays resident, because a client that connects

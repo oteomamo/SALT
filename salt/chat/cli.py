@@ -622,7 +622,9 @@ class ChatState:
 
 
 def fresh_conversation_id():
-    return datetime.now().strftime("chat-%Y%m%d-%H%M%S")
+    """The time, and two chats started in the same second still differ."""
+    return (datetime.now().strftime("chat-%Y%m%d-%H%M%S-")
+            + os.urandom(2).hex())
 
 
 def drop_empty_session(folder):
@@ -2475,10 +2477,34 @@ def report_ingest_failures(failures):
         print(f"[ingest] {f['label']} failed: {f['error']} - {note}")
 
 
+def settle(state):
+    """The barrier in front of every use of the trie: queued ingest done,
+    and what another program saved in this conversation read in."""
+    report_ingest_failures(state.ingest.drain())
+    trie = state.trie
+    known, first = trie.n_sentences, trie.first_row
+    if not trie.refresh():
+        return
+    added = trie.n_sentences - known
+    # rows of another program may stand before it, a wipe takes it away
+    if known and first not in zip(trie.texts, trie.timestamps):
+        mine = state.tail
+        state.load_tail()
+        if mine and state.tail == mine:     # written after the wipe
+            state.save_tail([])
+        state.tail = []
+        state.load_full_attachments()
+        print("note: another program wiped this conversation.")
+    elif added > 0:
+        print(f"note: another program added {added} sentence(s) to this "
+              f"conversation.")
+
+
 def close_ingest(state):
     """Drain and stop the worker at exit. Returns True when the queue
     finished cleanly, so the caller may trust `trie.dirty`."""
     try:
+        settle(state)
         # boundary save: an error turn never queued its coalesced save
         submit_session_save(state)
     except RuntimeError:
@@ -3295,7 +3321,7 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
         print("No chat model loaded - /model <name> to load one.")
         return
     # barrier: this turn's trie reads need the previous turn's ingest done
-    report_ingest_failures(state.ingest.drain())
+    settle(state)
     ts_start = datetime.now().isoformat(timespec="seconds")
     # trie holds turns 1..N-1 here (this message is added after generation):
     # the verbatim tail covers recent turns, the trie covers older ones
@@ -3834,7 +3860,7 @@ def run_turns(state, turns, out_path=None, mode="conversation",
                 fresh_needed = True
             print(f"\n=== turn {i + 1}/{len(turns)} [{label}] ===")
             print(f"{TURN_PROMPTS[item.kind]} {item.text}")
-            report_ingest_failures(state.ingest.drain())
+            settle(state)
             answer, result, stop, error = None, None, False, None
             before = state.last_round
             try:
@@ -3973,7 +3999,7 @@ def repl(state):
             continue
         try:
             # barrier: no dispatch sees a trie with ingest in flight
-            report_ingest_failures(state.ingest.drain())
+            settle(state)
             if line.startswith("salt@"):
                 handle_salt_at(state, line)
             elif line.startswith("attach@"):

@@ -69,8 +69,13 @@ them. It has its own page: [Agents](agents.md).
 These conversations are files, and the prompt is not the only way to
 reach them. `salt-mcp` serves the same folder over the Model Context
 Protocol, so an editor or an agent runtime can add turns to a
-conversation and read what it remembers, and a session started there
-can be resumed here. The [MCP server](mcp.md) page has the setup.
+conversation and read what it remembers, and a session started there can
+be resumed here. Both may have the same conversation open at once. What
+the other one adds is read in before your next message, with a note
+saying how many sentences came, and the memory keeps what both sides
+add. The recent messages shown word for word are those of the one that
+wrote last. A `/clear` in one empties the conversation for both. The
+[MCP server](mcp.md) page has the setup.
 
 ## REPL commands
 

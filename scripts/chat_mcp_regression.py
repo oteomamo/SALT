@@ -44,7 +44,9 @@ client does, and covers the surface a client depends on:
  12. Hardening: a session evicted while its ingest queue is still full
      loses nothing, a conversation damaged between two file writes opens
      repaired and says so, and a server killed mid-session closes down
-     rather than being killed.
+     rather than being killed. What saltChat adds to a conversation a
+     server holds open is in the server's next answer, read-only or not,
+     and neither one's save removes what the other added.
  13. Acceptance: one whole client session over the wire - a document, a
      six exchange conversation, a query, stats - and then a second
      server, cold, resuming the same conversation and answering the
@@ -610,6 +612,7 @@ def check_hardening(root):
     import select
     from salt.mcp.pool import SessionPool
     from salt.mcp.server import (Engine, add_turns, create_session,
+                                 resume_session, session_memory,
                                  session_payload)
 
     engine = Engine("cpu").ready()
@@ -627,6 +630,36 @@ def check_hardening(root):
         f"an eviction under load lost rows: "
         f"{reopened.trie.n_sentences} sentences survived")
     assert not reopened.warnings, reopened.warnings
+    pool.close_all()
+
+    # saltChat on a conversation two servers hold open, one read-only
+    from salt.engine.session_trie import SessionTrie
+    cid, kw = "mcp-shared", dict(tokenizer=engine.tokenizer,
+                                 model=engine.model, device=engine.device)
+    pool, reader = SessionPool(root), SessionPool(root, read_only=True)
+    create_session(pool, cid)
+    add_turns(engine, pool, cid, [{"role": "user", "text": TALK[0][1]}],
+              sync=True)
+    chat = SessionTrie(cid, cache_dir=root, model_name=BGE_MODEL)
+    asked = "who has the keys to the boat house"
+    session_memory(engine, reader, cid, asked, 1.0)
+    chat.add_turn("The keys to the boat house are with our neighbour "
+                  "Lindita.", "user", **kw)
+    for p in (reader, pool):
+        got = session_memory(engine, p, cid, asked, 1.0)
+        assert "Lindita" in got["memory"], got
+    chat.refresh()
+    chat.add_turn("The boat itself is due for a new coat of paint in the "
+                  "spring.", "user", save=False, **kw)
+    add_turns(engine, pool, cid, [{"role": "user", "text": TALK[2][1]}],
+              sync=True)
+    chat.save()
+    held = resume_session(pool, cid)
+    texts = pool.open[cid].trie.texts
+    assert held["n_sentences"] == len(texts) and "warnings" not in held, held
+    for part in ("Lindita", "coat of paint", TALK[0][1][:30],
+                 TALK[2][1][:30]):
+        assert any(part in t for t in texts), (part, texts)
     pool.close_all()
 
     # a conversation damaged between two file writes opens, repairs
@@ -661,9 +694,10 @@ def check_hardening(root):
         f"a server killed mid-session left with status {code} rather than "
         f"closing down")
     print(f"12. hardening: a session evicted with {pending} jobs still "
-          f"queued kept every row, a conversation damaged between two "
-          f"writes opened repaired and said so, and a server told to stop "
-          f"mid-session shut down cleanly")
+          f"queued kept every row, a conversation shared with saltChat kept "
+          f"both sides' rows, one damaged between two writes opened repaired "
+          f"and said so, and a server told to stop mid-session shut down "
+          f"cleanly")
 
 
 def check_pipe_garbage(sessions):

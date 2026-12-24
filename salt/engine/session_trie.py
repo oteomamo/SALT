@@ -28,7 +28,9 @@ Design:
     every turn — see `coverage_select(seed_coverage=...)` in salt.engine.celf.
 
 Persistence mirrors `GroupStore`: a per-conversation `cache_dir/<id>/` holding
-`embeddings.npy` + `state.pkl` + `config.json`, written atomically.
+`embeddings.npy` + `state.pkl` + `config.json`, written atomically. Several
+programs may hold one conversation: `refresh` reads what another one saved, and
+`save` puts its own new rows after them.
 
 Usage:
     from salt.engine.compressor import load_bge
@@ -39,14 +41,21 @@ Usage:
     print(out["context"])
 """
 
+import copy
 import hashlib
 import json
 import os
 import pickle
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 
 from salt.engine.chat_text import (LIST_ROW_WORDS, clean_chat_text,
                                    count_words, is_protected_chat_unit,
@@ -114,6 +123,12 @@ EVIDENCE_KEYS = ("rows", "terms", "top3", "match")
 EVIDENCE_TOP3 = 0.54
 EVIDENCE_MATCH = 0.5
 HOLD_MIN_WORDS = 5000
+
+# what one row of the corpus is, list by list
+ROW_LISTS = ("texts", "roles", "turns", "sources", "origins", "timestamps",
+             "n_words", "keyword_weights", "alive")
+# how long a program waits for another one to finish with the files
+LOCK_WAIT_S = 5.0
 
 # Orphan-GC grace (compress calls): an orphaned coverage key is inert
 # while orphaned, so the only cost of dropping one is that a later
@@ -238,7 +253,22 @@ class SessionTrie:
         self.conversation_id = conversation_id
         self.cache_dir = base / conversation_id
         self.cache_dir.mkdir(parents=True, exist_ok=True)
+        self.config = {
+            "conversation_id": conversation_id,
+            "model_name": model_name,
+            "dim": None,
+            "theme_percentile": theme_percentile,
+            "lam": lam,
+            "query_mass_ratio": query_mass_ratio,
+            "max_keywords_ratio": max_keywords_ratio,
+            "budget_pct_default": budget_pct_default,
+            "max_sentences": max_sentences,
+        }
+        self._blank()
+        self._loaded = self.load()
 
+    def _blank(self):
+        """Everything the files hold, as a session nobody wrote has it."""
         # --- append-only corpus (one entry per kept sentence) ---
         self.texts = []                 # list[str]
         self.roles = []                 # list[str] in VALID_ROLES
@@ -282,26 +312,21 @@ class SessionTrie:
         self.n_near_dups = 0            # sentences suppressed by the near-dup gate
         self.dirty = False              # unsaved add_turn(save=False) mutations
         self.load_repair = None         # last load's reconcile record (None = clean)
+        self._disk = None               # the write of the files last read or made here
+        self._synced = 0, 0             # rows and turns that write already holds
 
-        # --- counters / config ---
+        # --- counters ---
         self.dim = None
         self._next_sentence_index = 0
         self._next_turn_index = 0
-        self.config = {
-            "conversation_id": conversation_id,
-            "model_name": model_name,
-            "dim": None,
-            "theme_percentile": theme_percentile,
-            "lam": lam,
-            "query_mass_ratio": query_mass_ratio,
-            "max_keywords_ratio": max_keywords_ratio,
-            "budget_pct_default": budget_pct_default,
-            "max_sentences": max_sentences,
-        }
-
-        self._loaded = self.load()
 
     # ── properties ────────────────────────────────────────────────────────
+    @property
+    def first_row(self):
+        """What this trie holds first and when that was said, None when it
+        is empty."""
+        return next(zip(self.texts, self.timestamps), None)
+
     @property
     def is_loaded(self):
         return self._loaded
@@ -1694,7 +1719,128 @@ class SessionTrie:
         write_fn(tmp)
         os.replace(tmp, path)
 
+    @contextmanager
+    def _locked(self):
+        """One program at a time at the files. Best effort: a folder that
+        cannot be locked, or one whose holder was stopped, is used anyway."""
+        fd = None
+        try:
+            fd = os.open(self.cache_dir, os.O_RDONLY)
+            until = time.monotonic() + LOCK_WAIT_S
+            while fcntl is not None and time.monotonic() < until:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    time.sleep(0.02)
+        except OSError:
+            pass
+        try:
+            yield
+        finally:
+            if fd is not None:
+                os.close(fd)
+
+    def _stamp(self):
+        """Which write the files are at, None when there is none."""
+        try:
+            st = self._p("state.pkl").stat()
+        except OSError:
+            return None
+        return st.st_mtime_ns, st.st_size, st.st_ino
+
+    def _on_disk(self):
+        """This session as its files hold it now."""
+        other = copy.copy(self)
+        other.config = dict(self.config)
+        other._blank()
+        other._loaded = other.load()
+        return other
+
+    def _in_common(self, other):
+        """How many rows both begin with, 0 once one of them was wiped."""
+        rows = zip(zip(self.texts, self.timestamps),
+                   zip(other.texts, other.timestamps))
+        return next((i for i, (mine, theirs) in enumerate(rows)
+                     if mine != theirs),
+                    min(self.n_sentences, other.n_sentences))
+
+    def _joined(self):
+        """The session on disk with the rows added here since `_synced`
+        put after its own, and with what both have shown so far."""
+        whole = self._on_disk()
+        n, turn = self._synced
+        if self._in_common(whole):
+            if self._n_compress > whole._n_compress:
+                whole.drift_ema = self.drift_ema
+            have = set(whole.kw_order)
+            whole.kw_order += [k for k in self.kw_order if k not in have]
+            whole.theme_admitted |= self.theme_admitted
+            whole._n_compress = max(whole._n_compress, self._n_compress)
+            for name in ("coverage", "coverage_turn", "row_shown", "row_turn"):
+                shown = getattr(whole, name)
+                for key, value in getattr(self, name).items():
+                    # a row added here gets another number below
+                    if not (name.startswith("row_") and key >= n):
+                        shown[key] = max(value, shown.get(key, value))
+        there = set(whole.texts)
+        new = [i for i in range(n, self.n_sentences)
+               if self._norm_hash(self.texts[i]) not in whole._seen_hashes
+               and (self.alive[i] or self.texts[i] not in there)]
+        for name in ROW_LISTS:
+            getattr(whole, name).extend(getattr(self, name)[i] for i in new)
+        if new:
+            later = whole._next_turn_index - turn
+            whole.turns[-len(new):] = [self.turns[i] + later for i in new]
+            rows = self.embeddings[new]
+            whole.embeddings = (rows if whole.embeddings is None
+                                else np.vstack([whole.embeddings, rows]))
+            whole.dim = self.dim
+        whole._seen_hashes.update(self._norm_hash(self.texts[i])
+                                  for i in new if self.alive[i])
+        whole._next_sentence_index += len(new)
+        whole._next_turn_index += self._next_turn_index - turn
+        return whole
+
+    def refresh(self, save=True):
+        """Read the session again when another program saved it since the
+        last look, and say whether one did. For a moment when nothing else
+        is using the trie: rows not saved yet are saved first, which gives
+        them their final place. With `save` off nothing is written."""
+        if self._stamp() == self._disk:
+            return False
+        disk = self._on_disk()
+        kept = self._in_common(disk)
+        mine = self.texts[kept:self._synced[0]]
+        if save and kept and not set(disk.texts).issuperset(mine):
+            # a program that knows of no other one saved over these rows
+            self._synced = kept, self.turns[kept]
+        if save and self.n_sentences > self._synced[0]:
+            try:
+                self.save()
+            except OSError:
+                return False
+            disk = self._on_disk()
+        self.__dict__.update(disk.__dict__)
+        return True
+
     def save(self):
+        """Write the session. Rows another program saved meanwhile keep
+        their place and the new ones here go after them, which this trie
+        itself only sees at the next `refresh`."""
+        whole = self
+        while True:
+            with self._locked():
+                if self._stamp() == whole._disk:
+                    whole._write()
+                    break
+            whole = self._joined()
+        if whole is not self:
+            self._disk = False      # no write is the one held here
+        self._synced = self.n_sentences, self._next_turn_index
+        self.dirty = False
+
+    def _write(self):
         self.config["dim"] = self.dim
         self.config["n_sentences"] = self.n_sentences
         self.config["n_alive"] = self.n_alive
@@ -1731,9 +1877,14 @@ class SessionTrie:
                            lambda p: p.write_bytes(pickle.dumps(state)))
         self._atomic_write(self._p("config.json"),
                            lambda p: p.write_text(json.dumps(self.config, indent=2)))
-        self.dirty = False
+        self._disk = self._stamp()
 
     def load(self):
+        with self._locked():
+            return self._load()
+
+    def _load(self):
+        disk = self._stamp()
         sp = self._p("state.pkl")
         if not sp.exists():
             return False
@@ -1789,6 +1940,8 @@ class SessionTrie:
         # rather than wrong, but it would also never be freed.
         self._lex = {}
         self._kw_df = self._kw_df_rows = None
+        self._disk = disk
+        self._synced = self.n_sentences, self._next_turn_index
         return True
 
     def _reconcile_after_load(self):

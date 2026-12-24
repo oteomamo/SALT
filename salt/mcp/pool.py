@@ -8,14 +8,11 @@ closed, and closing means: drain its ingest, save it if it is dirty,
 then drop it. That ordering is the same one saltChat follows when it
 switches conversations, generalized to a pool that holds several.
 
-ONE CLIENT PER SERVER. Nothing here locks a session directory, and two
-servers holding the same conversation would each save over the other.
-A double open is detected on a best-effort basis and reported as a
-warning on the session, not refused: a stale sentinel from a crashed
-server must not be what stops the next one from working.
+Other programs may hold the same conversation, saltChat above all. An
+open session reads its files again when somebody else saved them, and
+its own saves keep what they added.
 """
 
-import os
 import sys
 import time
 from pathlib import Path
@@ -23,9 +20,6 @@ from pathlib import Path
 # how many conversations stay open at once. Each one costs its trie and
 # its embeddings in memory, so this is a memory bound, not a policy
 DEFAULT_CAPACITY = 8
-SENTINEL = "mcp_open.json"
-# a sentinel older than this belongs to a server that is gone
-SENTINEL_STALE_S = 3600
 
 
 class SessionError(Exception):
@@ -39,8 +33,8 @@ class OpenSession:
         self.trie = trie
         self.ingest = ingest
         # everything the client should be told about this conversation
-        # that is not a refusal: another server holding it, a repair the
-        # open had to make. Reported, never raised
+        # that is not a refusal: a repair its files needed. Reported,
+        # never raised
         self.warnings = list(warnings)
         self.read_only = read_only
         self.touched = time.monotonic()
@@ -53,9 +47,17 @@ class OpenSession:
     def conversation_id(self):
         return self.trie.conversation_id
 
+    def refresh(self):
+        """What another program saved in this conversation, read in."""
+        if (self.trie.refresh(save=not self.read_only)
+                and self.trie.load_repair):
+            self.warnings.append(repair_note(self.trie))
+
     def drain(self):
         """Every submitted job finished, so a read sees every write."""
-        return self.ingest.drain()
+        failures = self.ingest.drain()
+        self.refresh()
+        return failures
 
     def close(self):
         """Drain, save what changed, then let go. A read-only server
@@ -87,37 +89,6 @@ def repair_note(trie):
             f"{repair.get('orphan_rows', 0)} embedding row(s) were dropped "
             f"as incomplete, leaving {repair.get('kept', 0)}. The full "
             f"record is in load_repairs.jsonl beside the conversation.")
-
-
-def sentinel_path(cache_dir, conversation_id):
-    return Path(cache_dir) / conversation_id / SENTINEL
-
-
-def claim(cache_dir, conversation_id):
-    """Mark this session as open here, and say so when somebody else
-    already had. Best effort by design: this is a warning, not a lock."""
-    path = sentinel_path(cache_dir, conversation_id)
-    warning = ""
-    try:
-        if path.is_file():
-            age = time.time() - path.stat().st_mtime
-            if age < SENTINEL_STALE_S:
-                warning = (f"session {conversation_id!r} looks open in "
-                           f"another process (opened {int(age)}s ago). Two "
-                           f"servers holding one session overwrite each "
-                           f"other's saves.")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f'{{"pid": {os.getpid()}}}', encoding="utf-8")
-    except OSError:
-        pass
-    return warning
-
-
-def release(cache_dir, conversation_id):
-    try:
-        sentinel_path(cache_dir, conversation_id).unlink()
-    except OSError:
-        pass
 
 
 class SessionPool:
@@ -156,13 +127,8 @@ class SessionPool:
         ingest = IngestWorker(
             journal_path=trie.cache_dir / "ingest_failures.jsonl",
             synchronous=self.synchronous)
-        warnings = []
-        # no sentinel on a read-only server: marking the directory is
-        # itself a write, and this server promises not to make any
-        if not self.read_only:
-            warnings.append(claim(self.cache_dir, conversation_id))
-        warnings.append(repair_note(trie))
-        return OpenSession(trie, ingest, warnings=[w for w in warnings if w],
+        note = repair_note(trie)
+        return OpenSession(trie, ingest, warnings=[note] if note else [],
                            read_only=self.read_only)
 
     def get(self, conversation_id):
@@ -173,6 +139,8 @@ class SessionPool:
             session = self._build(conversation_id)
             self.open[conversation_id] = session
             self._evict_down()
+        elif not session.ingest.pending:
+            session.refresh()
         session.touched = time.monotonic()
         return session
 
@@ -193,8 +161,6 @@ class SessionPool:
         if session is None:
             return False
         session.close()
-        if not self.read_only:
-            release(self.cache_dir, conversation_id)
         return True
 
     def close_all(self):

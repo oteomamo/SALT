@@ -44,6 +44,14 @@ worker mirroring chat_turn's order - and asserts:
      word as in the reply, so a row still among the recent messages is
      recognized there. A line too long to encode is cut between words,
      never inside a number, and "Sure!" is not worth a row.
+ 19. Two programs on one conversation keep each other's rows: in turns,
+     when both add before either saves, when one only reads, and when
+     several save at once. Every row stays beside its own vector, a
+     sentence both add is stored once, and a conversation wiped by one is
+     not written back by the other, which drops its recent messages and
+     whole files too. What each has shown is kept, a save that fails is
+     no reason to stop, and rows an older version saved over come back.
+     saltChat says what came in.
 
 Needs the BGE encoder (fetched to the HF cache on first use). The CPU
 run takes under a minute. Refuses to run under `python -O`.
@@ -53,6 +61,8 @@ Usage:
 """
 
 import argparse
+import contextlib
+import io
 import json
 import shutil
 import subprocess
@@ -61,6 +71,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -124,6 +135,223 @@ TRANSCRIPT = [
      "Night irrigation windows and lining the upper canal would cut summer "
      "pumping load by roughly a quarter."),
 ]
+
+
+def check_shared(tmp, tok, mdl, device):
+    from salt.chat.cli import ChatState, fresh_conversation_id, settle
+    from salt.engine import session_trie
+    kw = dict(tokenizer=tok, model=mdl, device=device)
+    said = ("The ladder is stored behind the red shelf in the garage.",
+            "Our plumber is called Agron and he works on Saturdays.",
+            "The spare fuses are in the tin box on the windowsill.",
+            "The garden gate sticks when it rains for several days.",
+            "The neighbour borrowed our long hose until next week.",
+            "The cellar light needs a new bulb of sixty watts soon.")
+
+    def opened(cid="shared"):
+        return SessionTrie(cid, cache_dir=tmp, model_name=BGE_MODEL)
+
+    def aligned(trie):
+        own = session_trie.get_bge_sentence_embeddings(trie.texts, tok, mdl,
+                                                       device)
+        return (len(own) == len(trie.embeddings)
+                and float((np.asarray(own) * trie.embeddings).sum(1).min())
+                > 0.999)
+
+    # in turns
+    one, two = opened(), opened()
+    one.add_turn(said[0], "user", **kw)
+    assert two.refresh() and two.texts == [said[0]], two.texts
+    assert not two.refresh(), "nothing was saved and yet it read again"
+    two.add_turn(said[1], "user", **kw)
+    assert one.refresh() and one.texts == list(said[:2]), one.texts
+
+    # both add before either saves, one sentence twice
+    one.add_turn(said[2], "user", save=False, **kw)
+    two.add_turn(said[3], "user", **kw)
+    two.add_turn(said[2], "assistant", **kw)
+    one.add_turn(said[4], "assistant", save=False, **kw)
+    one.save()
+    whole = opened()
+    assert whole.texts == [said[i] for i in (0, 1, 3, 2, 4)], whole.texts
+    assert whole.turns == [0, 1, 2, 3, 5] and whole.n_turns == 6, whole.turns
+    assert whole.load_repair is None and aligned(whole)
+    # a second save before the next look adds nothing twice
+    one.add_turn(said[5], "user", **kw)
+    whole = opened()
+    assert whole.texts[5:] == [said[5]] and aligned(whole), whole.texts
+    assert one.refresh() and two.refresh()
+    assert one.texts == two.texts == whole.texts and one.turns == whole.turns
+    assert one.n_turns == two.n_turns == whole.n_turns == 7, (
+        "looking again moved the turn numbers on")
+
+    # one only reads, which saves what it showed
+    late = "The attic window has to be painted before the winter."
+    one.add_turn(late, "user", save=False, **kw)
+    two.compress("Where is the ladder kept?", 0.5, **kw)
+    one.save()
+    whole = opened()
+    assert whole.texts[-1] == late and whole.coverage, whole.texts
+    # and shows more while the other one saves
+    two.refresh()
+    before = sum(two.coverage.values())
+    one.refresh()
+    one.add_turn("The boiler room key hangs behind the kitchen door.",
+                 "user", **kw)
+    two.compress("Who is our plumber and when does he work?", 0.5, **kw)
+    assert sum(opened().coverage.values()) >= sum(
+        two.coverage.values()) > before
+
+    # a joined save keeps what the switches of a session remember too
+    one.refresh()
+    two.refresh()
+    two.add_turn("The chimney was swept on the first Monday of May.",
+                 "user", **kw)
+    one.compress("Where is the ladder kept?", 0.5, stable_keys=True,
+                 shift_damping=0.5, **kw)
+    whole = opened()
+    assert one.kw_order and one.drift_ema is not None
+    assert (whole.kw_order, whole.drift_ema, whole.theme_admitted) == (
+        one.kw_order, one.drift_ema, one.theme_admitted)
+
+    # a save that fails leaves this one with its own copy
+    one.refresh()
+    one.add_turn("The bicycle pump was lent to the neighbour's son.", "user",
+                 save=False, **kw)
+    two.refresh()
+    two.add_turn("The rain barrel leaks at the lower tap.", "user", **kw)
+
+    def full():
+        raise OSError("no space left")
+
+    one.save = full
+    n = one.n_sentences
+    assert not one.refresh() and one.n_sentences == n and one.dirty
+    del one.save
+    assert one.refresh() and one.n_sentences == n + 1
+    two.refresh()
+
+    # an older version writes its own copy over the rest
+    old = opened("older")
+    old.add_turn(said[0], "user", **kw)
+    new = opened("older")
+    for line in said[1:4]:
+        new.add_turn(line, "user", **kw)
+    old.add_turn(said[4], "user", save=False, **kw)
+    old._write()
+    assert opened("older").texts == [said[0], said[4]]
+    assert new.refresh(save=False) and new.texts == [said[0], said[4]]
+    new = opened("older")
+    new.add_turn(said[1], "user", **kw)
+    new.add_turn(said[2], "user", **kw)
+    old._write()
+    assert new.refresh() and new.texts == [said[i] for i in (0, 4, 1, 2)]
+    assert opened("older").texts == new.texts and aligned(new)
+
+    # what the prompt says about it
+    state = object.__new__(ChatState)
+    state.trie, state.tail_max, state.full_attachments = two, 20, {}
+    state.ingest = IngestWorker(synchronous=True)
+    state.tail = [{"role": "user", "content": said[0]},
+                  {"role": "assistant", "content": said[1]}]
+    state.save_full_attachment("plan.txt", said[2])
+    one.add_turn("The parcel for the upper flat stands behind the front door.",
+                 "user", **kw)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        settle(state)
+        settle(state)
+    assert out.getvalue() == ("note: another program added 1 sentence(s) to "
+                              "this conversation.\n"), out.getvalue()
+    # both start one conversation, and this one is saved second
+    for cid, wiped in (("fresh_a", False), ("fresh_b", True)):
+        state.trie, other = opened(cid), opened(cid)
+        state.trie.add_turn(said[0], "user", save=False, **kw)
+        other.add_turn(said[1], "user", **kw)
+        state.trie.save()
+        if wiped:
+            shutil.rmtree(other.cache_dir)
+            other.cache_dir.mkdir()
+        else:
+            state.save_tail()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            settle(state)
+        assert ("wiped" in out.getvalue()) == wiped, out.getvalue()
+        assert bool(state.tail) != wiped, "the recent messages"
+        if not wiped:
+            assert state.trie.texts == [said[1], said[0]], state.trie.texts
+            assert "added 1 sentence(s)" in out.getvalue()
+    state.trie = two
+    state.tail = [{"role": "user", "content": said[0]},
+                  {"role": "assistant", "content": said[1]}]
+    for go_on in (False, True):     # wiped, and wiped and gone on with
+        shutil.rmtree(one.cache_dir)
+        one.cache_dir.mkdir()
+        if go_on:
+            one = opened()
+            for line in said:
+                one.add_turn(line, "user", **kw)
+        state.save_tail()           # the answer was still being written
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            settle(state)
+        assert "wiped" in out.getvalue(), out.getvalue()
+        assert not state.tail and not state.full_attachments
+        state.load_tail()
+        assert not state.tail, "wiped messages are recent after a restart"
+        assert two.n_sentences == (len(said) if go_on else 0)
+        if go_on:
+            break
+        assert two.n_turns == 0 and not two.coverage
+        anew = "The new boiler was put in by the same plumber in June."
+        one.add_turn(anew, "user", **kw)
+        assert opened().texts == [anew], "a wiped conversation came back"
+        settle(state)
+        state.tail = [{"role": "user", "content": anew},
+                      {"role": "assistant", "content": said[1]}]
+    assert fresh_conversation_id() != fresh_conversation_id()
+
+    # several at once, on made-up vectors so the race is all that runs
+    def vectors(texts, *a, **k):
+        out = np.zeros((len(texts), 8), dtype=np.float32)
+        for i, text in enumerate(texts):
+            who, n = text.split()[1], int(text.split()[5])
+            out[i, "ABCD".index(who)], out[i, 4 + n % 4] = n + 1, 1
+        return out
+
+    def attention(texts, *a, **k):
+        return [{"word_labels": t.split(), "word_attns": [1.0] * 12,
+                 "important_words": {"shared"}} for t in texts]
+
+    def talk(who):
+        trie = opened("race")
+        for n in range(20):
+            trie.refresh()
+            trie.add_turn(f"Person {who} says thing number {n} about the "
+                          f"long shared list.", "user", **kw)
+
+    real = (session_trie.run_dense_attention,
+            session_trie.get_bge_sentence_embeddings)
+    session_trie.run_dense_attention = attention
+    session_trie.get_bge_sentence_embeddings = vectors
+    try:
+        talkers = [threading.Thread(target=talk, args=(w,)) for w in "ABCD"]
+        for t in talkers:
+            t.start()
+        for t in talkers:
+            t.join()
+        race = opened("race")
+        assert race.n_sentences == len(set(race.texts)) == 80, (
+            f"{race.n_sentences} of 80 rows survived four at once")
+        assert race.load_repair is None and race.turns == list(range(80))
+        assert np.array_equal(race.embeddings, vectors(race.texts)), (
+            "a row sits beside another row's vector")
+    finally:
+        (session_trie.run_dense_attention,
+         session_trie.get_bge_sentence_embeddings) = real
+    print("two programs: rows added in turns, before a save, beside a read "
+          "and by four at once all survive, each with its own vector")
 
 
 def run_transcript(mode, cache_dir, tok, mdl, device, budget):
@@ -613,6 +841,9 @@ def main():
         print("torn save: orphan rows dropped byte-exact, truncated "
               "matrix shrinks the corpus, hashes withdrawn, repair "
               "persists and is idempotent")
+
+        # assert 19: one conversation, several programs
+        check_shared(tmp, tok, mdl, args.device)
 
         # assert 14: the word-budget cap (W20)
         ckw = dict(tokenizer=tok, model=mdl, device=args.device)

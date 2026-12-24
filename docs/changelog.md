@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.64
+## 3.0.0 - 3.0.65
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -206,6 +206,14 @@ the details, and the 2.11 section below lists each step.
   not about the week before the question, `in the last week` runs up to
   now, and a date written with its year is read before a `last Friday`
   beside it.
+- **3.0.65** Several programs can have one conversation open. With
+  `saltChat` and `salt-mcp` on the same conversation, or two servers,
+  every save erased what the other one had added. A conversation is now
+  read again before it is used when another program has saved it, a save
+  puts its new turns after the ones already on disk, and `saltChat` says
+  how many sentences came in. Two chats started in the same second get
+  names of their own. Restart servers and chats that ran before the
+  update, an older version still saves over the others.
 
 ## 2.11.0 - 2.11.123
 
