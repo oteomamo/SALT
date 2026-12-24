@@ -1290,11 +1290,18 @@ in one command:</p>
 </code></pre></div>
 <p>The script routes each dataset to the right mode automatically
 (<code>--synthetic</code> for <code>passage_count</code>/<code>passage_retrieval_en</code>, <code>--code</code> for
-<code>lcc</code>/<code>repobench-p</code>, few-shot bypass for <code>trec</code>/<code>triviaqa</code>/<code>samsum</code>, standard
-prose for the rest), then scores the results. Knobs via env vars: <code>BUDGET</code>
-(default <code>0.20</code>), <code>GPU</code> (default <code>0</code>), <code>DATA_DIR</code>, <code>OUT_DIR</code>, <code>EVAL_BACKEND</code>
-(<code>vllm</code>|<code>hf</code>), <code>MAX_INPUT_LEN</code>. Outputs land in <code>runs/run_&lt;timestamp&gt;/</code>,
-scores in <code>eval_all.json</code>.</p>
+<code>lcc</code>/<code>repobench-p</code>, few-shot bypass for <code>trec</code>/<code>triviaqa</code>/<code>samsum</code>,
+standard prose for the rest), then scores the results. Knobs via env
+vars: <code>BUDGET</code> (default <code>0.20</code>), <code>GPU</code> (default <code>0</code>), <code>SALT_DEVICE</code>
+(<code>cuda</code>|<code>cpu</code>), <code>DATA_DIR</code>, <code>OUT_DIR</code>, <code>RUN_EVAL</code> (<code>1</code>|<code>0</code>),
+<code>EVAL_BACKEND</code> (<code>vllm</code>|<code>hf</code>), <code>MAX_INPUT_LEN</code>, <code>SALT_PY</code> (a Python
+interpreter). Outputs land in <code>runs/run_&lt;timestamp&gt;/</code>, scores in
+<code>eval_all.json</code>.</p>
+<p>It runs in the conda environment <code>salt</code>, or without one under the
+<code>python</code> on the path, such as the one of your active venv, and prints
+which one it took. Without a GPU it compresses on the CPU and leaves the
+scoring out. Without vLLM it scores with the Hugging Face backend, which
+takes longer.</p>
 <h2 id="evaluate">Evaluate</h2>
 <p>vLLM by default (install it per
 <a href="../installation/">Installation step 5</a>). Pass <code>--backend hf</code> for a portable

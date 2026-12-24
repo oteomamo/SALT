@@ -1074,10 +1074,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#300-3071" class="md-nav__link">
+  <a href="#300-3072" class="md-nav__link">
     <span class="md-ellipsis">
       
-        3.0.0 - 3.0.71
+        3.0.0 - 3.0.72
       
     </span>
   </a>
@@ -1270,10 +1270,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#300-3071" class="md-nav__link">
+  <a href="#300-3072" class="md-nav__link">
     <span class="md-ellipsis">
       
-        3.0.0 - 3.0.71
+        3.0.0 - 3.0.72
       
     </span>
   </a>
@@ -1448,7 +1448,7 @@
 match the git tags on the
 <a href="https://github.com/oteomamo/SALT">repository</a>. The patch versions
 listed under them are not tagged.</p>
-<h2 id="300-3071">3.0.0 - 3.0.71</h2>
+<h2 id="300-3072">3.0.0 - 3.0.72</h2>
 <p>The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
 grades the reply it wrote against the material it was written from,
@@ -1696,6 +1696,12 @@ the details, and the 2.11 section below lists each step.</p>
   plain <code>kill</code> saves the conversation and stops the servers, which a
   <code>kill</code> used to leave on the card, and Ctrl-C during <code>/worker start</code>
   stops the server it was waiting for.</li>
+<li><strong>3.0.72</strong> The quick start runs in every install the README offers.
+  <code>scripts/run_datasets.sh</code> stopped at once without conda, asked for a
+  GPU that was not there, and compressed all the data before it said
+  that vLLM was missing. It now runs in the conda environment <code>salt</code> or
+  in your active venv, compresses on the CPU without a GPU, and scores
+  with the Hugging Face backend without vLLM.</li>
 </ul>
 <h2 id="2110-211123">2.11.0 - 2.11.123</h2>
 <p>The MCP milestone. SALT is a working memory layer for any MCP client:
