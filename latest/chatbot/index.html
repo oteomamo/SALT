@@ -1671,7 +1671,7 @@ in-process vLLM engine with automatic prefix caching, so the stable prompt
 head and tail are reused from the GPU KV cache instead of being re-prefilled
 every turn (install vLLM first, see
 <a href="../installation/">Installation step 5</a>):</p>
-<div class="highlight"><pre><span></span><code>saltChat<span class="w"> </span>--model<span class="w"> </span>qwen05<span class="w"> </span>--backend<span class="w"> </span>vllm<span class="w"> </span>--gpu<span class="w"> </span><span class="m">1</span>
+<div class="highlight"><pre><span></span><code>saltChat<span class="w"> </span>--model<span class="w"> </span>qwen05<span class="w"> </span>--backend<span class="w"> </span>vllm
 </code></pre></div>
 <p>A model too big for one card splits across several with a <code>--gpu</code> list,
 on either backend, with the encoder riding the last card. Memory

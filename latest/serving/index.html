@@ -1210,9 +1210,10 @@ the model as its own long-lived server instead: the model stays loaded,
 the prefix cache stays warm, and chats connect, disconnect and resume
 freely.</p>
 <h2 id="start-a-server">Start a server</h2>
-<div class="highlight"><pre><span></span><code>saltServe<span class="w"> </span>qwen05<span class="w"> </span>--gpu<span class="w"> </span><span class="m">1</span>
+<div class="highlight"><pre><span></span><code>saltServe<span class="w"> </span>qwen05
 </code></pre></div>
-<p>The command resolves the same model registry <code>saltChat</code> uses, prints
+<p><code>qwen05</code> is a model you have registered with <code>saltChat --add</code>, as on the
+<a href="../chatbot/">Chatbot mode</a> page. The command uses the same registry, prints
 the exact <code>vllm serve</code> invocation it runs, and serves an OpenAI
 compatible API on <code>http://127.0.0.1:8000</code>. Ctrl-C stops it. One server
 serves one model. Anything after <code>--</code> passes to <code>vllm serve</code> unchanged,
