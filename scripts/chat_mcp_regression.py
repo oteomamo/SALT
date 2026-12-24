@@ -19,10 +19,11 @@ client does, and covers the surface a client depends on:
      unsaved rows written first. The stats snapshot and the switch
      inventory are pinned by shape, since a rule written against either
      breaks silently when one moves.
-  6. Turns and memory: a message is remembered, an exchange goes in as
-     one call, a turn submitted a moment earlier is in the memory the
-     next call reads, and the block carries the same labels a chat turn
-     is given.
+  6. Turns and memory: a message is remembered, however short it is, an
+     exchange goes in as one call, a turn submitted a moment earlier is
+     in the memory the next call reads, the block carries the same
+     labels a chat turn is given, and a few short messages are enough for
+     a read to hold the one it asks for.
   7. Documents: a file and a bare text each land under their own
      source name, a name that looks like a path keeps only its last
      part, and an unreadable file is refused rather than half read.
@@ -46,7 +47,10 @@ client does, and covers the surface a client depends on:
      repaired and says so, and a server killed mid-session closes down
      rather than being killed. What saltChat adds to a conversation a
      server holds open is in the server's next answer, read-only or not,
-     and neither one's save removes what the other added.
+     and neither one's save removes what the other added. A message that
+     could not be stored after its call was answered is named once, by
+     the next read, and can be sent again, and conversations that store
+     at the same time take turns at the encoder.
  13. Acceptance: one whole client session over the wire - a document, a
      six exchange conversation, a query, stats - and then a second
      server, cold, resuming the same conversation and answering the
@@ -65,6 +69,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 if not __debug__:
@@ -382,7 +387,26 @@ async def drive(sessions):
             no_query = await session.call_tool("session_memory", {
                 "conversation_id": "mcp-turns", "query": "   "})
             assert no_query.is_error, "a memory read with no query was taken"
-            print(f"6. turns and memory: 1 message and a 3 turn exchange "
+            payload(await session.call_tool("session_create",
+                                            {"conversation_id": "mcp-short"}))
+            short = payload(await session.call_tool("session_add_turn", {
+                "conversation_id": "mcp-short", "text": "Door code: 4471",
+                "sync": True}))
+            assert short["added"] == short["new_sentences"] == 1, short
+            code = payload(await session.call_tool("session_memory", {
+                "conversation_id": "mcp-short",
+                "query": "what is the door code", "budget_pct": 1.0}))
+            assert "4471" in code["memory"] and not code["warnings"], code
+            for line in ("The ferry leaves at seven.", "Ana feeds the cat.",
+                         "The bins go out on Tuesday."):
+                payload(await session.call_tool("session_add_turn", {
+                    "conversation_id": "mcp-short", "text": line}))
+            code = payload(await session.call_tool("session_memory", {
+                "conversation_id": "mcp-short",
+                "query": "what is the door code"}))
+            assert "4471" in code["memory"], code
+            print(f"6. turns and memory: 1 message, a 3 turn exchange and "
+                  f"a message of three words, also as one of four, "
                   f"remembered, 3 malformed rows refused, and a read after "
                   f"an unsynced write saw all {mem['stats']['n_sentences']} "
                   f"sentences in a labeled block")
@@ -660,7 +684,59 @@ def check_hardening(root):
     for part in ("Lindita", "coat of paint", TALK[0][1][:30],
                  TALK[2][1][:30]):
         assert any(part in t for t in texts), (part, texts)
+
+    # an encoder that fails once the call has been answered
+    broken = Engine("cpu")
+    broken.tokenizer, broken.model = engine.tokenizer, object()
+    lost = add_turns(broken, pool, cid, [{"role": "user", "text":
+                     "The slipway gate opens inwards from now on."}])
+    assert lost["added"] == 1 and lost["new_sentences"] == 0, lost
+    told = session_memory(engine, pool, cid, asked, 1.0)
+    assert "Lindita" in told["memory"] and any(
+        "user-message ingest failed" in w for w in told["warnings"]), told
+    # it is told once, by the reply that waited or by the next one after
+    # the conversation was closed, and the message can be sent again
+    assert not session_memory(engine, pool, cid, asked, 1.0)["warnings"]
+    gate = [{"role": "user", "text": "The slipway lamp needs a new bulb."}]
+    told = add_turns(broken, pool, cid, gate, sync=True)
+    assert told["failures"] == len(told["warnings"]) == 1, told
+    add_turns(broken, pool, cid, gate)
+    pool.close(cid)
+    assert len(resume_session(pool, cid)["warnings"]) == 1
+    told = add_turns(engine, pool, cid, gate, sync=True)
+    assert told["new_sentences"] == 1 and "warnings" not in told, told
     pool.close_all()
+
+    # one encoder for every open conversation, one user at a time
+    busy, clashes, real = [], [], SessionTrie.add_turn
+
+    def alone(trie, *args, **kw):
+        busy.append(trie)
+        clashes.append(len(busy) > 1)
+        time.sleep(0.005)
+        try:
+            return real(trie, *args, **kw)
+        finally:
+            busy.pop()
+
+    SessionTrie.add_turn = alone
+    piers = ("mcp-pier-a", "mcp-pier-b", "mcp-pier-c")
+    try:
+        pool = SessionPool(root)
+        for name in piers:
+            create_session(pool, name)
+        for n in range(4):
+            for name in piers:
+                add_turns(engine, pool, name, [{"role": "user", "text":
+                          f"Berth {n} of {name} was painted in spring."}])
+        kept = [session_memory(engine, pool, name, "which berth", 1.0)
+                for name in piers]
+    finally:
+        SessionTrie.add_turn = real
+    pool.close_all()
+    assert len(clashes) == 12 and not any(clashes), clashes
+    assert all(k["stats"]["n_sentences"] == 4 and not k["warnings"]
+               for k in kept), kept
 
     # a conversation damaged between two file writes opens, repairs
     # itself, and says so
@@ -695,9 +771,11 @@ def check_hardening(root):
         f"closing down")
     print(f"12. hardening: a session evicted with {pending} jobs still "
           f"queued kept every row, a conversation shared with saltChat kept "
-          f"both sides' rows, one damaged between two writes opened repaired "
-          f"and said so, and a server told to stop mid-session shut down "
-          f"cleanly")
+          f"both sides' rows, a message that failed to store was named once "
+          f"and stored when sent again, three conversations took turns at "
+          f"the encoder, a conversation damaged between two writes opened "
+          f"repaired and said so, and a server told to stop mid-session shut "
+          f"down cleanly")
 
 
 def check_pipe_garbage(sessions):
@@ -1163,9 +1241,10 @@ def check_serial_and_sync(root):
     import threading
     import time as _time
     from concurrent.futures import ThreadPoolExecutor
-    from salt.mcp.errors import guarded
+    from salt.mcp.errors import SERIAL, guarded
     from salt.mcp.pool import SessionPool
-    from salt.mcp.server import Engine, add_turns, create_session
+    from salt.mcp.server import (Engine, add_turns, build_server,
+                                 create_session)
 
     # the SDK runs every sync tool on a thread of its own, so two
     # pipelined calls arrive as two threads. The guard serializes them:
@@ -1202,10 +1281,25 @@ def check_serial_and_sync(root):
     session = pool.open["mcp-sync"]
     assert session.ingest.synchronous is False, (
         "one sync call rewired the session's ingest worker for good")
+
+    # a call that waits for its turn leaves the encoder to the one whose
+    # turn it is
+    server = build_server(engine, pool=pool)
+    with ThreadPoolExecutor(max_workers=1) as workers:
+        with SERIAL:
+            waiting = workers.submit(asyncio.run, server.call_tool(
+                "salt_compress", {"text": TEXT}))
+            _time.sleep(1)
+            free = engine.lock.acquire(timeout=5)
+            if free:
+                engine.lock.release()
+        assert free, "salt_compress holds the encoder and waits for a turn"
+        assert payload(waiting.result(timeout=60))["compressed"], (
+            "salt_compress lost its turn")
     pool.close_all()
     print("14. serial and sync: 8 concurrent tool calls ran one at a "
-          "time, and a sync add waited the queue out without rewiring "
-          "the session's worker")
+          "time, a sync add waited the queue out without rewiring the "
+          "session's worker, and a call that waits its turn holds nothing")
 
 
 CEILING_TOKENS = 160

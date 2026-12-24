@@ -15,6 +15,18 @@ import traceback
 from datetime import datetime
 
 
+def failure_note(failure):
+    """A failed job in one line: what it was, why, and where its text is."""
+    if failure.get("payload") is None:
+        where = ("traceback in ingest_failures.jsonl"
+                 if failure.get("journaled") else "journal write also failed")
+    elif failure.get("journaled"):
+        where = "message text kept in ingest_failures.jsonl"
+    else:
+        where = "the journal write ALSO failed, text not preserved"
+    return f"{failure['label']} failed: {failure['error']} - {where}"
+
+
 class IngestWorker:
     """One FIFO background thread for trie-ingest jobs, with a drain
     barrier. `stats` counts lifetime jobs, failures, and busy_s seconds

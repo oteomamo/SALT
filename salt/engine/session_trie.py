@@ -552,12 +552,14 @@ class SessionTrie:
         sentences, *_ = filter_texts(all_texts, aggressive=True,
                                      remove_urls=True, deduplicate=False,
                                      strip_urls=True, lenient=True, keep=keep)
-        # cross-turn dedupe: drop sentences already present in the corpus
-        fresh = []
+        # cross-turn dedupe: drop sentences already present in the corpus.
+        # The new ones count as present once their rows are, below: noted
+        # here, a message whose encoding fails could never be sent again
+        fresh, noted = [], set()
         for s in sentences:
             h = self._norm_hash(s)
-            if h not in self._seen_hashes:
-                self._seen_hashes.add(h)
+            if h not in self._seen_hashes and h not in noted:
+                noted.add(h)
                 fresh.append(s)
         n_filtered = len(all_texts) - len(fresh)
         if not fresh:
@@ -597,16 +599,14 @@ class SessionTrie:
                 self.n_near_dups += n_near_dups
                 self._log_near_dups(records)
                 # A suppressed sentence lives in the corpus NOWHERE, so its
-                # hash must be withdrawn from the cross-turn dedupe: an
-                # exact re-send is then judged afresh — re-gated (and
-                # logged, and counted) while the gate is on, ingestible
-                # again once it is off or the threshold raised. Leaving the
-                # hash would drop re-sends silently forever, even across
-                # launches with the gate disabled. The hash was added THIS
-                # call (a pre-existing hash never reaches the gate), so the
-                # withdrawal cannot expose an older corpus sentence.
+                # hash must stay out of the cross-turn dedupe: an exact
+                # re-send is then judged afresh — re-gated (and logged, and
+                # counted) while the gate is on, ingestible again once it
+                # is off or the threshold raised. Keeping the hash would
+                # drop re-sends silently forever, even across launches with
+                # the gate disabled.
                 for r in records:
-                    self._seen_hashes.discard(self._norm_hash(r["text"]))
+                    noted.discard(self._norm_hash(r["text"]))
                 fresh = [fresh[i] for i in keep_rows]
                 attn = [attn[i] for i in keep_rows]
                 bge = bge[keep_rows]
@@ -624,6 +624,7 @@ class SessionTrie:
 
         turn = self._next_turn_index
         filed_at = time.time() if filed_at is None else float(filed_at)
+        self._seen_hashes |= noted
         for i, sent in enumerate(fresh):
             ar = attn[i]
             kw = {}

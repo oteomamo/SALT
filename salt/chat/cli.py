@@ -52,7 +52,7 @@ from salt.agents.personas import (CHAT_WORKER, PersonaError, bind,
 from salt.agents.worker import (BUSY, ChatHandle, DEAD, PersonaHandle,
                                 WorkerError, WorkerHandle, capability_line,
                                 check_records, schema_smoke)
-from salt.chat.ingest import IngestWorker
+from salt.chat.ingest import IngestWorker, failure_note
 from salt.chat.kvtrace import KVTrace
 from salt.chat.pdfio import (PLAIN_SUFFIXES, ExtractionError,
                              is_protected_unit, read_document,
@@ -2467,14 +2467,7 @@ def submit_tail_save(state):
 def report_ingest_failures(failures):
     # the worker never prints - failures surface here, at the next barrier
     for f in failures:
-        if f.get("payload") is None:
-            note = ("traceback in ingest_failures.jsonl"
-                    if f.get("journaled") else "journal write also failed")
-        elif f.get("journaled"):
-            note = "message text kept in ingest_failures.jsonl"
-        else:
-            note = "the journal write ALSO failed, text not preserved"
-        print(f"[ingest] {f['label']} failed: {f['error']} - {note}")
+        print(f"[ingest] {failure_note(f)}")
 
 
 def settle(state):

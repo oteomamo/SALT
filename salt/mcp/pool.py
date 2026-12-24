@@ -17,6 +17,8 @@ import sys
 import time
 from pathlib import Path
 
+from salt.chat.ingest import failure_note
+
 # how many conversations stay open at once. Each one costs its trie and
 # its embeddings in memory, so this is a memory bound, not a policy
 DEFAULT_CAPACITY = 8
@@ -32,10 +34,11 @@ class OpenSession:
     def __init__(self, trie, ingest, warnings=(), read_only=False):
         self.trie = trie
         self.ingest = ingest
-        # everything the client should be told about this conversation
-        # that is not a refusal: a repair its files needed. Reported,
-        # never raised
+        # what the client should be told about this conversation that is
+        # not a refusal: a repair its files needed, for as long as it is
+        # open, and a message that could not be stored, once
         self.warnings = list(warnings)
+        self.failed = []
         self.read_only = read_only
         self.touched = time.monotonic()
         # what the last read of this conversation measured, kept so the
@@ -54,10 +57,18 @@ class OpenSession:
             self.warnings.append(repair_note(self.trie))
 
     def drain(self):
-        """Every submitted job finished, so a read sees every write."""
+        """Every submitted job finished, so a read sees every write. A
+        job that failed is told to the client, which may have been
+        answered long before it ran."""
         failures = self.ingest.drain()
+        self.failed += map(failure_note, failures)
         self.refresh()
         return failures
+
+    def told(self):
+        """The warnings of one reply."""
+        notes, self.failed = self.warnings + self.failed, []
+        return notes
 
     def close(self):
         """Drain, save what changed, then let go. A read-only server
@@ -67,10 +78,11 @@ class OpenSession:
         The drain comes first and its failure cannot skip the save: a
         session being closed under a queue still holding jobs is exactly
         when the rows are worth the most, and dropping them because the
-        last one failed would lose the ones that did not.
+        last one failed would lose the ones that did not. What failed and
+        was not told yet is returned.
         """
         try:
-            return self.ingest.close()
+            return self.failed + list(map(failure_note, self.ingest.close()))
         finally:
             if self.trie.dirty and not self.read_only:
                 self.trie.save()
@@ -102,6 +114,7 @@ class SessionPool:
         self.synchronous = synchronous
         self.read_only = read_only
         self.open = {}
+        self.untold = {}    # by conversation, what a closed session kept
         self.evictions = 0
 
     # ── opening ──────────────────────────────────────────────────────
@@ -128,8 +141,10 @@ class SessionPool:
             journal_path=trie.cache_dir / "ingest_failures.jsonl",
             synchronous=self.synchronous)
         note = repair_note(trie)
-        return OpenSession(trie, ingest, warnings=[note] if note else [],
-                           read_only=self.read_only)
+        session = OpenSession(trie, ingest, warnings=[note] if note else [],
+                              read_only=self.read_only)
+        session.failed = self.untold.pop(conversation_id, [])
+        return session
 
     def get(self, conversation_id):
         """The open session for this id, opening it if needed."""
@@ -160,7 +175,9 @@ class SessionPool:
         session = self.open.pop(conversation_id, None)
         if session is None:
             return False
-        session.close()
+        failed = session.close()
+        if failed:
+            self.untold[conversation_id] = failed
         return True
 
     def close_all(self):

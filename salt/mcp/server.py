@@ -33,6 +33,7 @@ import logging
 import os
 import signal
 import sys
+import threading
 from typing import Any
 
 from salt.mcp.errors import (DEFAULT_MAX_CHARS, ToolError, guarded,
@@ -113,11 +114,14 @@ class Engine:
     """The resident encoder and the settings every call compresses under.
 
     Built once per server, on the first call that needs it, because a
-    client may connect and never compress anything.
+    client may connect and never compress anything. Every open session
+    stores its messages on a thread of its own, and the encoder serves
+    one of them at a time, so each use of it holds the lock.
     """
 
     def __init__(self, device):
         self.device = device
+        self.lock = threading.Lock()
         self.tokenizer = None
         self.model = None
         self.args = None
@@ -223,8 +227,9 @@ def session_payload(pool, conversation_id, created=False):
            "n_turns": trie.n_turns,
            "n_sentences": trie.n_sentences,
            "path": str(trie.cache_dir)}
-    if session.warnings:
-        out["warnings"] = list(session.warnings)
+    warnings = session.told()
+    if warnings:
+        out["warnings"] = warnings
     return out
 
 
@@ -278,7 +283,7 @@ def session_stats_payload(pool, conversation_id):
     session.drain()
     trie = session.trie
     return {"conversation_id": trie.conversation_id,
-            "warnings": list(session.warnings),
+            "warnings": session.told(),
             "snapshot": snapshot(session, session.last_stats),
             "snapshot_schema": SCHEMA,
             "n_turns": trie.n_turns,
@@ -300,11 +305,15 @@ def add_turns(engine, pool, conversation_id, exchange, sync=False,
     """Add one side of a conversation, or a whole exchange at once.
 
     The rows go through the session's ingest worker, the same FIFO the
-    REPL uses, so the encode order is the order they were said in. With
-    `sync` the call waits for the queue to finish - the worker thread
-    still does the work, which is what keeps the trie single-submitter -
-    and a failure is reported here rather than journaled.
+    REPL uses, so the encode order is the order they were said in, and a
+    short message is kept as it is there. With `sync` the call waits for
+    the queue to finish - the worker thread still does the work, which is
+    what keeps the trie single-submitter - and a failure is named in the
+    `warnings` of this reply rather than of the next read.
+    `new_sentences` counts what this call's own messages have stored by
+    the time it answers.
     """
+    from salt.engine.chat_text import keep_chat_unit
     if pool.read_only:
         refuse_write("session_add_turn", "add to a conversation's memory")
     rows = []
@@ -326,25 +335,35 @@ def add_turns(engine, pool, conversation_id, exchange, sync=False,
 
     engine = engine.ready()
     session = pool.get(known(pool, conversation_id))
-    before = session.trie.n_sentences
+    stored = []
+
+    def store(role, text):
+        with engine.lock:
+            info = session.trie.add_turn(
+                text, role=role, tokenizer=engine.tokenizer,
+                model=engine.model, device=engine.device, save=False,
+                keep=keep_chat_unit if role == "user" else None)
+        stored.append(info["added"])
+
     for role, text in rows:
         session.ingest.submit(
-            lambda role=role, text=text: session.trie.add_turn(
-                text, role=role, tokenizer=engine.tokenizer,
-                model=engine.model, device=engine.device, save=False),
+            lambda role=role, text=text: store(role, text),
             label=f"{role}-message ingest", payload=text)
     session.ingest.submit(
         lambda: session.trie.save() if session.trie.dirty else None,
         label="session save")
     failures = session.drain() if sync else []
-    return {"conversation_id": session.conversation_id,
-            "added": len(rows),
-            "n_turns": session.trie.n_turns,
-            "n_sentences": session.trie.n_sentences,
-            "new_sentences": session.trie.n_sentences - before,
-            "pending": session.ingest.pending,
-            "failures": len(failures),
-            "sync": bool(sync)}
+    out = {"conversation_id": session.conversation_id,
+           "added": len(rows),
+           "n_turns": session.trie.n_turns,
+           "n_sentences": session.trie.n_sentences,
+           "new_sentences": sum(stored),
+           "pending": session.ingest.pending,
+           "failures": len(failures),
+           "sync": bool(sync)}
+    if failures:
+        out["warnings"] = session.told()
+    return out
 
 
 def read_ceiling(memory_cap):
@@ -368,11 +387,13 @@ def session_memory(engine, pool, conversation_id, query,
 
     The block is the labeled one a saltChat turn is given, headed by
     where each excerpt came from, and it stops at the ceiling a chat
-    turn has. Reading is a turn here: the selection is committed, so
-    the next call sees the coverage this one moved, exactly as a chat
-    turn would.
+    turn has. A fraction of a short conversation holds no whole sentence,
+    so a read has room for the one closest to the question. Reading is a
+    turn here: the selection is committed, so the next call sees the
+    coverage this one moved, exactly as a chat turn would.
     """
     from salt.chat.cli import format_memory_block
+    from salt.engine.trie_core import embed_query
     query = need_text("session_memory's query", query, max_chars)
     budget_pct = need_budget(budget_pct)
     known(pool, conversation_id)
@@ -387,6 +408,7 @@ def session_memory(engine, pool, conversation_id, query,
         # field on the empty conversation gets an empty value, never a
         # missing one
         return {"conversation_id": trie.conversation_id, "memory": "",
+                "warnings": session.told(),
                 "stats": {"n_selected": 0, "n_sentences": 0,
                           "n_turns": trie.n_turns,
                           "theme_coverage_pct": None,
@@ -397,11 +419,15 @@ def session_memory(engine, pool, conversation_id, query,
                           "word_budget_capped": False,
                           "committed": False,
                           "query": query}}
-    comp = trie.compress(query=query, budget_pct=budget_pct,
-                         tokenizer=engine.tokenizer, model=engine.model,
-                         device=engine.device,
-                         max_words=read_ceiling(memory_cap),
-                         defer_commit=True)
+    with engine.lock:
+        vector = embed_query(query, engine.tokenizer, engine.model,
+                             engine.device)
+        comp = trie.compress(query=query, budget_pct=budget_pct,
+                             tokenizer=engine.tokenizer, model=engine.model,
+                             device=engine.device, query_embedding=vector,
+                             max_words=read_ceiling(memory_cap),
+                             memory_floor=trie.closest_words(vector),
+                             defer_commit=True)
     selected = comp["selected_sent_idx"]
     block = format_memory_block(trie, selected)
     # a read is a turn, and commits like one. A read-only server drops
@@ -413,6 +439,7 @@ def session_memory(engine, pool, conversation_id, query,
     stats = session.last_stats = comp["stats"]
     return {"conversation_id": trie.conversation_id,
             "memory": block,
+            "warnings": session.told(),
             "stats": {"n_selected": len(selected),
                       "n_sentences": trie.n_sentences,
                       "n_turns": trie.n_turns,
@@ -500,11 +527,12 @@ def ingest_document(engine, pool, conversation_id, path=None, text=None,
     trie = session.trie
     merging = name in trie.attached_sources
     before = trie.n_sentences
-    info = trie.add_turn(body, role="doc", tokenizer=engine.tokenizer,
-                         model=engine.model, device=engine.device,
-                         source=name,
-                         sentences=split_document_sentences(body),
-                         keep=is_protected_unit, save=True)
+    with engine.lock:
+        info = trie.add_turn(body, role="doc", tokenizer=engine.tokenizer,
+                             model=engine.model, device=engine.device,
+                             source=name,
+                             sentences=split_document_sentences(body),
+                             keep=is_protected_unit, save=True)
     return {"conversation_id": trie.conversation_id,
             "source": name,
             "merged_into_existing": merging,
@@ -557,8 +585,13 @@ def build_server(engine, pool=None, roster=None,
                  structured_output=True)
     def salt_compress(text: str, budget_pct: float = DEFAULT_BUDGET_PCT,
                       query: str = "") -> dict[str, Any]:
-        return guarded(compress_text, engine, text, budget_pct,
-                       query or None, max_chars=max_chars)
+        # a call takes its turn first and the encoder inside it: the
+        # other way round, two calls wait for each other for good
+        def alone():
+            with engine.lock:
+                return compress_text(engine, text, budget_pct,
+                                     query or None, max_chars=max_chars)
+        return guarded(alone)
 
     # the handles the delegation tools open outlive the calls that opened
     # them, so shutdown needs a way back to them

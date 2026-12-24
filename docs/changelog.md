@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.65
+## 3.0.0 - 3.0.66
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -214,6 +214,14 @@ the details, and the 2.11 section below lists each step.
   how many sentences came in. Two chats started in the same second get
   names of their own. Restart servers and chats that ran before the
   update, an older version still saves over the others.
+- **3.0.66** `salt-mcp` keeps a short message such as "Door code: 4471",
+  which it reported as added and then dropped. `new_sentences` counts
+  what the call's own messages stored. A message that fails to store is
+  named once in the `warnings` of a reply and can be sent again, where a
+  second try used to count as a repeat. Two conversations that stored at
+  the same moment could lose a message, and now take turns. A read of a
+  short conversation has room for at least the sentence closest to the
+  query.
 
 ## 2.11.0 - 2.11.123
 

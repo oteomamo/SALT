@@ -180,11 +180,20 @@ saves a round trip. The work happens on the session's own worker, in
 the order it arrived. Pass `sync` to wait for it, which is worth doing
 when the next thing you do is read.
 
-`session_memory` is the read. Give it a query and it returns the
-labeled memory block a chat turn would be given: excerpts grouped by
-where they came from, each conversation excerpt marked with the turn
-and the speaker. `budget_pct` sets how much of the conversation the
-block may spend, defaulting to the session's own budget.
+A short message such as "Door code: 4471" is remembered like any other.
+In the reply `added` counts the messages the call took in, and
+`new_sentences` the sentences of theirs that are stored so far, which is
+the final number when `sync` was set. It is 0 for a message the
+conversation already holds word for word, and for one that has no words
+in it or is mostly a link.
+
+`session_memory` is the read. Give it a query and it returns the labeled
+memory block a chat turn would be given: excerpts grouped by where they
+came from, each conversation excerpt marked with the turn and the
+speaker. `budget_pct` sets how much of the conversation the block may
+spend, defaulting to the session's own budget. A fraction of a short
+conversation can be less than one sentence, so a read always has room
+for the one closest to the query.
 
 The block stops at the ceiling a chat turn has, however long the
 conversation is and whatever `budget_pct` asks for. The server has no
@@ -203,11 +212,13 @@ Open sessions are held warm, up to `--max-open-sessions` of them. Past
 that the one used longest ago is closed, and closing writes it first,
 so a conversation is never dropped with unsaved turns in it.
 
-Anything a client should know about a conversation that is not a
-refusal comes back in a `warnings` list on the reply, such as a repair
-its files needed. A conversation whose files disagree after a crash is
-rolled back to its last complete state as it opens, the dropped text is
-kept in `load_repairs.jsonl` beside it, and the reply says what was
+Anything a client should know about a conversation that is not a refusal
+comes back in a `warnings` list on the reply, such as a message that
+could not be stored or a repair its files needed. A message that failed
+is named once, by the reply that waited for it or else by the next one,
+and can be sent again. A conversation whose files disagree after a crash
+is rolled back to its last complete state as it opens, the dropped text
+is kept in `load_repairs.jsonl` beside it, and the reply says what was
 dropped.
 
 However the server ends, it ends the same way. A client hanging up, a

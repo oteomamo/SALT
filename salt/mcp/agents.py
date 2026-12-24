@@ -233,13 +233,16 @@ def remember_answer(state, result, target):
         return False
     session = state.session
     engine = state.runtime.engine
-    session.ingest.submit(
-        lambda: session.trie.add_turn(
-            text, role="worker", origin=target,
-            tokenizer=engine.tokenizer, model=engine.model,
-            device=engine.device, dedup_cos=state.dedup_cos,
-            max_sentences=state.max_sentences, save=False),
-        label="worker-message ingest", payload=text)
+
+    def store():
+        with engine.lock:
+            session.trie.add_turn(
+                text, role="worker", origin=target,
+                tokenizer=engine.tokenizer, model=engine.model,
+                device=engine.device, dedup_cos=state.dedup_cos,
+                max_sentences=state.max_sentences, save=False)
+
+    session.ingest.submit(store, label="worker-message ingest", payload=text)
     session.ingest.submit(
         lambda: session.trie.save() if session.trie.dirty else None,
         label="session save")
@@ -298,8 +301,11 @@ def run_delegation(runtime, task, conversation_id="", target=None,
     # message and end the session
     with contextlib.redirect_stdout(sys.stderr):
         runtime.engine.ready()
-        context = (build_context(state, req) if session is not None
-                   else DelegationContext())
+        context = DelegationContext()
+        if session is not None:
+            session.drain()
+            with runtime.engine.lock:
+                context = build_context(state, req)
         result = delegate(state, req, context=context)
         remembered = bool(session is not None and req.ingest and result.ok
                           and result.text.strip()
