@@ -24,6 +24,9 @@ CPU only, no model weights. Asserts:
      tokenizer's id is missing, and nothing extra when they agree.
   5. The HF runner names the dtype the way the installed transformers
      reads it: torch_dtype before 4.56, dtype from 4.56 on.
+  6. Without a GPU the chat starts on the CPU and says so, the in-process
+     vLLM engine is refused with the reason, and a card named on the
+     command line is still the one it asks for.
 
 Usage:
     python scripts/chat_models_regression.py
@@ -38,6 +41,7 @@ import sys
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -51,7 +55,7 @@ from tokenizers import (Tokenizer, decoders, models, pre_tokenizers,
 from transformers import AutoTokenizer, PreTrainedTokenizerFast
 
 from salt.chat import runner as runner_mod
-from salt.chat import registry, tokload
+from salt.chat import cli, registry, tokload
 from salt.chat.registry import list_models
 from salt.chat.runner import ChatRunner, dtype_keyword, eos_union
 from salt.chat.tokload import (PROBE, engine_tokenizer, faithful,
@@ -371,11 +375,58 @@ def check_dtype():
           f"and this {transformers.__version__} load passes {want}")
 
 
+class Loading(Exception):
+    """Raised where the encoder would load, with the device it goes to."""
+
+
+def check_no_gpu():
+    def load(name, device):
+        raise Loading(device)
+
+    asked = []
+
+    def start(card, *argv):
+        def available():
+            asked.append(os.environ.get("PYTORCH_NVML_BASED_CUDA_CHECK"))
+            return card
+
+        out = io.StringIO()
+        with mock.patch.object(torch.cuda, "is_available", available), \
+                mock.patch.object(cli, "load_bge", load), \
+                mock.patch.object(cli, "list_models", lambda: []), \
+                mock.patch.object(cli, "resolve_model", lambda name: {
+                    "alias": name, "downloaded": True}), \
+                mock.patch.dict(os.environ), \
+                contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(out):
+            try:
+                return cli.main(["--model", "m", *argv]), out.getvalue()
+            except Loading as exc:
+                return exc.args[0], out.getvalue()
+
+    for backend in ("hf", "vllm-serve"):
+        where, said = start(False, "--backend", backend)
+        assert where == "cpu" and "No CUDA GPU found" in said, (where, said)
+    code, said = start(False, "--backend", "vllm")
+    assert code == 1 and "needs a CUDA GPU" in said, (code, said)
+    assert asked[-1] == "1", "vLLM cannot fork its engine after this question"
+    for argv, want in ((("--gpu", "1"), "cuda:1"),
+                       (("--device", "cuda"), "cuda"),
+                       (("--device", "cpu"), "cpu")):
+        where, said = start(False, *argv)
+        assert where == want and "No CUDA GPU" not in said, (argv, where)
+    where, said = start(True)
+    assert where == "cuda" and "No CUDA GPU" not in said, (where, said)
+    print("6. without a GPU: the chat starts on the CPU and says so, the "
+          "in-process vLLM engine is refused, and a named card is kept")
+
+
 def main():
     check_fixtures()
     check_registered()
     check_eos()
     check_dtype()
+    check_no_gpu()
     print("PASS")
 
 

@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.72
+## 3.0.0 - 3.0.73
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -260,6 +260,10 @@ the details, and the 2.11 section below lists each step.
   that vLLM was missing. It now runs in the conda environment `salt` or
   in your active venv, compresses on the CPU without a GPU, and scores
   with the Hugging Face backend without vLLM.
+- **3.0.73** `saltChat` starts on a machine without a GPU. It asked for
+  a card in any case and ended in a traceback unless `--device cpu` was
+  given. It now runs on the CPU there and says so in one line. A card
+  named with `--gpu` or `--device` is still the one it uses.
 
 ## 2.11.0 - 2.11.123
 

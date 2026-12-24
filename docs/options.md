@@ -124,7 +124,7 @@ Backends and hardware:
 |---|---|---|
 | `--backend hf\|vllm\|vllm-serve` | `hf` | how the chat model runs |
 | `--server-url URL` | localhost 8000 | the `vllm-serve` backend's server |
-| `--device D` | auto | device for the chat model |
+| `--device D` | `cuda`, or `cpu` without a GPU | device for the chat model |
 | `--gpu LIST` | none | card index or comma list, several cards shard the model |
 | `--bge-device D` | same as model | device for the encoder |
 | `--gpu-mem-util F` | `0.80` across several cards, `0.85` alone | fraction of each card the engine may claim |

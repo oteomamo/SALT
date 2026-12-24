@@ -4185,8 +4185,9 @@ def build_parser():
                    help="session id; reuse one to resume its trie "
                         "(default: a fresh timestamped id)")
     p.add_argument("--device", default=None,
-                   help="device for the chat model "
-                        "(default: cuda, or cuda:<gpu> when --gpu is set)")
+                   help="device for the chat model (default: cuda, or "
+                        "cuda:<gpu> when --gpu is set, or cpu on a machine "
+                        "without a CUDA GPU)")
     p.add_argument("--gpu", default=None, metavar="LIST",
                    help="CUDA GPU index or comma list in PCI order: --gpu 0 "
                         "or --gpu 0,1. Several cards split the chat model's "
@@ -4776,6 +4777,7 @@ def main(argv=None):
     except ValueError as exc:
         print(exc, file=sys.stderr)
         return 1
+    card_named = args.device or gpus
     args.device, args.bge_device, args.gpu_mem_util, cuda_order = \
         resolve_gpu_devices(gpus, args.device, args.bge_device,
                             args.gpu_mem_util)
@@ -4798,6 +4800,17 @@ def main(argv=None):
     if args.list:
         print_models()
         return 0
+
+    if args.backend == "vllm":
+        # answered by the driver alone, so vllm can still fork its engine
+        os.environ.setdefault("PYTORCH_NVML_BASED_CUDA_CHECK", "1")
+    if not card_named and not torch.cuda.is_available():
+        if args.backend == "vllm":
+            print("--backend vllm needs a CUDA GPU and none was found. The "
+                  "default backend runs on the CPU.", file=sys.stderr)
+            return 1
+        args.device = "cpu"
+        print("No CUDA GPU found: running on the CPU, which is slower.")
 
     if args.conversation_id and not valid_session_id(args.conversation_id):
         print("--conversation-id may only contain letters, digits, '.', '_', '-'.",

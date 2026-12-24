@@ -29,7 +29,8 @@ saltChat --model qwen05 --conversation-id demo1 --doc report.txt
 ```
 
 The default backend runs the model through HF transformers and works
-on any machine, for any model type the installed transformers knows.
+on any machine, on the CPU when it finds no GPU, for any model type the
+installed transformers knows.
 `--backend vllm` serves the same registered weights through an
 in-process vLLM engine with automatic prefix caching, so the stable prompt
 head and tail are reused from the GPU KV cache instead of being re-prefilled
