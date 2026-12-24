@@ -313,11 +313,14 @@ declared helper is not there.
 | `ingest` | keep the answer as a turn of the conversation |
 
 With a `conversation_id` the task travels with that conversation's
-memory, selected for the task the way a chat turn selects it. Selecting
-it changes nothing: the conversation is the same after a delegation as
-before it, which is what makes it safe to ask several helpers the same
-question. Without one it is a task on its own, and the helper gets no
-context at all.
+memory, selected for the task the way a chat turn selects it, and with
+at least the sentence closest to it. Selecting it changes nothing: the
+conversation is the same after a delegation as before it, which is what
+makes it safe to ask several helpers the same question. Without one it
+is a task on its own, and the helper gets no context at all.
+
+The server takes one call at a time, so a call made while a helper is
+still answering waits for that answer.
 
 The answer comes back with what it cost and how much context it went
 out with. Every delegation under a conversation is also filed in

@@ -14,8 +14,10 @@ same delegation. Worker handles live on the runtime instead of the
 call, because a handle holds an open client and rebuilding it per call
 would reconnect every time.
 
-Nothing here runs off the main loop: a worker call is HTTP and the trie
-is only ever read by the thread the tool call arrives on.
+The SDK runs a tool on a thread of its own, one tool at a time behind
+the server's lock, and a delegation runs on that thread from end to end:
+the trie is read there before the worker is asked, and nothing else
+touches it until the answer is in.
 """
 
 import contextlib
@@ -270,6 +272,7 @@ def run_delegation(runtime, task, conversation_id="", target=None,
     memory, selected for the task and committed to nothing. Without one
     it is a context-free delegation: the worker gets the task alone.
     """
+    from salt.engine.trie_core import embed_query
     from salt.mcp.errors import DEFAULT_MAX_CHARS, ToolError, need_budget, \
         need_text
     from salt.mcp.server import known, refuse_write
@@ -292,7 +295,6 @@ def run_delegation(runtime, task, conversation_id="", target=None,
                             "this server keeps no conversations")
         session = runtime.pool.get(known(runtime.pool, conversation_id))
     handle = runtime.target(target)
-    state = DelegationState(runtime, session)
     req = DelegationRequest(task=task, target=handle.name,
                             context_query=context_query or None,
                             budget_pct=budget_pct, ingest=bool(ingest))
@@ -300,13 +302,22 @@ def run_delegation(runtime, task, conversation_id="", target=None,
     # protocol itself: a trim note printed onto it would be read as a
     # message and end the session
     with contextlib.redirect_stdout(sys.stderr):
+        # the encoder first, since the state carries it to the selection
         runtime.engine.ready()
+        state = DelegationState(runtime, session)
         context = DelegationContext()
         if session is not None:
             session.drain()
             with runtime.engine.lock:
+                if session.trie.n_sentences:
+                    # like a read, a task gets the closest sentence
+                    vector = embed_query(req.query, state.bge_tok,
+                                         state.bge_model, state.bge_device)
+                    state.memory_floor = max(
+                        state.memory_floor or 0,
+                        session.trie.closest_words(vector))
                 context = build_context(state, req)
-        result = delegate(state, req, context=context)
+        result = delegate(state, req, context=context, off_thread=True)
         remembered = bool(session is not None and req.ingest and result.ok
                           and result.text.strip()
                           and remember_answer(state, result, handle.name))

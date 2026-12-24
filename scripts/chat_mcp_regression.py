@@ -44,7 +44,8 @@ client does, and covers the surface a client depends on:
      conversation's memory selected for it, leaves a ledger line under
      the session, remembers the answer as a worker row when asked to
      with the model's working cut out of it, and commits nothing to the
-     conversation either way.
+     conversation either way. The same task asked through the tool
+     itself, as the first call a server gets, is answered too.
  12. Hardening: a session evicted while its ingest queue is still full
      loses nothing, a conversation damaged between two file writes opens
      repaired and says so, and a server killed mid-session closes down
@@ -1237,7 +1238,8 @@ def check_delegation(root):
     from salt.mcp.agents import AgentRuntime, roster_payload, run_delegation
     from salt.mcp.errors import ToolError
     from salt.mcp.pool import SessionPool
-    from salt.mcp.server import Engine, add_turns, create_session
+    from salt.mcp.server import (Engine, add_turns, build_server,
+                                 create_session)
 
     engine = Engine("cpu").ready()
     pool = SessionPool(root)
@@ -1344,12 +1346,38 @@ def check_delegation(root):
         assert not alone["recorded"] and alone["conversation_id"] == "", alone
         assert "december" not in sent_prompt(runtime, stub), (
             "a context-free delegation carried a conversation with it")
+
+        # a young conversation is worth sending too
+        create_session(pool, "mcp-young")
+        add_turns(engine, pool, "mcp-young", [
+            {"role": "user", "text": "The spare key hangs behind the boiler."}],
+            sync=True)
+        young = run_delegation(runtime, "where is the spare key",
+                               conversation_id="mcp-young")
+        assert young["context"]["n_selected"] == 1 and "behind the boiler" in \
+            sent_prompt(runtime, stub), young
         pool.close_all()
         runtime.close()
+
+        # as a client asks it: the SDK gives the tool a thread of its
+        # own, and this server has not loaded its encoder yet
+        cold = build_server(Engine("cpu"), pool=pool,
+                            roster=worker_roster(stub.url))
+        said = payload(asyncio.run(cold.call_tool("salt_delegate", {
+            "task": "what carries the evening in winter",
+            "conversation_id": cid, "budget_pct": 0.6})))
+        assert said["status"] == "ok" and said["answer"] == "".join(
+            ANSWER), said
+        assert said["context"]["n_selected"] > 0 and "december" in \
+            sent_prompt(cold.runtime, stub), said
+        pool.close_all()
+        cold.runtime.close()
     print("11. delegation: a task goes to the worker under the "
           "conversation's own memory, the ledger records it, an ingested "
-          "answer lands as a worker row with its reasoning cut, and the "
-          "conversation itself is byte for byte unchanged by either")
+          "answer lands as a worker row with its reasoning cut, the "
+          "conversation itself is byte for byte unchanged by either, a "
+          "conversation of one sentence is sent too, and the tool answers "
+          "as the first call of a server")
 
 
 def check_serial_and_sync(root):

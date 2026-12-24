@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.67
+## 3.0.0 - 3.0.68
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -229,6 +229,11 @@ the details, and the 2.11 section below lists each step.
   one whole sentence rather than as nothing. A text that names a control
   token such as `<|endoftext|>` no longer stops it or `salt` with an
   error.
+- **3.0.68** `salt_delegate` reaches its helper. Every call had ended in
+  a status of `error` before the helper was asked, because the server
+  runs a tool on a thread of its own and the helper's handle refused
+  that thread. A task also takes along at least the sentence closest to
+  it, where a short conversation sent nothing.
 
 ## 2.11.0 - 2.11.123
 

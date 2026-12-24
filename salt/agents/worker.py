@@ -675,7 +675,8 @@ class WorkerHandle:
         is refused instead: the day work fans out to several workers at
         once, each of them has to carry its results back rather than
         reach into the session, and ``off_thread`` is where that caller
-        says it does. Nothing in saltChat passes it.
+        says it does. A round of pieces passes it, and so does the MCP
+        server, whose tools run on a thread of their own.
         """
         if not off_thread and not on_main_thread():
             raise WorkerError(
