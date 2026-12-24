@@ -1686,10 +1686,16 @@ text's themes the result still covers.</p>
 <p>Without a query the result keeps what covers the text as a whole. With
 one, the selection is biased toward the sentences that answer it, which
 is the same thing a saltChat turn does with its memory.</p>
-<p>Compression is prose-shaped here: sentences are cleaned, split and
-filtered, then selected under the budget. That is the same path the
-<code>salt</code> command runs, with the same defaults, so a tool call and a
-command line give the same answer for the same text.</p>
+<p>The text is split by line and by sentence, the way a chat message is,
+and selected with the defaults of the <code>salt</code> command. Headings, table
+rows and short lines such as "Door code: 4471" stay, and so does what
+stands between <code>&lt;</code> and <code>&gt;</code>. Only a web page loses its tags, and a text
+with five or more closing tags is read as one. A link comes back as
+<code>&lt;url&gt;</code>, and a picture written into the text as <code>&lt;data&gt;</code>.</p>
+<p>A budget too small for any whole sentence is raised to one, so a short
+text comes back as its best sentence. The <code>word_budget</code> of the reply is
+the budget that was used. A text without a word or a number in it comes
+back empty with a <code>note</code> that says so.</p>
 <h2 id="conversations">Conversations</h2>
 <p><code>salt_compress</code> is a single shot: text in, shorter text out, nothing
 remembered. A session is the other way of working. <code>session_create</code>
