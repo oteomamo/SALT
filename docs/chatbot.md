@@ -38,7 +38,7 @@ every turn (install vLLM first, see
 [Installation step 5](installation.md)):
 
 ```bash
-saltChat --model qwen05 --backend vllm --gpu 1
+saltChat --model qwen05 --backend vllm
 ```
 
 A model too big for one card splits across several with a `--gpu` list,

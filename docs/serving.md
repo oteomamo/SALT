@@ -9,10 +9,11 @@ freely.
 ## Start a server
 
 ```bash
-saltServe qwen05 --gpu 1
+saltServe qwen05
 ```
 
-The command resolves the same model registry `saltChat` uses, prints
+`qwen05` is a model you have registered with `saltChat --add`, as on the
+[Chatbot mode](chatbot.md) page. The command uses the same registry, prints
 the exact `vllm serve` invocation it runs, and serves an OpenAI
 compatible API on `http://127.0.0.1:8000`. Ctrl-C stops it. One server
 serves one model. Anything after `--` passes to `vllm serve` unchanged,

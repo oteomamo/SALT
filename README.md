@@ -247,8 +247,12 @@ attached documents), and each turn it compresses the accumulated history into
 a query-biased context block under the token budget.
 
 ```bash
+saltChat --add Qwen/Qwen2.5-0.5B-Instruct --alias qwen05
 saltChat --model qwen05 --conversation-id demo1 --doc report.txt
 ```
+
+The first command downloads a small model and names it `qwen05`, and is
+needed once. The second starts a chat with it over a file of yours.
 
 Each turn searches the attached files the question is about, any file of
 one or two sentences and, when the question names a day, a month or a
