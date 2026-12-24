@@ -149,10 +149,17 @@ Without a query the result keeps what covers the text as a whole. With
 one, the selection is biased toward the sentences that answer it, which
 is the same thing a saltChat turn does with its memory.
 
-Compression is prose-shaped here: sentences are cleaned, split and
-filtered, then selected under the budget. That is the same path the
-`salt` command runs, with the same defaults, so a tool call and a
-command line give the same answer for the same text.
+The text is split by line and by sentence, the way a chat message is,
+and selected with the defaults of the `salt` command. Headings, table
+rows and short lines such as "Door code: 4471" stay, and so does what
+stands between `<` and `>`. Only a web page loses its tags, and a text
+with five or more closing tags is read as one. A link comes back as
+`<url>`, and a picture written into the text as `<data>`.
+
+A budget too small for any whole sentence is raised to one, so a short
+text comes back as its best sentence. The `word_budget` of the reply is
+the budget that was used. A text without a word or a number in it comes
+back empty with a `note` that says so.
 
 ## Conversations
 

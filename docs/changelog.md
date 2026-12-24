@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.66
+## 3.0.0 - 3.0.67
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -222,6 +222,13 @@ the details, and the 2.11 section below lists each step.
   the same moment could lose a message, and now take turns. A read of a
   short conversation has room for at least the sentence closest to the
   query.
+- **3.0.67** `salt_compress` keeps what a text says between `<` and `>`,
+  its short lines, its table rows and its sentences in any alphabet,
+  which it dropped before it selected anything. A web page still loses
+  its tags, and a text too short for its budget comes back as at least
+  one whole sentence rather than as nothing. A text that names a control
+  token such as `<|endoftext|>` no longer stops it or `salt` with an
+  error.
 
 ## 2.11.0 - 2.11.123
 

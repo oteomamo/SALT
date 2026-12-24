@@ -469,11 +469,12 @@ def _restore_math_glyphs(text):
     return text
 
 
-def _split_block_sentences(text):
+def _split_block_sentences(text, tags=True):
     """Sentence-split one reflowed block. Boundaries need terminal .!? and
     no small letter after it; abbreviations and single-letter initials are
     protected; when the block's brackets are balanced, boundaries inside
-    parentheses/brackets (citation lists, asides) are skipped."""
+    parentheses/brackets (citation lists, asides) are skipped. Without
+    `tags` a "(3)" numbers the step after it, not the equation before."""
     prot = _ABBR_RE.sub(lambda m: m.group(0).replace(".", _PH), text)
     prot = _INITIAL_RE.sub(lambda m: m.group(1) + _PH, prot)
     prot = _SPLIT_DECIMAL_RE.sub(_PH, prot)
@@ -501,6 +502,8 @@ def _split_block_sentences(text):
         prev = m.end()
     sents.append(prot[prev:])
     out = [s.replace(_PH, ".").strip() for s in sents if s.strip()]
+    if not tags:
+        return out
     # an equation's "(N)" tag belongs to the sentence it closes, not the
     # one that happens to follow it
     fixed = []

@@ -10,7 +10,10 @@ client does, and covers the surface a client depends on:
      arguments, since a renamed tool or a renamed argument breaks every
      client silently.
   3. salt_compress: a round trip on a real text, with the reply
-     schema-validated against what the tool declares.
+     schema-validated against what the tool declares. Text in angle
+     brackets, short and repeated lines and other alphabets come back, a
+     web page comes back without its tags, a wrapped paragraph in whole
+     sentences, and a short text as one of them.
   4. Refusals: an empty text and an impossible budget come back as
      errors rather than as an empty success.
   5. Sessions: create, resume, list and stats round-trip through a
@@ -65,6 +68,7 @@ Assert-based: refuses to run under python -O.
 import asyncio
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -164,6 +168,117 @@ def check_reply(out, budget, queried):
     return stats
 
 
+READING = ("The nitrate reading at the north jetty was < 2 mg/l on Monday. "
+           "Write to Ana <ana@firm.example> if the <timeout> value is not "
+           "30.\nDoor code: 4471\nThe model stops at <|endoftext|> by "
+           "itself.\nКвартира на п'ятому поверсі. Ключі зберігає Оксана.\n"
+           "The list is at https://firm.example/jetty/readings/2026 now.")
+PAGE = ("<!DOCTYPE html><html><head><title>Pool</title><style>p {color: red}"
+        "</style></head><body><h1>Opening hours</h1><ul><li>Monday to Friday"
+        "</li><li>Saturday</li></ul><table><tr><td>Adult</td><td>4 euro</td>"
+        "</tr></table><p>The pool opens at <b>seven</b> &amp; "
+        "closes at nine.</p></body></html>")
+SHIFTS = ("Shift plan\n\nMonday\nAnna Keller\nTuesday\nBen Weiss\n"
+          "Wednesday\nAnna Keller\n\nReferences\n\nInes Moura, head of the "
+          "harbour office\n0151 998877\n")
+WRAPPED = ("The council has agreed to repair the north jetty\nbefore the "
+           "winter, because the planks are loose and\nthe lamps have been "
+           "out since the storm of last\nMarch. The work begins on Monday "
+           "and takes about\nthree weeks.")
+RUSSIAN = ("Квартира находится на пятом этаже старого дома. Ключи хранит "
+           "соседка Оксана. Счётчик воды стоит в подвале за дверью. "
+           "Мусор вывозят по вторникам рано утром. Интернет подключают "
+           "в начале каждого месяца. Парковка во дворе только для жильцов.")
+
+
+PODS = "\n".join(f"shop-{name}-7d{i}c-x2kq   1/1   Running   0   {i}d   "
+                 f"10.0.{i}.4   node-{i % 3}" for i, name in enumerate(
+                     ("web", "cart", "mail", "search", "stock") * 3, 11))
+STEPS = ["Close the valve behind the pump before you begin.",
+         "(1) Open the lid with the small key from the desk.",
+         "(2) Take out the old filter and rinse the housing."]
+PEOPLE = "".join(f"<person><name>{n}</name><door>{k}</door></person>"
+                 for n, k in (("Ana", 4471), ("Ben", 4472), ("Cleo", 4473),
+                              ("Dora", 4474), ("Emil", 4475)))
+STOPS = ("港口图书馆在春天开放。读者可以借阅海图。帆船俱乐部每周五开会。",
+         "नाव गोदी में खड़ी है। चाबी रसोई में लटकी है। माली कल आएगा।")
+
+
+def check_units():
+    """How a text is parted, before anything is selected from it."""
+    from salt.mcp.text import prepare_text
+
+    def units(text):
+        return prepare_text(text, None)[0]
+
+    rows = units(PODS)
+    assert [r.split() for r in rows] == [
+        r.split() for r in PODS.splitlines()], rows[:2]
+    assert units(" ".join(STEPS)) == STEPS, units(" ".join(STEPS))
+    said = " ".join(units(PEOPLE))
+    assert "<data>" not in said and all(
+        w in said for w in ("Ana", "4471", "Emil", "4475")), said
+    for text in STOPS:
+        assert len(units(text)) == 3, units(text)
+    for text in (f"The page I mean:\n{PAGE}", f"\ufeff{PAGE}",
+                 f"```html\n{PAGE}\n```\n"):
+        said = " ".join(units(text))
+        assert "Adult | 4 euro" in said and "color" not in said \
+            and "<" not in said, said
+    link = "Ask Ana (https://firm.example/jetty) before the end of the week."
+    assert units(link) == [
+        "Ask Ana (<url>) before the end of the week."], units(link)
+    print(f"   units: {len(rows)} rows of a tool's list, numbered steps, "
+          f"data in one line, sentences without spaces between them, a page "
+          f"under a line about it and a link in brackets are parted as they "
+          f"are read")
+
+
+async def check_texts(session):
+    """What salt_compress makes of a text that is not plain prose."""
+    async def ask(text, budget):
+        return payload(await session.call_tool(
+            "salt_compress", {"text": text, "budget_pct": budget}))
+
+    kept = (await ask(READING, 1.0))["compressed"]
+    linked = re.sub(r"https\S+", "<url>", READING)
+    assert kept.split() == linked.split(), (
+        f"a full budget did not return the text as it was: {kept!r}")
+    page = (await ask(PAGE, 1.0))["compressed"]
+    assert page == ("Pool Opening hours Monday to Friday Saturday Adult | 4 "
+                    "euro The pool opens at seven & closes at nine."), page
+    for text in (SHIFTS, WRAPPED):      # a line said twice, a wrapped one
+        kept = (await ask(text, 1.0))["compressed"]
+        assert kept.split() == text.split(), kept
+    kept = (await ask(WRAPPED, 0.5))["compressed"]
+    assert kept in " ".join(WRAPPED.split()) and kept[-1] == ".", kept
+    kept = (await ask(RUSSIAN, 0.2))["compressed"]
+    assert kept and len(kept.split()) <= 8, kept
+    picture = "The plan:\n![](data:image/png;base64," + "iVBORw0K" * 300 + ")"
+    kept = (await ask(f"{picture}\n{TEXT}", 0.5))["compressed"]
+    assert "iVBORw0K" not in kept and len(kept) < len(TEXT), kept[:200]
+    one = await ask(TEXT.split(". ")[1] + ".", 0.1)
+    check_reply(one, 0.1, False)
+    assert one["compressed"].startswith("Winter evenings"), one
+    kept = (await ask("12 34 56\n78 90 11\n", 1.0))["compressed"]
+    assert kept.split() == ["12", "34", "56", "78", "90", "11"], kept
+    rack = "\n".join(f"Shelf {i}: {w} and more {w}" for i, w in enumerate(
+        "ropes sails lamps tools flags books charts cups".split()))
+    long = "The harbour office " + "asks every crew and " * 14 + "goes home."
+    some = await ask(f"{rack}\n{long}\n{rack.upper()}", 0.3)
+    assert some["stats"]["kept_words"] > 0.2 * some["stats"]["orig_words"], (
+        "a long sentence left a budget of short lines unused", some)
+    none = await ask("---\n* * *\n", 1.0)
+    assert not none["compressed"] and none["note"], none
+    assert set(none["stats"]) == STAT_KEYS, none
+    print(f"   texts: all {len(READING.split())} words of a text with angle "
+          f"brackets, a short line, a second alphabet and a link came back, "
+          f"a web page without its tags, a line said twice in both places, a "
+          f"wrapped paragraph in whole sentences, a picture as a word, one "
+          f"sentence under a budget of two words whole, and a text of rules "
+          f"alone empty with a note")
+
+
 DOC = (
     "The roof faces south and was replaced in 2019. "
     "The utility charges more for power between five and nine. "
@@ -237,6 +352,8 @@ async def drive(sessions):
                   f"{stats['kept_words']} under a quarter budget, the "
                   f"queried sentence among them, and every declared stat "
                   f"present and consistent")
+            check_units()
+            await check_texts(session)
 
             for bad, why in (({"text": "   "}, "an empty text"),
                              ({"text": TEXT, "budget_pct": 0}, "a zero budget"),

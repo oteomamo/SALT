@@ -61,8 +61,12 @@ DATASET_JOIN = {
 
 
 def count_tokens(text):
-    """GPT-4 BPE token count for actual-budget verification, or None."""
-    return len(_TIKTOKEN.encode(text)) if _TIKTOKEN and text else None
+    """GPT-4 BPE token count for actual-budget verification, or None. A
+    text that names a control token such as <|endoftext|> is counted as
+    text."""
+    if not (_TIKTOKEN and text):
+        return None
+    return len(_TIKTOKEN.encode(text, disallowed_special=()))
 
 
 # =============================================================================

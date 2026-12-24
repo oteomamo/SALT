@@ -1,0 +1,151 @@
+# -*- coding: utf-8 -*-
+"""What salt_compress does to a text before anything is selected from it.
+
+The text is split the way a chat message is, by line and by sentence, in
+the order it was written, and a short line such as "Door code: 4471" is a
+unit of its own. What stands between angle brackets is text ("< 2 mg/l",
+an address, a placeholder), unless the whole thing is a web page.
+"""
+
+import html
+import re
+
+# a page is told by how it opens, and nothing between angle brackets in it
+# is text. A piece of one is told by its closing tags, and only the names
+# HTML has are taken for tags there
+_PAGE_RE = re.compile(r"[\s\ufeff]*(?:<\?xml[^>]*>\s*|<!--.*?-->\s*)*"
+                      r"<(?:!doctype\s+html|html|head|body)\b",
+                      re.IGNORECASE | re.DOTALL)
+_OPENS_RE = re.compile(r"^[ \t\ufeff]*<(?:!doctype\s+html|html)\b",
+                       re.IGNORECASE | re.MULTILINE)
+_HIDDEN_RE = re.compile(r"<(script|style|svg|template|noscript)\b.*?</\1\s*>"
+                        r"|<!--.*?-->", re.IGNORECASE | re.DOTALL)
+_INLINE = ("a|abbr|b|bdi|big|cite|code|del|dfn|em|font|i|img|ins|kbd|label|"
+           "mark|q|s|samp|small|span|strike|strong|sub|sup|time|tt|u|var|wbr")
+_BLOCK = ("address|article|aside|blockquote|body|br|button|caption|center|"
+          "dd|details|div|dl|dt|figcaption|figure|footer|form|h[1-6]|head|"
+          "header|hr|html|iframe|input|li|link|main|meta|nav|ol|option|p|"
+          "picture|pre|section|select|source|summary|table|tbody|textarea|"
+          "tfoot|thead|title|tr|ul|video")
+_CELL_RE = re.compile(r"</t[dh]\s*>\s*(?=<t[dh]\b)", re.IGNORECASE)
+_TAG_RE = re.compile(
+    rf"</?(?:(?P<inline>{_INLINE}|t[dh])|{_BLOCK})(?:\s[^<>]*)?/?>",
+    re.IGNORECASE)
+_ANY_TAG_RE = re.compile(
+    rf"</?(?:(?P<inline>(?:{_INLINE}|t[dh])\b)|[a-z!?])[^<>]*>", re.IGNORECASE)
+_CLOSING_RE = re.compile(rf"</(?:{_INLINE}|{_BLOCK}|t[dh])\s*>", re.IGNORECASE)
+# this many closing tags make a text a piece of a page rather than a text
+# about tags
+PAGE_TAGS = 5
+
+# a link ends where a value, an attribute or a sentence goes on
+_LINK_RE = re.compile(
+    r"(?<=\()(?:https?://|www\.)(?:[^\s\"'<>,|\\()，。、；）]|\([^\s()]*\))+"
+    r"|(?:https?://|www\.)[^\s\"'<>,|\\，。、；）]+", re.IGNORECASE)
+# a file written into the text, such as a picture in a markdown page
+_DATA_RE = re.compile(r"data:[\w.+/;=-]*;base64,[\w+/=%-]+")
+# notes typed without capitals end their sentences all the same
+_END_RE = re.compile(r"(?<=[.!?])\s+")
+# writing that needs neither a capital nor a space after a full stop
+_STOP_RE = re.compile(r"[。！？।۔][」』”’）)]*")
+# no word is this long: data without spaces
+_RUN_RE = re.compile(r"[!-~]{200,}")
+# a word of code or data: a digit in it, or a sign between its letters
+_ODD_RE = re.compile(r"[\d_]|\w[!-&(-,./:-@\[-`{-~]+\w")
+
+
+def _page_at(text):
+    """Where the web page begins and ends that a text is, or that most of
+    it is, under a line about it or in a fence. None without one."""
+    if _PAGE_RE.match(text):
+        return 0, len(text)
+    opens = _OPENS_RE.search(text)
+    if opens is None:
+        return None
+    close = text.lower().rfind("</html>")
+    end = close + 7 if close > opens.start() else len(text)
+    return ((opens.start(), end) if 2 * (end - opens.start()) > len(text)
+            else None)
+
+
+def page_text(text):
+    """A web page without its tags, and any other text as it is. A row of
+    a table is one line."""
+    at = _page_at(text)
+    if at and at != (0, len(text)):
+        return (text[:at[0]] + page_text(text[at[0]:at[1]]) + "\n"
+                + text[at[1]:])
+    if at:
+        text, tags = _HIDDEN_RE.sub(" ", text), _ANY_TAG_RE
+    elif len(_CLOSING_RE.findall(text)) >= PAGE_TAGS:
+        tags = _TAG_RE
+    else:
+        return text
+    return html.unescape(tags.sub(
+        lambda m: "" if m.group("inline") else "\n",
+        _CELL_RE.sub(" | ", text)))
+
+
+def _odd(words):
+    return sum(bool(_ODD_RE.search(w)) for w in words) / len(words)
+
+
+def _unwrap(lines):
+    """The lines of a text, with a paragraph that was wrapped at a column
+    put back into one. Its lines are full, the next word did not fit, its
+    sentences run on from line to line and are made of words, which no
+    list, log or table is."""
+    out, block, known = [], [], 0
+    for line in [*map(str.strip, lines), ""]:
+        if line:
+            block.append(line)
+            continue
+        width = max(map(len, block)) if len(block) > 2 else known
+        pairs = list(zip(block, block[1:]))
+        full = sum(len(a) + 1 + len(b.split()[0]) > width for a, b in pairs)
+        runs = sum(b[0].isalpha() and not b[0].isupper() for _, b in pairs)
+        words = " ".join(block).split()
+        if (pairs and 40 <= width <= 120 and full >= 0.8 * len(pairs)
+                and 4 * runs >= len(pairs)
+                and _odd(words) <= 0.4
+                and _odd([line.split()[0] for line in block]) <= 0.4):
+            block, known = [" ".join(block)], width
+        out += block
+        block = []
+    return out
+
+
+def _open_run(match):
+    """Data without spaces, one record or field a line. What has nowhere to
+    be cut is a picture or a key, and leaves <data> in its place."""
+    run = re.sub(r"[}\]]+[,;]?|(?:</[^<>]*>|/>)+", r"\g<0>\n", match.group())
+    return _RUN_RE.sub("<data>", re.sub(r"[,;](?!\n)", r"\g<0> ", run))
+
+
+def prepare_text(text, tokenizer):
+    """The units a selection picks from, in their order: every line and
+    sentence with a letter or a digit in it. A link becomes <url> and
+    leaves the sentence around it.
+
+    Returns (units, the number of words that came in).
+    """
+    from salt.chat.pdfio import _split_block_sentences
+    from salt.engine.chat_text import (clean_chat_text, is_protected_chat_unit,
+                                       join_short_units)
+    from salt.engine.sentence_filter import _url_placeholder
+    from salt.engine.session_trie import _chunk_by_tokens
+
+    text = _LINK_RE.sub(_url_placeholder, clean_chat_text(page_text(text)))
+    text = _RUN_RE.sub(_open_run, _DATA_RE.sub("<data>", text))
+    units = []
+    for line in _unwrap(text.splitlines()):
+        for sentence in _split_block_sentences(line, tags=False):
+            for part in _STOP_RE.sub(r"\g<0>\n", sentence).splitlines():
+                for unit in (_END_RE.split(part)
+                             if len(part.split()) > 40 else [part.strip()]):
+                    if any(c.isalnum() for c in unit.replace("<url>", "")):
+                        units += _chunk_by_tokens(unit, tokenizer)
+    units = join_short_units(
+        units, lambda u: is_protected_chat_unit(u) or u.startswith("```"))
+    # a paragraph without spaces has as many words as sentences
+    return units, max(len(text.split()), sum(len(u.split()) for u in units))

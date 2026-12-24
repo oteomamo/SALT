@@ -8,9 +8,9 @@ for anything is a server that looks broken while it starts. The encoder
 loads on the first call that needs it and stays resident after.
 
 The compression itself is assembled here from the engine's own building
-blocks, the same ones salt/compress.py wires for a one-shot run. The
-defaults come from that command's parser, so a tool call and a command
-line compress a text the same way.
+blocks, the same ones salt/compress.py wires for a one-shot run, and the
+defaults come from that command's parser. The text is split the way a
+chat message is, since a client sends text and not a page.
 
 HOW THIS SURFACE IS ALLOWED TO GROW. A client discovers the tools at
 runtime and compiles nothing in, which is what makes adding safe and
@@ -143,9 +143,15 @@ class Engine:
 def compress_text(engine, text, budget_pct=None, query=None,
                   max_chars=DEFAULT_MAX_CHARS):
     """One text compressed under a token budget, optionally biased to a
-    query. Returns {"compressed": str, "stats": dict}."""
+    query. Returns {"compressed": str, "stats": dict}.
+
+    A budget too small for any whole sentence is raised to one, so a
+    short text comes back as its best sentence rather than as nothing,
+    and the reply's word_budget says so."""
     from salt.engine import compressor
     from salt.engine.celf import coverage_select
+    from salt.engine.chat_text import is_short_unit
+    from salt.mcp.text import prepare_text
 
     text = need_text("salt_compress", text, max_chars)
     budget = need_budget(budget_pct, DEFAULT_BUDGET_PCT)
@@ -153,15 +159,22 @@ def compress_text(engine, text, budget_pct=None, query=None,
     args, tok, model, device = (engine.args, engine.tokenizer, engine.model,
                                 engine.device)
 
-    sentences, all_texts, orig_words, word_budget, _ = \
-        compressor.prep_prose_sentences(text, "", tok, budget)
+    sentences, orig_words = prepare_text(text, tok)
+    word_budget = int(orig_words * budget)
+    if sum(len(s.split()) for s in sentences) > word_budget:
+        # what is picked from a text is picked once
+        first = {}
+        for s in sentences:
+            first.setdefault(s.lower(), s)
+        sentences = list(first.values())
     if not sentences:
-        # the same key set as the selected path, so the degenerate input
+        # the same stats as the selected path, so the degenerate input
         # (a text of pure symbols passes the guard and yields nothing)
         # cannot surprise a client that read the ordinary shape
         return {"compressed": "",
+                "note": "no line of this text holds a word or a number",
                 "stats": {"orig_words": orig_words, "kept_words": 0,
-                          "n_sentences": 0, "n_sentences_raw": len(all_texts),
+                          "n_sentences": 0, "n_sentences_raw": 0,
                           "n_selected": 0,
                           "word_budget": word_budget,
                           "actual_tokens": 0,
@@ -176,19 +189,37 @@ def compress_text(engine, text, budget_pct=None, query=None,
     query_kw, query_emb, query_pns, qtype = compressor.enrich_query(
         query, tok, model, device, args.extended_stopwords, args.bge_prefix)
 
-    clean_words = sum(sd["n_words"] for sd in sent_data)
-    if clean_words <= word_budget:
+    def select(rows, words):
+        return coverage_select(
+            rows, kw_df, theme_keywords, words,
+            query_keywords=query_kw, query_embedding=query_emb,
+            query_proper_nouns=query_pns, lam=args.lam,
+            query_mass_ratio=args.query_mass)
+
+    sizes = [sd["n_words"] for sd in sent_data]
+    whole = [n for n, s in zip(sizes, sentences)
+             if not is_short_unit(s)] or sizes
+    if sum(sizes) <= word_budget:
         compressed, used_words, sel_stats = compressor.fits_whole(
             sent_data, theme_keywords, " ",
             query_uncapped=args.query_uncapped,
             neighbor_window=args.neighbor_window, qtype=qtype,
             query_proper_nouns=query_pns)
     else:
-        selected, sel_stats = coverage_select(
-            sent_data, kw_df, theme_keywords, word_budget,
-            query_keywords=query_kw, query_embedding=query_emb,
-            query_proper_nouns=query_pns, lam=args.lam,
-            query_mass_ratio=args.query_mass)
+        asked, tight = word_budget, word_budget < min(whole)
+        if tight:
+            word_budget = max(whole)
+        selected, sel_stats = select(sent_data, word_budget)
+        while tight and len(selected) > 1:
+            left = {sr.sent_idx for sr in selected}
+            word_budget = sel_stats["words_used"] - 1
+            selected, sel_stats = select(
+                [sd for sd in sent_data if sd["sent_idx"] in left],
+                word_budget)
+        if tight and sel_stats["words_used"] <= asked:
+            # a short line serves best, and others fit beside it
+            word_budget = asked
+            selected, sel_stats = select(sent_data, word_budget)
         sel_stats["qtype"] = qtype
         # no structural anchors in a bare text: the same merge the command
         # line runs, with nothing to merge in
@@ -199,7 +230,7 @@ def compress_text(engine, text, budget_pct=None, query=None,
             "stats": {"orig_words": orig_words,
                       "kept_words": used_words,
                       "n_sentences": len(sentences),
-                      "n_sentences_raw": len(all_texts),
+                      "n_sentences_raw": len(sentences),
                       "n_selected": sel_stats.get("n_selected", 0),
                       "word_budget": word_budget,
                       "actual_tokens": compressor.count_tokens(compressed),
