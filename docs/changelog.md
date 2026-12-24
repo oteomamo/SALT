@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.75
+## 3.0.0 - 3.0.76
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -271,6 +271,13 @@ the details, and the 2.11 section below lists each step.
   latest messages and the files attached with `attach@` too, cut to what
   fits the model that answers. A file that does not fit is named on the
   screen.
+- **3.0.76** A small model no longer opens its reply with a memory block
+  of its own. The guide in the system prompt quoted the headers of the
+  block, and Llama 3.1 8B began most new chats by writing such a block,
+  with made-up sentences under it. The guide now says in words what a
+  header means, and that only SALT writes one. It also tells the model
+  to answer from what it knows when the memory has nothing to do with
+  the question.
 
 ## 2.11.0 - 2.11.123
 

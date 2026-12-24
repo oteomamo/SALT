@@ -107,9 +107,10 @@ MEMORY_BLOCK = (
     "SALT memory — compressed excerpts auto-selected for this message "
     "(partial, not full text; each section keeps original order):"
     "\n---\n{body}\n---")
-# Conversation section headers. Both spellings are a contract with the
-# reading guide in instructions.md — edit the two in lockstep. The
-# unlabeled form is what --no-turn-labels restores, byte for byte.
+# Conversation section headers. The reading guide in instructions.md says
+# in words what each part of a header means and never quotes one, since a
+# small model shown a header writes one itself. The unlabeled form is what
+# --no-turn-labels restores, byte for byte.
 CONVERSATION_LABEL = "[from the earlier conversation]"
 CONVERSATION_LABEL_TURN = "[from the earlier conversation — turn {turn}, {role}]"
 CONVERSATION_LABEL_AGE = (
@@ -129,11 +130,11 @@ CONVERSATION_MAP_LABEL_RECENT = (
 # re-read every turn, so edits apply live to a running session.
 INSTRUCTIONS_PATH = Path(__file__).resolve().parent / "instructions.md"
 FALLBACK_INSTRUCTIONS = (
-    'The "SALT memory" block at the top of the newest user message contains '
-    "compressed sentence excerpts from earlier conversation and attached "
-    "files, grouped by source — it is partial, not full text. Name the file "
-    "you draw on; if the excerpts don't cover a question, say so rather "
-    "than inventing content.")
+    "Some user messages begin with a passage that SALT, the memory of this "
+    "chat, picked from earlier turns and attached files. It is a selection, "
+    "not full text, and only SALT writes it, never you. Name the file you "
+    "draw on, and if the passage does not cover a question about a file or "
+    "an earlier turn, say so rather than inventing content.")
 
 
 def load_instructions():
@@ -833,7 +834,7 @@ def format_memory_block(trie, sel_idx, turn_labels=True, conv_map=False):
     source and per-file selected/total counts so the model knows both where
     an excerpt came from and how partial the selection is. Conversation
     excerpts additionally carry the turn and speaker they came from. The
-    labels match the reading guide in instructions.md.
+    reading guide in instructions.md explains the labels.
 
     `conv_map` prepends the conversation map as a first section: an index
     of what was discussed when, so the model can see a topic exists even
@@ -860,7 +861,7 @@ def format_memory_block(trie, sel_idx, turn_labels=True, conv_map=False):
     for src in sorted(k for k in by_src if k):
         idxs = by_src[src]
         # explicit quotes, not !r: repr flips to double quotes on names with
-        # apostrophes, breaking the label format instructions.md documents
+        # apostrophes
         sections.append(f"[from attached file '{src}' — {len(idxs)} of "
                         f"{totals[src]} indexed sentences]\n"
                         + " ".join(trie.texts[i] for i in idxs))
@@ -907,8 +908,8 @@ def attachment_inventory(trie, full_attachments):
     entries = {}
     for src in trie.attached_sources:
         entries[src] = (f"indexed by SALT ({trie.sources.count(src)} "
-                        f"sentences); relevant excerpts appear in the "
-                        f"'SALT memory' block")
+                        f"sentences); sentences from it appear in the "
+                        f"passage before a question")
     for name in full_attachments:
         prev = entries.get(name)
         entries[name] = (prev + "; also provided in full below" if prev

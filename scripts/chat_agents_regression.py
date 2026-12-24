@@ -2055,17 +2055,13 @@ def check_worker_labels(tmp, tok, mdl):
     assert cli.WORKER_LABEL_AGE == (
         "[from delegated work — turn {turn}, {origin}, {age}]"), (
         cli.WORKER_LABEL_AGE)
-    # the lockstep contract, made executable: the guide the model reads
-    # has to name the header the code actually emits
-    guide = (REPO / "salt" / "chat" / "instructions.md").read_text(
-        encoding="utf-8")
-    assert "[from delegated work — turn" in guide, (
-        "instructions.md never tells the model what a delegated-work "
-        "header is")
-    assert "worker(<name>)" in guide, (
-        "instructions.md does not explain the map's worker speaker")
-    for label in (cli.CONVERSATION_LABEL, cli.CONVERSATION_MAP_LABEL):
-        assert label in guide, f"{label} left the reading guide"
+    # the guide the model reads explains every part the code emits, and
+    # quotes none of it: a model shown a header writes one of its own
+    guide = " ".join(cli.load_instructions().split())
+    for part in ("attached file", "earlier turn", "turn's number",
+                 "who said it", "how long ago", "Delegated work",
+                 "helper model", "map of the conversation"):
+        assert part in guide, f"the reading guide never explains {part!r}"
 
     trie = labeled_trie(tmp, tok, mdl)
     idxs = list(range(trie.n_sentences))
@@ -2120,9 +2116,26 @@ def check_worker_labels(tmp, tok, mdl):
     block = cli.format_memory_block(trie, idxs, conv_map=True)
     assert "[from delegated work — turn 2, qwen05" in block, block
     assert "t2 worker(qwen05):" in block, block
+
+    trie.add_turn("The quote for the roof is valid until the end of March.",
+                  role="doc", source="quote.txt", tokenizer=tok, model=mdl,
+                  device="cpu")
+    block = cli.format_memory_block(trie, list(range(trie.n_sentences)),
+                                    conv_map=True)
+    heads = [cli.MEMORY_BLOCK[:11], "indexed sentences"] + [
+        line.split(" — ")[0] for line in block.splitlines()
+        if line.startswith("[")]
+    assert len(heads) == 7, heads
+    shown = cli.build_messages("", [], "hi", {"b.txt": "text"},
+                               cli.attachment_inventory(trie, {"b.txt": ""}),
+                               guide)[0]["content"]
+    for text in (shown, cli.FALLBACK_INSTRUCTIONS):
+        for head in heads:
+            assert head not in text, (
+                f"the prompt quotes the header {head!r} outside the passage")
     print("20. delegated-work labels: the header names the worker rather "
           "than the role, origin splits sections, and the reading guide "
-          "the model gets carries the same strings")
+          "explains every part of a header without quoting one")
 
 
 def stats_output(state):

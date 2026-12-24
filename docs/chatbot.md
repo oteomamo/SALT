@@ -486,10 +486,12 @@ The system prompt carries a reading guide
 ([`salt/chat/instructions.md`](https://github.com/oteomamo/SALT/blob/main/salt/chat/instructions.md))
 plus an inventory of attached files, and the compressed memory arrives
 at the top of the newest user message, grouped by origin: `[from
-attached file 'paper.pdf' - 42 of 358 indexed sentences]` versus
-`[from the earlier conversation - turn 12, user, 2h ago]`. On a turn
-`--gate auto` skips, the newest user message carries the question
-alone.
+attached file 'paper.pdf' - 42 of 358 indexed sentences]` versus `[from
+the earlier conversation - turn 12, user, 2h ago]`. On a turn `--gate
+auto` skips, the newest user message carries the question alone. The
+guide describes these headers in words and never quotes one, because a
+small model that is shown a header writes one itself, with made-up
+contents under it.
 
 Conversation excerpts carry their **provenance**: the turn, the
 speaker, and how long ago. The model can tell your words from its own,
