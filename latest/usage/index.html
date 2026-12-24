@@ -1259,6 +1259,9 @@ package):</p>
 <p>Defaults: 20% token budget (<code>--token-budget-pct</code>), GPU compression
 (<code>--device cpu</code> runs without one), <code>BAAI/bge-small-en-v1.5</code> as the
 compression model (<code>--model</code>).</p>
+<p>Each line of the output is one JSON record, with the compressed text in
+its <code>context</code> field. The statistics of the run go beside it, here in
+<code>out/hotpotqa_metadata.jsonl</code>.</p>
 <h2 id="compress-a-single-file">Compress a single file</h2>
 <p><code>--doc</code> compresses one <code>.pdf</code>, <code>.txt</code>, or <code>.md</code> instead of a dataset. The file
 goes through the same PDF pipeline the chatbot uses (tables and pseudocode

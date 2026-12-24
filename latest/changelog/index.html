@@ -1074,10 +1074,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#300-3058" class="md-nav__link">
+  <a href="#300-3059" class="md-nav__link">
     <span class="md-ellipsis">
       
-        3.0.0 - 3.0.58
+        3.0.0 - 3.0.59
       
     </span>
   </a>
@@ -1270,10 +1270,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#300-3058" class="md-nav__link">
+  <a href="#300-3059" class="md-nav__link">
     <span class="md-ellipsis">
       
-        3.0.0 - 3.0.58
+        3.0.0 - 3.0.59
       
     </span>
   </a>
@@ -1448,7 +1448,7 @@
 match the git tags on the
 <a href="https://github.com/oteomamo/SALT">repository</a>. The patch versions
 listed under them are not tagged.</p>
-<h2 id="300-3058">3.0.0 - 3.0.58</h2>
+<h2 id="300-3059">3.0.0 - 3.0.59</h2>
 <p>The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
 grades the reply it wrote against the material it was written from,
@@ -1606,6 +1606,10 @@ the details, and the 2.11 section below lists each step.</p>
   call, though only the keyword pass reads them, so one attached file
   could take 3.8 GB of a card a <code>saltServe</code> server had already filled.
   The same file now takes 0.8 GB, and what is selected does not change.</li>
+<li><strong>3.0.59</strong> <code>salt --output</code> keeps the compressed text whatever the file
+  is called. Under a name that did not end in <code>.jsonl</code> the run's
+  statistics replaced the text. They now always go beside it, to
+  <code>result_metadata.jsonl</code> for <code>--output result.json</code>.</li>
 </ul>
 <h2 id="2110-211123">2.11.0 - 2.11.123</h2>
 <p>The MCP milestone. SALT is a working memory layer for any MCP client:
