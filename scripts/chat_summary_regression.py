@@ -379,11 +379,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--device", default="cpu")
     args = ap.parse_args()
-    from transformers import AutoModel, AutoTokenizer
+    from salt.engine.compressor import load_bge
     print(f"Loading BGE encoder {BGE_MODEL} on {args.device} ...")
-    tok = AutoTokenizer.from_pretrained(BGE_MODEL)
-    mdl = AutoModel.from_pretrained(BGE_MODEL, output_attentions=True).eval()
-    mdl.to(args.device)
+    tok, mdl = load_bge(BGE_MODEL, args.device)
     tmp = Path(tempfile.mkdtemp(prefix="salt_summary_"))
     try:
         check_identity(tmp, tok, mdl, args.device)

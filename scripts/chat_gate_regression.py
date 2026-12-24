@@ -428,11 +428,9 @@ def main():
     check_served()
     tmp = Path(tempfile.mkdtemp(prefix="salt_gate_"))
     try:
-        from transformers import AutoModel, AutoTokenizer
+        from salt.engine.compressor import load_bge
         print(f"Loading BGE encoder {BGE_MODEL} on {args.device} ...")
-        tok = AutoTokenizer.from_pretrained(BGE_MODEL)
-        mdl = AutoModel.from_pretrained(BGE_MODEL, output_attentions=True).eval()
-        mdl.to(args.device)
+        tok, mdl = load_bge(BGE_MODEL, args.device)
         check_flag(tmp, tok, mdl, args.device)
         check_command_census(tmp, tok, mdl, args.device)
     finally:

@@ -325,8 +325,10 @@ is launched. Each server's share plus a small margin is added up per
 card: past 0.95 the start still runs and prints the total as a warning,
 and past 1.0 it refuses. The card holding the
 BGE encoder is fine to share and says so, since the encoder needs about
-130 MB. An entry naming no card at all is allowed with a note, because
-then the child chooses for itself.
+130 MB. For the moment it reads an attached file it usually takes less
+than 1 GB, and up to 2 GB for a text without sentence ends. An entry
+naming no card at all is allowed with a note, because then the child
+chooses for itself.
 
 ## When a worker is given up on
 

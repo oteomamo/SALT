@@ -42,6 +42,9 @@ plumbing itself lives in salt/chat/cli.py, outside this harness). Asserts:
      keys survive while attachment orphans are collected.
  11. Hard cap (coverage_max_keys): the dict never exceeds the cap after
      any compress, and the freshest key always survives the cut.
+ 12. The loaded encoder returns attention maps only to a call that asks
+     for them. An embedding pass gets none, and the keyword pass gets one
+     per layer, a distribution over the tokens it read.
 
 Needs the BGE encoder (downloaded to the HF cache on first use). CPU is the
 default device; the run takes well under a minute.
@@ -55,6 +58,8 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
+
+import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -469,6 +474,19 @@ def main():
             "transcript and the bound assertions are vacuous")
         print(f"coverage cap: dict held at <= {CAP} keys "
               f"({capped_ever} dropped), freshest keys kept")
+
+        # group 12: attention maps only for the call that asks
+        one = tok("A drip line waters each bed at dawn.",
+                  return_tensors="pt").to(args.device)
+        with torch.no_grad():
+            plain, asked = mdl(**one), mdl(**one, output_attentions=True)
+        assert plain.attentions is None, (
+            "an embedding pass keeps the attention maps of every layer")
+        assert len(asked.attentions) == mdl.config.num_hidden_layers
+        rows = asked.attentions[-1].sum(-1)
+        assert torch.allclose(rows, torch.ones_like(rows), atol=1e-4)
+        print(f"encoder: attention maps for the call that asks "
+              f"({len(asked.attentions)} layers), none for the others")
         print("PASS")
     finally:
         if args.keep:

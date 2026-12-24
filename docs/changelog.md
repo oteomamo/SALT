@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.49
+## 3.0.0 - 3.0.58
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -159,6 +159,11 @@ the details, and the 2.11 section below lists each step.
   for the turns it applies to, held to a whole number of words above
   zero. The pieces of a planned turn and an `/offload` select under
   the same two numbers, where they selected without them.
+- **3.0.58** Attaching a document needs far less GPU memory. The
+  sentence encoder kept the attention maps of all its layers on every
+  call, though only the keyword pass reads them, so one attached file
+  could take 3.8 GB of a card a `saltServe` server had already filled.
+  The same file now takes 0.8 GB, and what is selected does not change.
 
 ## 2.11.0 - 2.11.123
 

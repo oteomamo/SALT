@@ -77,9 +77,10 @@ def load_samples(path, max_samples=None):
 
 
 def load_bge(model_name, device):
-    """Load the BGE encoder with attention output enabled."""
+    """Load the BGE encoder. The keyword pass asks for attention maps per
+    call, which needs eager attention, and no other pass keeps them."""
     tokenizer = AutoTokenizer.from_pretrained(model_name)
-    model = AutoModel.from_pretrained(model_name, output_attentions=True)
+    model = AutoModel.from_pretrained(model_name, attn_implementation="eager")
     model.eval()
     if device != "cpu":
         model = model.to(device)

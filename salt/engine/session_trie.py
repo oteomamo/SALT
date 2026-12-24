@@ -31,10 +31,8 @@ Persistence mirrors `GroupStore`: a per-conversation `cache_dir/<id>/` holding
 `embeddings.npy` + `state.pkl` + `config.json`, written atomically.
 
 Usage:
-    from transformers import AutoTokenizer, AutoModel
-    tok = AutoTokenizer.from_pretrained("BAAI/bge-small-en-v1.5")
-    mdl = AutoModel.from_pretrained("BAAI/bge-small-en-v1.5",
-                                    output_attentions=True).eval()
+    from salt.engine.compressor import load_bge
+    tok, mdl = load_bge("BAAI/bge-small-en-v1.5", "cpu")
     st = SessionTrie("conv1", cache_dir="/tmp/salt_sessions")
     st.add_turn(long_document, role="doc", tokenizer=tok, model=mdl)
     out = st.compress("What were the main findings?", 0.2, tokenizer=tok, model=mdl)
