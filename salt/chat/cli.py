@@ -68,9 +68,8 @@ from salt.chat import when as when_module
 from salt.chat import scoring
 from salt.chat import support
 from salt.chat.serve import default_gpu_mem_util, parse_gpu_list
-from salt.chat.shortturn import (acknowledgement_only, fuse_with_question,
-                                 is_short_user_unit)
-from salt.engine.chat_text import is_protected_chat_unit
+from salt.chat.shortturn import acknowledgement_only, fuse_with_question
+from salt.engine.chat_text import count_words, keep_chat_unit
 from salt.engine.compressor import load_bge
 from salt.engine.session_trie import (BRANCH_KEYS, HOLD_MIN_WORDS,
                                       VALID_ROLES, SessionTrie,
@@ -2401,12 +2400,6 @@ def offload_status_line(result):
     return head if result.ok else f"{head}\n  {result.error}"
 
 
-def _user_keep(t):
-    # add_turn's default protects code/table/link units; user turns must
-    # keep that protection alongside the short-turn one
-    return is_short_user_unit(t) or is_protected_chat_unit(t)
-
-
 def warn_load_repair(trie):
     r = getattr(trie, "load_repair", None)
     if not r:
@@ -2425,7 +2418,7 @@ def add_to_trie(state, text, role, source=None, origin=None, sentences=None,
                 keep=None, save=True, context=None, filed_at=None):
     dedup_cos = state.dedup_cos
     if keep is None and role == "user" and state.short_turns != "off":
-        keep = _user_keep
+        keep = keep_chat_unit
         if (state.short_turns == "fuse" and context
                 and acknowledgement_only(text)):
             text = fuse_with_question(text, context)
@@ -3371,7 +3364,7 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
                                            state.conversation_map)
         n_blk = state.count_tokens(memory_block)
         if n_blk:
-            tpw = n_blk / max(1, len(memory_block.split()))
+            tpw = n_blk / max(1, count_words(memory_block))
             state.tokens_per_word = (TPW_EMA_ALPHA * tpw
                                      + (1 - TPW_EMA_ALPHA)
                                      * state.tokens_per_word)

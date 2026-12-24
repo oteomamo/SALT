@@ -388,7 +388,7 @@ def main():
 
         # group 9: flag-off drift guard - the legacy run's persisted
         # dict is pinned (an encoder or default change trips here)
-        LEGACY_KEYS, LEGACY_MASS = 32, 98.0
+        LEGACY_KEYS, LEGACY_MASS = 30, 95.0
         lc = legacy["coverage"]
         assert (len(lc), round(sum(lc.values()), 1)) == (LEGACY_KEYS,
                                                          LEGACY_MASS), (

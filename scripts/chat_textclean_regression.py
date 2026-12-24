@@ -13,12 +13,22 @@ Pure functions only - no encoder, runs in under a second. Asserts:
      punctuation) and drops only url-dominated lines.
   4. is_protected_chat_unit protects table rows, pipelines, rescued
      link sentences and code-shaped lines, and nothing else.
+  5. join_short_units puts a list number or a label with the unit after
+     it, a value with what stands before it, a title with its sentence
+     and a lone short unit with its heading. A date goes with what stands
+     below it, or with what it closes in a text that ends on one. The
+     lines of a list and a column of numbers share rows up to the word
+     limit, a short sentence keeps its own, and nothing joins across a
+     unit that stands by itself.
+  6. is_when knows a line that is all a date or a time, at once on long
+     lines too, and count_words counts scripts without spaces.
 
 Usage:
     python scripts/chat_textclean_regression.py
 """
 
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -26,8 +36,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 if not __debug__:
     sys.exit("this harness is assert-based - run it without python -O")
 
-from salt.engine.chat_text import (clean_chat_text, is_protected_chat_unit,
-                                   resolve_chat_urls)
+from salt.engine.chat_text import (clean_chat_text, count_words,
+                                   is_protected_chat_unit, is_when,
+                                   join_short_units, keep_chat_unit,
+                                   resolve_chat_urls, without_small_talk)
 from salt.engine.sentence_filter import clean_text_for_embedding
 
 
@@ -134,6 +146,87 @@ def main():
         assert not is_protected_chat_unit(t), f"over-protected: {t!r}"
     print(f"is_protected_chat_unit: {len(protected)} protected, "
           f"{len(unprotected)} plain units untouched")
+
+    # group 5: short units are put together, not dropped
+    long = "Never leave the pot alone on the stove while it boils."
+    code = "HashMap<String, Vec<u8>>"
+    joined = {
+        ("1.", long, "2.", "Salt"): [f"1. {long}", "2. Salt"],
+        ("Note:", long, "Landlord:", "Anna Keller"):
+            [f"Note: {long}", "Landlord: Anna Keller"],
+        ("Meter:", "88213", "The total is:", "42"):
+            ["Meter: 88213", "The total is: 42"],
+        (long, "(2003)", "Sure!", "42"): [f"{long} (2003)", "Sure! 42"],
+        ("# Rent", "740 euro", "# Phone", "0151 998877", "# Keys", "Marina",
+         "Tom"): ["# Rent 740 euro", "# Phone 0151 998877", "# Keys",
+                  "Marina", "Tom"],
+        ("# Rent", "740 euro", long): ["# Rent", "740 euro", long],
+        ("Keys", long, "14", "Heat", "Tea: 2", long, "small pots", long):
+            [f"Keys {long}", "14", "Heat", "Tea: 2", long, "small pots",
+             long],
+        ("26.05.2026", long, "Friday, 29 May", "9:30", "Ben called."):
+            [f"26.05.2026 {long}", "Friday, 29 May 9:30 Ben called."],
+        ("Lunch", "12:00", long, "15:30"): ["Lunch 12:00", f"{long} 15:30"],
+        ("**Tips:**", "1.", long, "2.", "**Lids**", "3.", "**Heat**", long,
+         "**Oven**", "**Hob**"):
+            [f"**Tips:** 1. {long}", "2. **Lids**", f"3. **Heat** {long}",
+             "**Oven**", "**Hob**"],
+        ("Rent:", code, "Tea", "---", "Rice"):
+            ["Rent:", code, "Tea", "---", "Rice"],
+    }
+    def head(unit):
+        return unit.startswith("#")
+
+    for units, want in joined.items():
+        got = join_short_units(
+            units, lambda u: head(u) or is_protected_chat_unit(u), heads=head)
+        assert got == want, f"{units} -> {got}"
+    items = [f"- item {i} of nine" for i in range(9)]
+    got = join_short_units(["Hello!"] + items, is_protected_chat_unit,
+                           max_words=12)
+    assert got == ["Hello!"] + [" ".join(items[i:i + 2])
+                                for i in range(0, 9, 2)], got
+    got = join_short_units(["Depth"] + [str(i) for i in range(100, 195)],
+                           is_protected_chat_unit)
+    assert [len(r.split()) for r in got] == [30, 30, 30, 6], got
+    picture = "data:image/png;base64," + "iVBOR" * 60
+    assert join_short_units(["Logo:", picture], is_protected_chat_unit) == [
+        "Logo:", picture]
+    for t in ("Door code: 4471", "2. Salt", "Marina", code):
+        assert keep_chat_unit(t), f"dropped: {t!r}"
+    for t in ("42", "[3]", "1.", "```python", "https://example.com/a", long,
+              picture):
+        assert not keep_chat_unit(t), f"kept: {t!r}"
+    assert without_small_talk(["Great question!", "Rent: 740!", long]) == [
+        "Rent: 740!", long]
+    assert without_small_talk(["Paris!"]) == ["Paris!"]
+    assert without_small_talk([long, "Enjoy your trip!"]) == [long]
+    asks = ["Who wrote Hamlet?", "Never use bleach!", long, "Sure is sure!",
+            "Wear gloves!"]
+    assert without_small_talk(asks) == asks, "a question or a warning was lost"
+    assert join_short_units(["The total is:", "```", "1,234.50", "```", long],
+                            is_protected_chat_unit)[0] == (
+        "The total is: 1,234.50"), "a value left the label over its code block"
+    print(f"join_short_units: {len(joined)} shapes joined as they should "
+          "be, list rows stop at the word limit, bare values, fences and "
+          "pictures drop")
+
+    # group 6: dates, and words without spaces
+    for t in ("26.05.2026", "Friday, 26 May", "[10:30]", "2026-05-26 10:30",
+              "Sat 3rd of October 2026, 9:15 pm", "14:00 - 15:30"):
+        assert is_when(t), f"no date: {t!r}"
+    for t in ("740", "2026", "26 May, dentist", "3.10", "Mayor", "Room 10",
+              "10:30 Ben", ""):
+        assert not is_when(t), f"a date: {t!r}"
+    start = time.perf_counter()
+    for t in ("1 " * 15000, "at the " * 5000, "10:30 " * 5000 + "x",
+              "-" * 30000):
+        is_when(t)
+    assert time.perf_counter() - start < 2, "is_when is slow on a long line"
+    assert count_words(long) == len(long.split()) == 11
+    assert count_words("港口图书馆于九十年代开放") == 1 + 12 * 5 // 8
+    print("is_when: dates and times on lines of their own; count_words: "
+          "words, and signs where there are no spaces")
 
     print("PASS")
 

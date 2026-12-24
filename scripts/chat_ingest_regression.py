@@ -39,6 +39,11 @@ worker mirroring chat_turn's order - and asserts:
      commit-in-the-call path, and a second commit() call is a no-op.
  17. A message, a reply and a file keep every sentence in Russian, Greek,
      Arabic and Korean, and a sentence said twice is stored once.
+ 18. A reply keeps its short lines, the items of a list on shared rows,
+     a line said twice in both its places, and every row reads word for
+     word as in the reply, so a row still among the recent messages is
+     recognized there. A line too long to encode is cut between words,
+     never inside a number, and "Sure!" is not worth a row.
 
 Needs the BGE encoder (fetched to the HF cache on first use). The CPU
 run takes under a minute. Refuses to run under `python -O`.
@@ -244,15 +249,15 @@ def main():
 
     # short-turn predicate (pure, no encoder): the four W9 utterances pass,
     # junk still drops, and the filter without keep= still drops them all
-    from salt.chat.shortturn import is_short_user_unit
+    from salt.engine.chat_text import is_short_unit
     from salt.engine.sentence_filter import filter_texts
     for t in ("yes", "Go with option B.", "the second one",
               "no, use PostgreSQL"):
-        assert is_short_user_unit(t), f"short decisive turn rejected: {t!r}"
+        assert is_short_unit(t), f"short decisive turn rejected: {t!r}"
     for t in ("https://example.com/decision", "?!.,",
               "This ordinary sentence is long enough to pass the junk "
               "filter's length gates entirely on its own."):
-        assert not is_short_user_unit(t), f"non-target unit kept: {t!r}"
+        assert not is_short_unit(t), f"non-target unit kept: {t!r}"
     kept, *_ = filter_texts(["yes", "no, use PostgreSQL"], aggressive=True,
                             remove_urls=True, deduplicate=True,
                             strip_urls=True, lenient=True)
@@ -391,9 +396,9 @@ def main():
             "default-off contract is broken")
         info = st.add_turn("no, use PostgreSQL", role="user", tokenizer=tok,
                            model=mdl, device=args.device,
-                           keep=is_short_user_unit)
+                           keep=is_short_unit)
         assert info["added"] == 1 and st.roles[-1] == "user", (
-            "keep=is_short_user_unit did not ingest the short user turn")
+            "keep=is_short_unit did not ingest the short user turn")
         print("short turns: add_turn keeps the decision under keep=, "
               "drops it by default")
 
@@ -482,6 +487,40 @@ def main():
                     f"a {way} in {name} lost sentences: {ta.texts}")
         print(f"alphabets: a message, a reply and a file keep every "
               f"sentence in {', '.join(ALPHABETS)}, repeats stored once")
+
+        # assert 18: the short lines of a reply
+        from salt.chat.cli import tail_resident_sent_idx
+        reply = ("Sure! Here are my notes on the flat on Mill Street:\n\n"
+                 "- Door code: 4471\n- Bin day: Thursday\n"
+                 "- Spare key: Marina\n\n"
+                 "1. Wait for the green light beside the door to come on.\n"
+                 "2. Ring twice.\n\n"
+                 "https://example.com/a/very/long/link/to/the/listing\n\n"
+                 "Rent:\n740 euro\n\n```text\nCall the landlord\n```\n\n"
+                 "Anna:\nYes\nBen:\nNo\nMarina:\nYes\n\n"
+                 "The rent was " + ", ".join(f"{1000 + 137 * i:,} euro"
+                                             for i in range(120)) + ".")
+        want = ["Here are my notes on the flat on Mill Street:",
+                "- Door code: 4471 - Bin day: Thursday - Spare key: Marina",
+                "1. Wait for the green light beside the door to come on.",
+                "2. Ring twice.", "Rent: 740 euro", "Call the landlord",
+                "Anna: Yes Ben: No Marina: Yes"]
+        for role in ("assistant", "worker"):
+            tr = SessionTrie(f"short-lines-{role}", cache_dir=tmp,
+                             model_name=BGE_MODEL)
+            tr.add_turn("What did we write down about the new flat?", "user",
+                        tokenizer=tok, model=mdl, device=args.device)
+            tr.add_turn(reply, role, tokenizer=tok, model=mdl,
+                        device=args.device)
+            got, long_line = tr.texts[1:8], tr.texts[8:]
+            assert got == want, got
+            assert (len(long_line) > 1 and " ".join(long_line)
+                    == reply.splitlines()[-1]), long_line
+            seen = tail_resident_sent_idx(
+                tr, [{"role": "assistant", "content": reply}])
+            assert seen == set(range(1, len(tr.texts))), seen
+        print("short lines: a reply stores its list items, labels and short "
+              "sentences, each row word for word as written")
 
         # assert 10: failed-generation survival (background order)
         line = ("Please remember that the maintenance window moves to "

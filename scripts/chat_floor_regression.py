@@ -210,7 +210,7 @@ class _FakeRunner:
     def stream_chat(self, messages, **overrides):
         self.prompts.append(json.loads(json.dumps(messages)))
         n = len(self.prompts)
-        yield EXCHANGES[n - 1][1] if n <= len(EXCHANGES) else f"noted {n}."
+        yield EXCHANGES[n - 1][1] if n <= len(EXCHANGES) else f"{n}."
 
     def unload(self):
         pass

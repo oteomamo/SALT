@@ -48,8 +48,11 @@ from pathlib import Path
 
 import numpy as np
 
-from salt.engine.chat_text import (clean_chat_text, is_protected_chat_unit,
-                                   resolve_chat_urls)
+from salt.engine.chat_text import (LIST_ROW_WORDS, clean_chat_text,
+                                   count_words, is_protected_chat_unit,
+                                   join_short_units,
+                                   keep_chat_unit, resolve_chat_urls,
+                                   without_small_talk)
 from salt.engine.embedder import split_sentences as embed_split_sentences
 from salt.engine.sentence_filter import filter_texts
 from salt.engine.trie_core import (
@@ -196,6 +199,15 @@ def extract_query_identifiers(query_text):
         if len(c) >= 2 and not c.isalpha() and any(ch.isalnum() for ch in c):
             out.add(c)
     return out
+
+
+def split_lines(text, tokenizer):
+    """The sentences of every line, word for word and in their order. A
+    line said twice is there twice, and one too long to encode is cut
+    between two words."""
+    return [piece for line in text.splitlines()
+            for sent, _, _ in embed_split_sentences(line, len(line) + 1)
+            for piece in _chunk_by_tokens(sent, tokenizer)]
 
 
 def _chunk_by_tokens(sent, tokenizer, max_tokens=400, _depth=0):
@@ -439,7 +451,8 @@ class SessionTrie:
         grouped tables, equations — from the junk filter. Raw conversation
         ingest with no predicate defaults to `is_protected_chat_unit`, so
         table rows, pipelines, rescued link sentences and code-shaped lines
-        survive the junk filter's length gates.
+        survive the junk filter's length gates. The short lines of any role
+        but the user survive them too, put together by `join_short_units`.
 
         Chat text is stored verbatim apart from whitespace normalization
         and the <url> substitution (url-dominated lines drop): code,
@@ -501,11 +514,14 @@ class SessionTrie:
                 if s:
                     all_texts.extend(_chunk_by_tokens(s, tokenizer))
         else:
-            cleaned = clean_chat_text(text)
-            raw = embed_split_sentences(cleaned, max_tokens=400, tokenizer=tokenizer)
-            all_texts = resolve_chat_urls([s for s, _, _ in raw])
-        if keep is None and sentences is None:
-            keep = is_protected_chat_unit
+            units = split_lines(clean_chat_text(text), tokenizer)
+            if keep is None:
+                keep = is_protected_chat_unit
+                if role != "user":
+                    units = without_small_talk(join_short_units(
+                        units, keep, max_words=LIST_ROW_WORDS))
+                    keep = keep_chat_unit
+            all_texts = resolve_chat_urls(units)
         # repeats drop by hash below: the filter's own check reads only a-z
         # and 0-9, so two sentences in any other alphabet look the same to it
         sentences, *_ = filter_texts(all_texts, aggressive=True,
@@ -597,7 +613,7 @@ class SessionTrie:
             self.sources.append(source)
             self.origins.append(origin)
             self.timestamps.append(filed_at)
-            self.n_words.append(len(sent.split()))
+            self.n_words.append(count_words(sent))
             self.keyword_weights.append(kw)
             self.alive.append(True)
             self._kw_df_add(kw)

@@ -25,8 +25,8 @@ its `context` field. The statistics of the run go beside it, here in
 `--doc` compresses one `.pdf`, `.txt`, or `.md` instead of a dataset. The file
 goes through the same PDF pipeline the chatbot uses (tables and pseudocode
 grouped under their captions, sentences re-joined across figure interruptions,
-headings and equations preserved), then through the same selector. `--query`
-biases the selection:
+headings, equations and short lines preserved), then through the same selector.
+`--query` biases the selection:
 
 ```bash
 salt --doc paper.pdf --query "average accuracy on LongBench?" --output out/paper.jsonl

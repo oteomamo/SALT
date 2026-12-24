@@ -23,6 +23,13 @@ following invariants hold:
   refs      structural/appendix headings exit the references zone even
             when followed by citation-scented text; citation-title lines
             keep it latched; references never leak
+  lines     short lines are kept: the lines of a list get a row each, with
+            or without bullets, a value stays with its heading or label, a
+            name and its details and an entry of an address book stay one
+            row, an entry stays with its date; a line the file says twice
+            is not lost; a list stays below its introduction; wrapped
+            prose and small Markdown tables are not cut up, a long one is
+            by its rows; a number on its own and a picture still drop
 
 CPU-only (no models); the trie-level path is covered by
 scripts/chat_theme_regression.py. SALT.pdf checks run twice: pypdf line
@@ -31,6 +38,7 @@ variant.
 """
 
 import sys
+import textwrap
 from pathlib import Path
 
 from salt.chat.pdfio import (_restore_math_glyphs, is_protected_unit,
@@ -148,18 +156,139 @@ def synthetic_checks():
                             deduplicate=True, strip_urls=True, lenient=True,
                             keep=is_protected_unit)
     check("chat-mode filter keeps citation sentence, <url> sentence, "
-          "equation, heading; junk stays junk",
+          "equation, heading, short line",
           "Wang (2024) proposed a novel approach to context compression "
           "for long documents." in kept
           and "We evaluate on LongBench (<url>) using the official "
               "splits." in kept
-          and {"E = mc2", "3 Method"} <= set(kept)
-          and "Short frag." not in kept)
+          and {"E = mc2", "3 Method", "Short frag."} <= set(kept))
     dominated, _, n_url, _, _ = filter_texts(
         ["see https://a.io/x/y/z-long-path?token=abcdef0123456789 for the "
          "raw dump"], strip_urls=True)
     check("URL-dominated line still drops wholesale",
           not dominated and n_url == 1)
+
+
+def stored(text):
+    kept, *_ = filter_texts(split_document_sentences(text), aggressive=True,
+                            remove_urls=True, deduplicate=False,
+                            strip_urls=True, lenient=True,
+                            keep=is_protected_unit)
+    return kept
+
+
+def line_checks():
+    facts = ["Door code: 4471", "Wifi password: salt-and-pepper",
+             "Bin day: Thursday", "Spare key: Marina, 2nd floor",
+             "The boiler is reset with the button under the left cover.",
+             "Rent: 740 euro"]
+    check("a list without bullets gives every line a row",
+          stored("\n".join(facts)) == facts)
+    check("bullets and blank lines give the same rows",
+          stored("\n".join(f"- {f}" for f in facts)) == facts
+          and stored("\n\n".join(facts)) == facts)
+    check("a value stays with its heading or its label",
+          stored("# Rent\n\n740 euro\n\n# Meter\n\n88213\n\n"
+                 "Alarm code:\n\n9920\n")
+          == ["# Rent 740 euro", "# Meter 88213", "Alarm code: 9920"])
+    check("a name and its details stay one row",
+          stored("Dr Weiss\nDentist\nHafenstrasse 12\n60311 Frankfurt\n\n"
+                 "Anna Keller\nPlumber\nMill Street 4\n")
+          == ["Dr Weiss Dentist Hafenstrasse 12 60311 Frankfurt",
+              "Anna Keller Plumber Mill Street 4"])
+
+    people = [("Anna Weiss", "Dentist", "0151 998877", "Hafenstrasse 12"),
+              ("Ben Osei", "Plumber, only after six", "0160 112233",
+               "Mill Street 4"),
+              ("Chloe Martin", "Piano teacher", "0171 445566", "Rosenweg 9")]
+    for form in ("{0}\n{1}\nPhone {2}\n{3}",
+                 "Name: {0}\nJob: {1}\nPhone: {2}\nStreet: {3}",
+                 "{0}\n- {1}\n- Phone {2}\n- {3}",
+                 "## {0}\n\n- {1}\n- Phone {2}\n- {3}"):
+        for gap in ("\n\n", "\n"):
+            rows = stored(gap.join(form.format(*p) for p in people))
+            check("an entry of an address book is one row",
+                  len(rows) == 3
+                  and all(p[0] in r and p[2] in r and p[3] in r
+                          for p, r in zip(people, rows)))
+    names = ["Anna Weiss", "Ben Osei", "Chloe Martin", "Emma Rossi"]
+    for below in (["1 May 2026", "2 June 2026", "13 July 2026", "5 May 2026"],
+                  ["5 Rose Lane", "2 Mill Street", "8 Quay Road", "11 Dock Row"],
+                  ["17 Euro", "22 Euro", "9 Euro", "120 Euro"]):
+        for gap in ("\n\n", "\n"):
+            check("a date, a street or an amount belongs to the name above it",
+                  stored(gap.join(map("\n".join, zip(names, below))))
+                  == list(map(" ".join, zip(names, below))))
+    check("settings are not taken for entries",
+          len(stored("Door code: 4471\nWifi: harbour\nAlarm: 0815\n"
+                     "Gate: north\nLamp: blue\nBin day: 3\n")) == 6)
+    check("a phone list has a row for each name",
+          stored("\n".join(f"{p[0]} {p[2]}" for p in people) + "\n")
+          == [f"{p[0]} {p[2]}" for p in people])
+    long_table = ("| Name | Job | Phone |\n|---|---|---|\n" + "".join(
+        f"| {p[0]} {i} | {p[1]} | {p[2]} |\n"
+        for i in range(8) for p in people))
+    rows = stored(long_table)
+    check("a long table gives every person a row",
+          len(rows) > 24 and any("Ben Osei 3 " in r and "0160" in r
+                                 and "Anna" not in r for r in rows))
+    duty = "| Hour | Room | Who |\n|---|---|---|\n" + "".join(
+        f"| {h}:00 | Hall {h % 3} | {people[h % 3][0]} |\n"
+        for h in range(8, 20))
+    rows = " ".join(stored(f"# Monday\n\n{duty}\n# Tuesday\n\n{duty}"))
+    check("a row that stands in two tables is kept in both",
+          rows.count("| 9:00 | Hall 0 | Anna Weiss |") == 2)
+
+    lost = "Lost my wallet in the bus on the way back from the harbour."
+    for gap in ("\n", "\n\n"):
+        check("an entry stays with its date",
+              stored(gap.join(["26.05.2026", lost, "Friday, 29 May",
+                               "Ben called."]))
+              == [f"26.05.2026 {lost}", "Friday, 29 May Ben called."])
+    check("a line said twice stays where it belongs",
+          stored("Monday\nRest\nTuesday\nRun 5 km\nWednesday\nRest\n")
+          == ["Monday Rest", "Tuesday Run 5 km", "Wednesday Rest"]
+          and stored("Quiz, answer key\n\n1. B\n2. A\n3. B\n4. A\n")
+          == ["Quiz, answer key", "1. B", "2. A", "3. B", "4. A"])
+    rules = ("You may bring these things into the hall\n- water bottles\n"
+             "- small bags\nYou may not bring these things into the hall\n"
+             "- glass of any kind\n- 2 kg of ice, or\n  anything wet\n")
+    check("a list stays below its introduction",
+          stored(rules) == ["You may bring these things into the hall",
+                            "water bottles", "small bags",
+                            "You may not bring these things into the hall",
+                            "glass of any kind",
+                            "- 2 kg of ice, or anything wet"])
+    check("a picture stored as text leaves nothing behind",
+          stored("# Notes\n\n![plan](data:image/png;base64,"
+                 + "iVBOR" * 200 + f")\n\n{lost}\n") == ["# Notes", lost])
+
+    prose = ("The harbour library opened in the spring of 1987 after two "
+             "years of work. Its reading room looks over the fishing quay "
+             "and seats forty people. The first librarian, Ines Moura, "
+             "catalogued the maritime charts by hand. A Portuguese sailmaker "
+             "dried them on the floor of his loft after the storm of 1994.")
+    whole = stored(prose)
+    check("wrapped prose is not cut up at any width",
+          len(whole) == 4 and all(stored(textwrap.fill(prose, w)) == whole
+                                  for w in range(46, 110)))
+    check("lines that begin with small letters are read as wrapped prose",
+          len(stored("the boat needs a new coat of paint\nbefore the "
+                     "summer because the rain\ngot in under the deck\nlast "
+                     "winter and the wood is\nsoft near the engine\nand the "
+                     "bow\n")) == 1)
+    link = "([guide](https://example.com/" + "long/" * 12 + "guide.md))"
+    check("one long link among wrapped lines does not cut them up",
+          len(stored(f"The reading guide of the library is kept in the\n"
+                     f"{link}\nfolder, and the staff at the desk of the\n"
+                     f"Harbour branch read it to every new volunteer.\n"))
+          == 1)
+    table = ("| Day | From | To |\n|-----|------|----|\n"
+             "| Monday | 8 | 17 |\n| Tuesday | 8 | 12 |\n")
+    check("a Markdown table keeps its rows under the header",
+          stored(table) == [" ".join(table.split())])
+    check("a number on its own still drops",
+          stored("4471\n") == stored("[3]\n") == [])
 
 
 def real_pdf_checks():
@@ -215,6 +344,7 @@ def real_pdf_checks():
 
 def main():
     synthetic_checks()
+    line_checks()
     real_pdf_checks()
     print(f"PASS ({n_checks} checks)")
 

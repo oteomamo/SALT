@@ -40,6 +40,8 @@ import re
 from collections import Counter
 from pathlib import Path
 
+from salt.engine.chat_text import (LIST_ROW_WORDS, is_short_unit, is_when,
+                                   join_short_units, too_short)
 from salt.engine.embedder import ABBREVIATIONS as _BASE_ABBREVIATIONS
 
 # lines this close to a page's top/bottom are header/footer candidates
@@ -351,11 +353,14 @@ def _reflow_blocks(lines):
             blocks.append(("heading", line))
             continue
         if _CAPTION_RE.match(line) or _SUBCAP_RE.match(line) or _BULLET_RE.match(line):
-            hold_or_flush()
             # subcaption test first: "(a) 32k context length." is a figure
             # panel label whose marker must survive, not a bullet to strip
-            kind = ("caption" if (_CAPTION_RE.match(line)
-                                  or _SUBCAP_RE.match(line)) else "bullet")
+            if _CAPTION_RE.match(line) or _SUBCAP_RE.match(line):
+                hold_or_flush()
+                kind = "caption"
+            else:
+                flush()     # a list stands below its introduction
+                kind = "bullet"
             buf = line
             continue
         if _FOOTNOTE_RE.match(line) and (kind or "body") == "body":
@@ -574,12 +579,9 @@ def _table_units(caption, rows, fallback="[table]"):
 _MATH_CHARS = set("=∈∪∩⊂⊆≤≥×÷Σ∆√Γ∑∏∀∃⌊⌋−±")
 
 
-def is_protected_unit(text):
-    """Structural units document ingestion must keep even when short —
-    headings, grouped table/algorithm units, figure panel labels, and
-    equation-shaped lines — which the junk filter's length gates would
-    otherwise silently kill. Passed as filter_texts' keep= predicate by
-    the chat doc-ingestion path."""
+def _is_structural(text):
+    """Headings, grouped table/algorithm units, figure panel labels, and
+    equation-shaped lines."""
     t = text.strip()
     if not t:
         return False
@@ -591,6 +593,14 @@ def is_protected_unit(text):
     if len(t.split()) < 12 and any(c in _MATH_CHARS for c in t):
         return True
     return False
+
+
+def is_protected_unit(text):
+    """Units document ingestion must keep even when short - structural ones
+    and lines like "Door code: 4471" - which the junk filter's length gates
+    would otherwise silently kill. Passed as filter_texts' keep= predicate
+    by the chat doc-ingestion path."""
+    return _is_structural(text) or is_short_unit(text)
 
 
 _ALGO_CAPTION_RE = re.compile(r"^Algorithm\s+\d+\s*[:.]")
@@ -618,18 +628,182 @@ def _algo_runs(blocks):
     return runs
 
 
+_NARROWEST_WRAP = 45    # characters; no text is wrapped narrower than this
+_WIDEST_WRAP = 200      # nor wider, a longer line is a whole paragraph
+_CARD_WORDS = 30        # a name with a few details below it is one unit
+_ENTRY_WORDS = 60       # so is an entry of an address book, or a small table
+_LONG_LIST = 2000       # units; past this many the lines of a list share rows
+_RULE_RE = re.compile(r"([-=*_~])\1{2,}$")
+
+
+def _is_list(para):
+    """True when the lines of a paragraph were ended on purpose. A wrapped
+    line is full, the next word did not fit on it. A line of one long word,
+    such as a link, tells nothing about the width, and lines that all hold
+    a number, below a heading or not, are a list whatever their width."""
+    named = [": " in p for p in para]
+    if (sum(len(p.split()) for p in para) <= _CARD_WORDS
+            and 2 * sum(named) < len(para)
+            and not all(re.search(r"\d", p) for p in para)):
+        return False
+    goes_on = sum(p[0].islower() and not n for p, n in zip(para, named))
+    if 3 * goes_on >= len(para):
+        return False
+    if len(para) > 3 and all(re.search(r"\d", p) for p in para[1:]):
+        return True
+    width = 0.9 * max([_NARROWEST_WRAP] + [len(re.sub(r"\S{40,}", "", p))
+                                           for p in para if " " in p])
+    room = sum(len(a) + 1 + len(b.split()[0]) <= width
+               for a, b in zip(para, para[1:]))
+    return 2 * room >= len(para)
+
+
+def _n_words(para):
+    return sum(any(map(str.isalnum, w)) for p in para for w in p.split())
+
+
+def _openings(para):
+    """What the lines of a paragraph begin with, its first line aside: a
+    label such as "Phone:", or else the first word. Numbers are alike."""
+    lines = [_BULLET_RE.sub("", p) for p in para[1:]]
+    return {re.sub(r"\d+", "#", p.split(": " if ": " in p else None, 1)[0])
+            .lower() for p in lines
+            if ": " in p or re.search(r"\d", p) or len(p.split()[0]) > 3}
+
+
+def _label(line):
+    """The label a line begins with, "phone" of "- **Phone:** 0561 33"."""
+    m = re.match(r"\W*(\w[^:=(){}<>|`\"']{0,24}?)[\"'*_ ]*:(?!:)", line)
+    return re.sub(r"\d+", "#", m.group(1)).lower() if m else ""
+
+
+def _entries(para):
+    """A paragraph of entries with no blank line between them, cut where
+    each begins: at a label that comes again, or the name above it, or at
+    a name when names and numbers take turns. A short one is one line."""
+    labels, n = [_label(p) for p in para], len(para)
+    count = Counter(filter(None, labels))
+    first = next(filter(None, labels), None)
+    at = [i for i, l in enumerate(labels) if l and l == first]
+    named = bool(at) and all(i and not labels[i - 1] for i in at)
+    cuts = [i - named for i in at]
+    if (len(cuts) < 2 or min(b - a for a, b in zip(cuts, cuts[1:])) < 2
+            or sum(c > 1 for c in count.values()) < 2 - named):
+        cuts = []
+    if not cuts and n > 5 and max(map(len, para)) < _NARROWEST_WRAP:
+        number = [any(map(str.isdigit, p)) for p in para]
+        for k, skip in ((k, skip) for k in range(2, 7) for skip in (0, 1)):
+            turn = number[skip:]
+            if (not turn[0] and any(turn[:k]) and len(turn) >= 3 * k
+                    and len(turn) % k == 0
+                    and turn == turn[:k] * (len(turn) // k)):
+                cuts = list(range(skip, n, k))
+                break
+        else:                       # one has two numbers or none
+            names = [i for i in range(n - 1)
+                     if not number[i] and number[i + 1]]
+            if len(names) > 2 and 4 * (sum(number) + len(names)) >= 3 * n:
+                cuts = sorted({*names, *(i for i in range(1, n)
+                                         if number[i - 1] and not number[i])})
+    if not cuts:
+        return [para]
+    out = [para[:cuts[0]]] if cuts[0] else []
+    for a, b in zip(cuts, cuts[1:] + [n]):
+        one = [para[a]] + [_BULLET_RE.sub("", p) for p in para[a + 1:b]]
+        out.append([" ".join(one)] if _n_words(one) <= _ENTRY_WORDS
+                   else para[a:b])
+    return out
+
+
+def _join_entries(paras):
+    """The paragraphs of a text, with the lines of an entry run together.
+    The entries of an address book look alike: their lines begin with the
+    same labels or words in one after the other. Apart, a number would
+    not say whose it is. A heading above an entry belongs to it."""
+    paras = [([""] if _BULLET_RE.match(p[0]) else []) + p for p in paras]
+    many = [p for p in paras if len(p) > 1]
+    alike = Counter(o for p in many for o in _openings(p))
+    out = []
+    for p in paras:
+        bare = [l for l in p if l]
+        if (len(p) > 1 and _n_words(p) <= _ENTRY_WORDS and any(
+                alike[o] > 1 and 3 * alike[o] >= len(many)
+                for o in _openings(p))
+                # "5 Rose Lane" below a name is no heading
+                or _n_words(p) <= _CARD_WORDS and not _is_list(bare)
+                and not is_when(bare[0]) and not _is_heading(bare[0])
+                and any(map(_is_heading, bare[1:]))):
+            if not p[0] and out and len(out[-1]) == 1 and _is_heading(
+                    out[-1][0]):
+                bare = out.pop() + bare
+            bare = [" ".join([bare[0]] + [_BULLET_RE.sub("", l)
+                                          for l in bare[1:]])]
+        out.append(bare)
+    return out
+
+
+def _part_lines(lines):
+    """Set the lines of a list apart with blank lines, so the reflow does
+    not run them together. A line stays with the one before it when the
+    sentence visibly goes on or when the file has said the line before,
+    and so do the lines of one entry and the rows of a small Markdown
+    table. Below a date the lines up to the next one stay together. Text
+    from a PDF comes reflowed, a paragraph to a line and no blank ones,
+    and is left alone."""
+    if (all(map(str.strip, lines))
+            and any(len(l) > _WIDEST_WRAP for l in lines)):
+        return lines
+    out, para, paras, seen, code = [], [], [], set(), False
+
+    def starts(a, b):
+        if is_when(para[0]):
+            return is_when(b) and not is_when(a)
+        if a[0] == b[0] == "|":
+            return b not in seen and _n_words(para) > _ENTRY_WORDS
+        return (apart and b not in seen and a[-1] not in ",-"
+                and (": " in b or not b[0].islower())
+                and b[0] not in "(,;:.)|")
+
+    for line in [*lines, ""]:
+        raw, line = line, line.strip()
+        code ^= line.startswith("```")
+        if (para and not code and re.match(r"#{1,6}\s", line)
+                and para[-1][0] != "#"):    # needs no blank line above it
+            paras += _entries(para)
+            para = []
+        if line and not _RULE_RE.match(line):
+            if (raw[0].isspace() and para and _BULLET_RE.match(para[-1])
+                    and not _BULLET_RE.match(line)):
+                para[-1] += f" {line}"
+            else:
+                para.append(line)
+        elif para:
+            paras += _entries(para)
+            para = []
+    for para in _join_entries(paras):
+        apart = _is_list(para)
+        for a, b in zip([""] + para, para):
+            if a and starts(a, b):
+                out.append("")
+            out.append(b)
+            seen.add(b)
+        out.append("")
+    return out
+
+
 def split_document_sentences(text):
     """Structured document text -> clean sentence units for trie ingestion.
 
     Reference-list entries (between a References/Bibliography heading —
     numbered or not — and the next real heading) are dropped; headings stay
-    whole units, bullet markers are stripped and the items sentence-split
-    (short units fall to the downstream filter). Table rows are grouped per
+    whole units, bullet markers are stripped and the items sentence-split.
+    Short lines keep a unit each, with what they need to be read (see
+    _part_lines and join_short_units). Table rows are grouped per
     table and emitted caption-first (see _table_runs/_table_units); their
     caption block is consumed by the table units instead of being emitted
     twice. Stray single numeric rows, and tables inside the reference zone,
     are still dropped."""
-    blocks = _reflow_blocks(_CTRL_RE.sub(" ", text).splitlines())
+    blocks = _reflow_blocks(_part_lines(_CTRL_RE.sub(" ", text).splitlines()))
     runs = {start: (idx, cap, "[table]")
             for start, _, idx, cap in _table_runs(blocks)}
     for start, _, idx, cap in _algo_runs(blocks):
@@ -671,7 +845,10 @@ def split_document_sentences(text):
         if bi in consumed or in_refs or kind in ("table", "algo"):
             continue
         if kind == "bullet":
-            btext = _BULLET_RE.sub("", btext, count=1)
+            item = _BULLET_RE.sub("", btext, count=1)
+            # a short item keeps its number or minus, it may say little alone
+            if not (too_short(item) and re.match(r"\(?\w|-\s*\d", btext)):
+                btext = item
         out.extend(_split_block_sentences(btext))
     # a short math fragment after a unit ending "=" is that equation's
     # severed right-hand side — re-join rather than emit a dangling stub
@@ -682,7 +859,12 @@ def split_document_sentences(text):
             merged[-1] += " " + u
             continue
         merged.append(u)
-    return [_restore_math_glyphs(u) for u in merged]
+    return join_short_units(
+        [_restore_math_glyphs(u) for u in merged], _is_structural,
+        # "17 Euro" is not about the line below it
+        heads=lambda u: _is_heading(u) and (
+            is_when(u) or not re.match(r"\d+\s", u)),
+        max_words=LIST_ROW_WORDS if len(merged) > _LONG_LIST else 0)
 
 
 # ── PDF extraction ──────────────────────────────────────────────────────────

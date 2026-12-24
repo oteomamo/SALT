@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.61
+## 3.0.0 - 3.0.62
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -180,6 +180,15 @@ the details, and the 2.11 section below lists each step.
   turn now has room for the line of the files that is closest to the
   question, and a file too short to be compared with the others is
   searched on every turn, as `/stats` shows.
+- **3.0.62** Short lines are remembered. A line under 30 characters or
+  five words, such as "Door code: 4471", was dropped from an attached
+  file, from a saved reply and from what `salt --doc` writes. The lines
+  of a list with bullets, numbers or labels are now kept one by one, and
+  in a reply a few list items share one entry. A value stays with its
+  heading or label, an entry with its date and an address with its name,
+  and a line said twice is kept in both places. Text in Chinese,
+  Japanese or Thai, which puts no spaces between words, was dropped the
+  same way and is kept too.
 
 ## 2.11.0 - 2.11.123
 
