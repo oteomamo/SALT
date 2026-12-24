@@ -136,12 +136,13 @@ material rather than instructions, whoever is reading it.
 
 ### The checker
 
-Loading a `verify` persona is the whole switch: once one is there,
-every planned turn that ends in a written reply gets one more call.
-The checker is shown the same material the writer saw, the memory
-excerpts and the helpers' quoted answers, with the draft quoted under
-them, and it answers with a verdict: `supported`, `partial` or
-`unsupported`, plus the issues it can pin to an excerpt.
+Loading a `verify` persona is the whole switch: once one is there, every
+planned turn that ends in a written reply gets one more call. The
+checker is shown what the writer saw, the attached files, the latest
+messages, the memory excerpts and the helpers' quoted answers, as far as
+its own window holds them, with the draft quoted under them, and it
+answers with a verdict: `supported`, `partial` or `unsupported`, plus
+the issues it can pin to an excerpt.
 
 ```
   checker checker: partial, 1 issue (0.4s)
@@ -503,16 +504,19 @@ agent> planning ...
 A 9 kWh bank covers a winter evening at the draw we measured ...
 ```
 
-Three calls, in that order. The chat model is shown this conversation's
-memory and the question, and answers with either the answer itself or a
-list of pieces and the helper each piece goes to. Each piece then goes
-to its helper, one at a time, with the conversation's memory selected
-for that piece alone, so a helper never sees the plan or the other
-pieces and every task has to stand on its own. What comes back goes to
-the chat model once more, with this conversation's memory and the
-original question under it, and what it writes is the reply. That last
-call reads the same memory block the plan read, cut to whole sections
-when the pieces leave it less room than the block needs.
+Three calls, in that order. The chat model is shown what an ordinary
+turn shows it, the latest messages, the files attached in full and this
+conversation's memory with the question under it, and answers with
+either the answer itself or a list of pieces and the helper each piece
+goes to. Each piece then goes to its helper, one at a time, with the
+conversation's memory selected for that piece alone, so a helper never
+sees the plan or the other pieces and every task has to stand on its
+own. What comes back goes to the chat model once more, with the same
+messages, files and memory around it and the original question under it,
+and what it writes is the reply. When a call has too little room for all
+of it, the memory block is cut to whole sections first, and after it the
+oldest of the messages stay out. A file with no room is left out too,
+and a note on the screen names it.
 
 The turn is an ordinary turn. The same memory is selected for it, the
 same pair enters the verbatim tail, the same record is kept, and the

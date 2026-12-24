@@ -128,6 +128,10 @@ class Endpoint:
     # runner is only entitled to do so when the session's runner is what
     # made the call
     main: bool = False
+    # the client that answers, and the reply length its calls ask for,
+    # which together say how long a prompt may be. None is not known
+    runner: object = None
+    reply_tokens: int = None
 
     @property
     def guided(self):
@@ -257,12 +261,14 @@ def main_endpoint(state, gen=None, kind=thinking.PLAN):
     # the spelling that measurement learned: an endpoint that would
     # reject it must not be planned around as though it would not
     extra = schema_body(capability, protocol.DIRECTIVE_SCHEMA)
+    asked = planning_gen(runner) if gen is None else gen
     return Endpoint(label=getattr(runner, "alias", None) or MAIN_LABEL,
                     send=main_runner_send(state, gen, think, extra),
                     stream=main_runner_stream(state, gen, think),
                     capability=capability,
                     model_id=cfg.get("hf_id"),
-                    main=True)
+                    main=True, runner=runner,
+                    reply_tokens=asked.get("max_new_tokens"))
 
 
 def entry_gen(entry, gen=None, runner=None, think=None):
@@ -374,7 +380,10 @@ def roster_endpoint(state, gen=None, kind=thinking.PLAN):
                     stream=handle_stream(handle, gen, think),
                     capability=handle.probe_capabilities(),
                     model_id=(entry.model or {}).get("hf_id"),
-                    tokenizer=getattr(runner, "tokenizer", None))
+                    tokenizer=getattr(runner, "tokenizer", None),
+                    runner=runner,
+                    reply_tokens=entry_gen(entry, gen, runner,
+                                           think)["max_new_tokens"])
 
 
 def orchestrator_endpoint(state, gen=None, kind=thinking.PLAN):
@@ -413,11 +422,13 @@ def targets_for(state, allowed=None):
         if p.is_target and (allowed is None or p.name in allowed))
 
 
-def planning_messages(capability, ask, memory_block="", targets=()):
-    """The two messages a planning call is: the standing instructions,
-    then this session's memory with the question under it.
+def planning_messages(capability, ask, memory_block="", targets=(),
+                      recent=(), attached=""):
+    """What a planning call is: the standing instructions with the files
+    given in full, the latest messages, then this session's memory with
+    the question under it.
 
-    The shape a worker is sent, for the same reason. The head is
+    The shape of an ordinary prompt, for the same reason. The head is
     byte-stable so a prefix cache can hold it, and everything that
     changes from turn to turn sits below it.
     """
@@ -425,12 +436,14 @@ def planning_messages(capability, ask, memory_block="", targets=()):
     if memory_block:
         body = f"{memory_block}\n\n{body}"
     return [{"role": "system",
-             "content": protocol.orchestrator_instructions(capability,
-                                                           targets)},
+             "content": protocol.orchestrator_instructions(
+                 capability, targets) + attached},
+            *recent,
             {"role": "user", "content": body}]
 
 
-def plan(state, ask, memory_block="", endpoint=None, allowed=None):
+def plan(state, ask, memory_block="", endpoint=None, allowed=None,
+         recent=(), attached=""):
     """What this turn should do, decided once.
 
     Returns the protocol's outcome rather than the bare directive: a
@@ -444,7 +457,8 @@ def plan(state, ask, memory_block="", endpoint=None, allowed=None):
             "this session has no chat model, so there is nothing to plan "
             "the turn with")
     messages = planning_messages(endpoint.capability, ask, memory_block,
-                                 targets_for(state, allowed))
+                                 targets_for(state, allowed), recent,
+                                 attached)
     return protocol.ask_directive(endpoint.send, messages,
                                   guided=endpoint.guided)
 
@@ -872,17 +886,20 @@ def results_block(results):
     return "\n\n".join([results_header(results)] + blocks)
 
 
-def synthesis_messages(ask, results, memory_block=""):
-    """The two messages the last call is: the standing instructions,
-    then the pieces with the question under them.
+def synthesis_messages(ask, results, memory_block="", recent=(),
+                       attached=""):
+    """What the last call is: the standing instructions with the files
+    given in full, the latest messages, then the pieces with the question
+    under them.
 
-    The same shape as the planning call and the worker call, and for the
-    same reason: what does not change from round to round sits at the
-    top where a prefix cache can hold it.
+    The same shape as the planning call, and for the same reason: what
+    does not change from round to round sits at the top where a prefix
+    cache can hold it.
     """
     parts = [part for part in (memory_block, results_block(results)) if part]
     parts.append(f"{ASK_HEADER}{ask}")
-    return [{"role": "system", "content": synthesis_instructions()},
+    return [{"role": "system", "content": synthesis_instructions() + attached},
+            *recent,
             {"role": "user", "content": "\n\n".join(parts)}]
 
 
@@ -1037,19 +1054,22 @@ FOLLOW_UP_ASK = (
     "the round will write itself up from what it already has.")
 
 
-def follow_up_messages(ask, results, capability, targets=()):
+def follow_up_messages(ask, results, capability, targets=(), recent=(),
+                       attached=""):
     """The one question a second round is: here is what came back, is
     anything still missing. The same instructions the plan was asked
     under, so the model is answering in the shape it already knows."""
     return [{"role": "system",
-             "content": protocol.orchestrator_instructions(capability,
-                                                           targets)},
+             "content": protocol.orchestrator_instructions(
+                 capability, targets) + attached},
+            *recent,
             {"role": "user",
              "content": (f"{results_block(results)}\n\n{ASK_HEADER}{ask}\n\n"
                          f"{FOLLOW_UP_ASK}")}]
 
 
-def follow_up(state, ask, results, endpoint=None, allowed=None):
+def follow_up(state, ask, results, endpoint=None, allowed=None,
+              recent=(), attached=""):
     """Ask the orchestrator, once, whether the round needs anything else.
 
     Once is the whole design. A model that can ask for more can ask
@@ -1070,7 +1090,7 @@ def follow_up(state, ask, results, endpoint=None, allowed=None):
     return protocol.ask_directive(
         endpoint.send,
         follow_up_messages(ask, results, endpoint.capability,
-                           targets_for(state, allowed)),
+                           targets_for(state, allowed), recent, attached),
         guided=endpoint.guided)
 
 
@@ -1124,10 +1144,12 @@ def writing_endpoint(state, endpoint=None):
     return endpoint
 
 
-def synthesis_stream(state, ask, results, memory_block="", endpoint=None):
+def synthesis_stream(state, ask, results, memory_block="", endpoint=None,
+                     recent=(), attached=""):
     """The write-up as it is generated, for a caller with a reader."""
     endpoint = writing_endpoint(state, endpoint)
-    return endpoint.stream(synthesis_messages(ask, results, memory_block))
+    return endpoint.stream(synthesis_messages(ask, results, memory_block,
+                                              recent, attached))
 
 
 def synthesize(state, ask, directive, results, memory_block="",
@@ -1189,8 +1211,9 @@ ISSUE_CLIP = 300
 
 VERIFY_INSTRUCTIONS = (
     "You are checking a drafted reply against the material it was "
-    "written from: the memory excerpts and the helpers' answers above "
-    "it. Judge support, never style, and never rewrite the draft.\n\n"
+    "written from: the attached documents, the latest messages, the "
+    "memory excerpts and the helpers' answers above it. Judge support, "
+    "never style, and never rewrite the draft.\n\n"
     "Reply with one JSON object and nothing else, shaped like this:\n\n"
     '{"verdict": "supported", "issues": []}\n\n'
     '- "verdict" is "supported" when the material carries the draft, '
@@ -1228,14 +1251,16 @@ def verifier(state):
     return None
 
 
-def verify_messages(draft, results, memory_block=""):
+def verify_messages(draft, results, memory_block="", recent=(),
+                    attached=""):
     """The one question a verification is: the same material the writer
     saw, the draft quoted under it, and the shape to answer in."""
     parts = [part for part in (memory_block, results_block(results)) if part]
     parts.append("THE DRAFT REPLY, quoted:\n" + quoted(draft))
     parts.append(f"{ASK_HEADER}Check the draft against the material "
                  f"above it.")
-    return [{"role": "system", "content": VERIFY_INSTRUCTIONS},
+    head = f"{attached}\n\n{VERIFY_INSTRUCTIONS}".strip()
+    return [{"role": "system", "content": head}, *recent,
             {"role": "user", "content": "\n\n".join(parts)}]
 
 
@@ -1258,7 +1283,7 @@ def clean_issues(raw):
     return tuple(issues)
 
 
-def verify(state, draft, results, memory_block=""):
+def verify(state, draft, results, memory_block="", recent=(), attached=""):
     """Grade the draft, once. None when this session has no checker; a
     Verdict otherwise, "skipped" with the reason when the checker could
     not answer. Never raises, and never touches the draft."""
@@ -1279,7 +1304,8 @@ def verify(state, draft, results, memory_block=""):
     over.update(schema_body(capability, VERDICT_SCHEMA))
     try:
         text = "".join(handle.call(verify_messages(draft, results,
-                                                   memory_block),
+                                                   memory_block, recent,
+                                                   attached),
                                    read_timeout_s=VERIFY_TIMEOUT_S, **over))
     except Exception as exc:
         return skipped(f"{type(exc).__name__}: {exc}")

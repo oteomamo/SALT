@@ -344,15 +344,15 @@ possible. A round can select memory five times for five different pieces
 of work without any of them changing what the next one sees.
 
 **The orchestrator** turns one question into several. It is shown the
-conversation's memory and the question, and answers with either the
-answer or a list of pieces and the helper each piece goes to. Every
-piece then goes out with the memory selected for it alone, so a helper
-never sees the plan or the other pieces and each task has to stand on
-its own. What comes back goes to the orchestrator once more, with the
-conversation's memory and the original question under it, and what it
-writes is the reply. Pieces for
-different helpers run at the same time. The thread that owns the session
-does every trie read and every write, and the threads do HTTP only.
+latest messages, the files attached in full, the conversation's memory
+and the question, and answers with either the answer or a list of pieces
+and the helper each piece goes to. Every piece then goes out with the
+memory selected for it alone, so a helper never sees the plan or the
+other pieces and each task has to stand on its own. What comes back goes
+to the orchestrator once more, with the same material and the original
+question under it, and what it writes is the reply. Pieces for different
+helpers run at the same time. The thread that owns the session does
+every trie read and every write, and the threads do HTTP only.
 
 The answer becomes an ordinary turn. Same memory selected for it, same
 pair in the verbatim tail, same record kept. That is the whole design
@@ -386,12 +386,12 @@ two it did and the arithmetic it did it on.
 
 **The checker** reads a reply back against what it was written from. A
 persona whose role is to verify is never handed a piece of work. It is
-shown the memory the reply was written from, what the helpers answered
-and the draft itself, and it answers with a verdict on whether the draft
-is supported, plus the issues it can pin to an excerpt. It never edits
-the reply and it never answers the question. Loading such a role is the
-whole of turning it on, and a check that cannot be completed is recorded
-as skipped and costs the turn nothing.
+shown the messages, files and memory the reply was written from, what
+the helpers answered and the draft itself, and it answers with a verdict
+on whether the draft is supported, plus the issues it can pin to an
+excerpt. It never edits the reply and it never answers the question.
+Loading such a role is the whole of turning it on, and a check that
+cannot be completed is recorded as skipped and costs the turn nothing.
 
 Every step of this is off until asked for. A session that asks for none
 of it consults nobody, describes itself to nobody and costs one call a

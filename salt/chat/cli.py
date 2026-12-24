@@ -45,7 +45,7 @@ from salt.agents import (ledger, orchestrator, policy, protocol, provision,
 from salt.agents import snapshot as snapshot_module
 from salt.agents.snapshot import snapshot
 from salt.agents.delegate import (DelegationRequest, build_context,
-                                  close_quietly, delegate)
+                                  close_quietly, count_tokens, delegate)
 from salt.agents.roster import (SCHEMA_CAPABLE, UNPROBED, RosterError,
                                 check_placement, entry_cards,
                                 gpu_free_fractions, load_roster)
@@ -919,6 +919,13 @@ def attachment_inventory(trie, full_attachments):
             + "\n".join(f"- '{n}': {d}" for n, d in sorted(entries.items())))
 
 
+def attached_text(attachments):
+    """The files given in full, the way every prompt carries them."""
+    return "".join(f"\n\nAttached document '{name}' (full text):"
+                   f"\n---\n{text}\n---"
+                   for name, text in (attachments or {}).items())
+
+
 def build_messages(memory_block, tail, user_msg, attachments=None,
                    inventory="", instructions=""):
     """Cache-shaped prompt: the system message carries only STABLE content
@@ -933,9 +940,7 @@ def build_messages(memory_block, tail, user_msg, attachments=None,
         system += "\n\n" + instructions
     if inventory:
         system += "\n\n" + inventory
-    for name, text in (attachments or {}).items():
-        system += (f"\n\nAttached document '{name}' (full text):"
-                   f"\n---\n{text}\n---")
+    system += attached_text(attachments)
     user = (memory_block + "\n\n" + user_msg) if memory_block else user_msg
     return ([{"role": "system", "content": system}]
             + list(tail)
@@ -1477,33 +1482,53 @@ def fit_memory_block(block, words):
     return MEMORY_BLOCK.format(body="\n\n".join(kept)) if kept else ""
 
 
-def synthesis_memory(state, memory_block, ask, results):
-    """This turn's memory block, cut to what the write-up has room for.
+def round_context(state, runner, reply_tokens, base, recent=(),
+                  memory_block=""):
+    """What one call of a round carries of the conversation: the latest
+    messages, the files given in full and this turn's memory block, cut
+    to what that call has room for.
 
-    The block was sized for the ordinary prompt, and the write-up is a
-    different prompt: no tail, no attachments, no reading guide, but the
-    pieces the helpers came back with, which the ordinary prompt never
-    carries. So the room is measured against that call rather than
-    assumed from the turn's own cap. An unknowable window caps nothing,
-    the way the session's own memory cap does not cap what it cannot
-    measure.
+    The ordinary prompt was sized for a different call: another model's
+    window perhaps, a shorter reply, and no pieces from helpers. So the
+    room is measured against ``base``, the call without any of this, by
+    the model that answers it. The files and the newest messages come
+    first and the memory takes what they leave, as in an ordinary turn.
+    A window nobody knows cuts nothing.
     """
-    if not memory_block:
-        return ""
-    runner = getattr(state, "runner", None)
-    limit = int(runner.input_budget() or 0) if runner is not None else 0
-    if not limit:
-        return memory_block
-    base = orchestrator.synthesis_messages(ask, results)
-    spent = state.count_tokens("\n\n".join(m["content"] for m in base))
-    have = state.count_tokens(memory_block)
-    if spent is None or have is None:
-        return memory_block
-    room = limit - spent - MEMORY_CAP_RESERVE
-    if have <= room:
-        return memory_block
-    words = int(max(room, 0) / max(state.tokens_per_word, 0.1))
-    return fit_memory_block(memory_block, words)
+    recent, attached = list(recent), attached_text(state.full_attachments)
+    room = (runner.input_budget(reply_tokens)
+            if hasattr(runner, "input_budget") else None)
+
+    def size(*texts):
+        return count_tokens(runner, "\n\n".join(texts))
+
+    spent = size(*(m["content"] for m in base))
+    if not room or spent is None:
+        return recent, attached, memory_block
+    room -= spent + MEMORY_CAP_RESERVE
+    files, left_out = dict(state.full_attachments), []
+    while files and size(attached) > room:
+        left_out.append(max(files, key=lambda name: len(files[name])))
+        del files[left_out[-1]]
+        attached = attached_text(files)
+    if left_out:
+        print(f"  note: this call has no room for {', '.join(left_out)}")
+    room -= size(attached)
+    kept = []
+    while len(recent) > 1:
+        need = size(recent[-2]["content"], recent[-1]["content"])
+        if need > room:
+            break
+        room -= need
+        kept = recent[-2:] + kept
+        recent = recent[:-2]
+    # its rows may be dense in numbers, so what is left is counted again
+    head = len(MEMORY_BLOCK.format(body="").split())
+    while memory_block and (have := size(memory_block)) > room:
+        words = len(memory_block.split())
+        memory_block = fit_memory_block(memory_block, min(
+            int(max(room, 0) * words / have), words - head - 1))
+    return kept, attached, memory_block
 
 
 def round_cost(endpoint, kept=()):
@@ -1574,6 +1599,8 @@ class AgentRound:
         # what the checker said about the write-up, empty on a round
         # nobody checked
         self.checked = {}
+        # the latest messages, which every call of the round is given
+        self.recent = []
 
     def say(self, text):
         if not self.quiet:
@@ -1598,6 +1625,11 @@ class AgentRound:
         if endpoint is not None and endpoint.main:
             self.calls.append(getattr(state.runner, "last_engine_stats", None))
 
+    def context(self, state, endpoint, base, memory_block=""):
+        """What a call to this endpoint carries of the conversation."""
+        return round_context(state, endpoint.runner, endpoint.reply_tokens,
+                             base, self.recent, memory_block)
+
     def check(self, state, draft, material):
         """One verification call after the write-up, when this session
         loaded a checker persona and there is enough draft to check.
@@ -1613,9 +1645,15 @@ class AgentRound:
         if (self.fell_through
                 or len(draft.split()) < orchestrator.VERIFY_MIN_WORDS):
             return
-        got = orchestrator.verify(state, draft, self.results, material)
-        if got is None:
+        handle = orchestrator.verifier(state)
+        if handle is None:
             return
+        base = orchestrator.verify_messages(draft, self.results)
+        recent, attached, material = round_context(
+            state, handle.opened(), orchestrator.VERIFY_TOKENS,
+            getattr(handle, "dressed", list)(base), self.recent, material)
+        got = orchestrator.verify(state, draft, self.results, material,
+                                  recent, attached)
         self.checked = orchestrator.verdict_record(got)
         if got.ran:
             n = len(got.issues)
@@ -1643,8 +1681,13 @@ class AgentRound:
             # for more pieces now would delegate new work AFTER the
             # interrupt, which is the one thing an interrupt must stop
             return
+        recent, attached, _ = self.context(
+            state, endpoint, orchestrator.follow_up_messages(
+                self.task, self.results, endpoint.capability,
+                orchestrator.targets_for(state, self.allowed)))
         more = orchestrator.follow_up(state, self.task, self.results,
-                                      endpoint, allowed=self.allowed)
+                                      endpoint, allowed=self.allowed,
+                                      recent=recent, attached=attached)
         self.note_cost(state, endpoint)
         self.extra_failures = more.failures
         if not more.directive.delegates:
@@ -1667,8 +1710,15 @@ class AgentRound:
         # falls back to the session's own model, and which model made
         # the plan is the first thing anybody reading this wants
         self.say(f"planning with {endpoint.label} ...")
-        outcome = orchestrator.plan(state, self.task, memory_block,
-                                    endpoint=endpoint, allowed=self.allowed)
+        self.recent = messages[1:-1]
+        recent, attached, block = self.context(
+            state, endpoint, orchestrator.planning_messages(
+                endpoint.capability, self.task,
+                targets=orchestrator.targets_for(state, self.allowed)),
+            memory_block)
+        outcome = orchestrator.plan(state, self.task, block,
+                                    endpoint=endpoint, allowed=self.allowed,
+                                    recent=recent, attached=attached)
         self.note_cost(state, endpoint)
         directive = outcome.directive
         pieces = []
@@ -1708,10 +1758,13 @@ class AgentRound:
             # own model leaves them on the runner it streamed through
             self.writer = writer
             self.wrote_here = writer.main
-            material = synthesis_memory(state, memory_block, self.task,
-                                        self.results)
+            recent, attached, material = self.context(
+                state, writer,
+                orchestrator.synthesis_messages(self.task, self.results),
+                memory_block)
             stream = orchestrator.synthesis_stream(
-                state, self.task, self.results, material, endpoint=writer)
+                state, self.task, self.results, material, endpoint=writer,
+                recent=recent, attached=attached)
             try:
                 for piece in stream:
                     pieces.append(piece)

@@ -523,8 +523,11 @@ def ask_directive(send, messages, guided=False):
             reasons.append(exc.reason)
             if attempt == 2:
                 break
+            # its start is enough to correct, and leaves the first ask
+            # its room
+            said = strip_think(raw)[:600] or "..."
             messages = list(messages) + [
-                {"role": "assistant", "content": raw},
+                {"role": "assistant", "content": said},
                 {"role": "user", "content": repair_prompt(exc)}]
     return DirectiveOutcome(directive=fallback(raw), raw=raw,
                             failures=len(reasons), reasons=tuple(reasons),

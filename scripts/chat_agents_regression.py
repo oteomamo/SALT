@@ -3483,9 +3483,9 @@ def check_think_handling(tmp, tok, mdl):
 # the same commit
 TEMPLATE_HASHES = {
     "orchestrator_schema.md":
-        "2810ff15d41195a42b8931a34de2accb79d51ca35580125f5164bc9db424054e",
+        "1d28d68a1972d203b0755f88dab2a99b31f2ee92d3d9442c3f17fc11174292b7",
     "orchestrator_plain.md":
-        "d8f52431a85b9df2bbda337b089b25d56c5abfeb430757d99d77a6b78a0d7d01",
+        "afa78ff1194dad4224ef82d7acd9138307ecf3721cf277fc077a2742dca93b03",
 }
 
 
@@ -3586,6 +3586,16 @@ def check_repair_loop():
     assert repair[-2]["content"] == "I will delegate this.", repair[-2]
     assert "no_json" in repair[-1]["content"], repair[-1]
     assert repair[:1] == calls[0]["messages"][:1], "the original ask was lost"
+
+    # a long reply is quoted by its start, without its reasoning: the
+    # prompt is full already, and what gives way is its first line
+    for said, quoted in (("<think>hm</think>" + "I would ask. " * 400,
+                          ("I would ask. " * 400)[:600]),
+                         ("<think>" + "hm " * 900, "...")):
+        send, calls = scripted_sender([said, plan])
+        P.ask_directive(send, [{"role": "user", "content": "ask"}])
+        assert calls[1]["messages"][-2]["content"] == quoted, (
+            calls[1]["messages"][-2]["content"][:80])
 
     # twice bad: fail closed to what the model actually said, no third try
     send, calls = scripted_sender(["<think>hm</think>The battery wins.",
@@ -3900,7 +3910,7 @@ def check_plan_call(tmp, tok, mdl):
         out = O.plan(state, ask, "")
         assert "(none:" in state.runner.prompts[0][0]["content"], (
             "a session with no roster was offered helpers anyway")
-        assert state.runner.prompts[0][1]["content"] == f"{O.ASK_HEADER}{ask}"
+        assert state.runner.prompts[0][-1]["content"] == f"{O.ASK_HEADER}{ask}"
         assert out.directive.delegates, out.directive
         state.runner = None
         assert O.orchestrator_endpoint(state) is None
@@ -6096,7 +6106,7 @@ def check_partial_failure(tmp, tok, mdl):
             assert "Weighing the pieces up" in out, (
                 "the working was never shown to the person")
             assert state.tail[-1]["content"] == final, state.tail[-1]
-            written = state.runner.prompts[-1][1]["content"]
+            written = state.runner.prompts[-1][-1]["content"]
             assert "2 pieces, 1 answered and 1 not" in written, written[:80]
             assert "outcome: was not attempted" in written.splitlines(), \
                 written
@@ -6346,10 +6356,10 @@ def check_second_round(tmp, tok, mdl):
                 f"the turn cost {len(state.runner.prompts)} calls rather "
                 f"than a plan, a follow-up and a write-up")
             # the follow-up saw what the first round produced
-            asked = state.runner.prompts[1][1]["content"]
+            asked = state.runner.prompts[1][-1]["content"]
             assert f"{O.QUOTE}{said}" in asked.splitlines(), asked
             assert O.FOLLOW_UP_ASK in asked, asked
-            written = state.runner.prompts[2][1]["content"]
+            written = state.runner.prompts[2][-1]["content"]
             assert "2 pieces, all answered." in written, written[:60]
             record = state.last_round
             assert record.rounds == 2 and len(record.results) == 2, record
@@ -6780,7 +6790,7 @@ def check_acceptance(tmp, tok, mdl):
         assert len(round_["subtasks"]) == 2 and len(round_["pieces"]) == 2
         assert all(p["status"] == "ok" for p in round_["pieces"]), round_
         assert round_["rounds"] == 1 and not round_["answered_directly"]
-        planned = a["prompts"][3][1]["content"]
+        planned = a["prompts"][3][-1]["content"]
         assert "demo_site_notes.txt" in planned or "8.96" in planned, (
             "the plan was made without the attached notes in front of it")
 
@@ -7682,21 +7692,27 @@ def check_writeup_memory(tmp, tok, mdl):
                              [plan_json, final],
                              delegation_roster(s.url, tmp))
         try:
-            assert cli.synthesis_memory(state, "", ask, results) == "", (
+            call = O.synthesis_messages(ask, results)
+
+            def fitted(memory=block):
+                return cli.round_context(state, state.runner, None, call,
+                                         (), memory)[2]
+
+            assert fitted("") == "", (
                 "a turn with no memory invented a block for its write-up")
-            assert cli.synthesis_memory(state, block, ask, results) == block, (
+            assert fitted() == block, (
                 "a block the write-up had room for was cut")
             base = state.count_tokens("\n\n".join(
-                m["content"] for m in O.synthesis_messages(ask, results)))
+                m["content"] for m in call))
             window = state.runner.max_input_len
             # the pieces alone fill the call: what is left is the reserve,
             # so no memory fits and none is sent
             state.runner.max_input_len = base + cli.MEMORY_CAP_RESERVE
-            assert cli.synthesis_memory(state, block, ask, results) == "", (
+            assert fitted() == "", (
                 "a write-up with no room for memory was handed some anyway")
             state.runner.max_input_len = (base + cli.MEMORY_CAP_RESERVE
-                                          + int(5 * state.tokens_per_word) + 1)
-            assert cli.synthesis_memory(state, block, ask, results) == one, (
+                                          + state.count_tokens(one))
+            assert fitted() == one, (
                 "a squeezed write-up was handed something other than the "
                 "sections that fit")
             state.runner.max_input_len = window
@@ -8027,7 +8043,7 @@ def check_route_model(tmp, tok, mdl):
             assert "two pieces, two helpers" in why[0]["when"], why
             assert why[0]["then"] == {"plan": True, "max_pieces": 2,
                                       "targets": ("w",)}, why[0]
-            body = st.runner.prompts[0][1]["content"]
+            body = st.runner.prompts[0][-1]["content"]
             for line in ("THIS CONVERSATION", "n_turns", "ask_words",
                          "WHAT THIS SESSION ALLOWS", "max_pieces: 4 at most",
                          "HELPERS THAT ARE READY", "- w"):
@@ -10485,6 +10501,148 @@ def check_server_and_terminal(tmp, tok_path):
           "signal stays ignored")
 
 
+def check_round_context(tmp, tok, mdl):
+    """Every call of a round reads the latest messages and the files given
+    in full, the way the ordinary prompt does."""
+    from salt.agents import orchestrator as O
+    from salt.agents import personas as PER
+    from salt.agents import protocol as P
+
+    ask = "Which ingredient must stay off the menu?"
+    fact = "My sister Ottoline cannot eat walnuts, so keep them out."
+    paper = "The caterer is Pemberton Foods, contract K-7731."
+    said = "The hall has two ovens and one of them is broken."
+    plan_one, plan_two = (json.dumps(
+        {"version": P.SCHEMA, "action": "delegate",
+         "subtasks": [{"id": n, "task": task, "target": "w"}]})
+        for n, task in (("1", "look at the kitchen"), ("2", "count ovens")))
+    final = " ".join(["Leave out the walnuts."] * 12)
+    verdict = json.dumps({"verdict": "supported", "issues": []})
+    checker = PER.Persona(name="checker", worker="chat", role="verify",
+                          notes="checks", body="You check.", path="c.md")
+
+    with Stub(cards=CARDS, pieces=(said,)) as s:
+        state = canned_state(tmp, "round_context", tok, mdl, ["Noted."],
+                             delegation_roster(s.url, tmp),
+                             flags=["--agent-rounds", "2"])
+        state.personas = PER.bind((checker,), state.roster)
+        try:
+            with redirect_stdout(io.StringIO()):
+                cli.chat_turn(state, fact)
+            state.full_attachments = {"contract.txt": paper}
+            tail = [dict(m) for m in state.tail]
+            assert tail[-2:] == [{"role": "user", "content": fact},
+                                 {"role": "assistant", "content": "Noted."}]
+            state.runner.canned = CannedReplies(
+                [plan_one, plan_two, final, verdict], "ordinary")
+            state.runner.prompts.clear()
+            agent_line(state, f"/agent {ask}")
+            calls = state.runner.prompts
+            assert len(calls) == 4, [c[-1]["content"][-90:] for c in calls]
+            asked = (f"{O.ASK_HEADER}{ask}", O.FOLLOW_UP_ASK,
+                     f"{O.ASK_HEADER}{ask}", "material above it.")
+            for name, call, end in zip(
+                    ("plan", "follow-up", "write-up", "checker"), calls,
+                    asked):
+                assert call[1:-1] == tail, (
+                    f"the {name} was not given the latest messages: "
+                    f"{call[1:-1]}")
+                assert paper in call[0]["content"], (
+                    f"the {name} never saw the file given in full")
+                assert call[-1]["role"] == "user" and call[-1][
+                    "content"].endswith(end), call[-1]["content"][-90:]
+            assert calls[3][0]["content"].endswith(O.VERIFY_INSTRUCTIONS), (
+                "the verdict shape rules did not stay last")
+            state.runner.canned = CannedReplies([], "ordinary")
+            with redirect_stdout(io.StringIO()):
+                cli.chat_turn(state, "And what about the drinks?")
+            ordinary = state.runner.prompts[-1]
+            assert ordinary[0]["content"].endswith(
+                cli.attached_text(state.full_attachments))
+            assert cli.attached_text({"a.txt": "one", "b.txt": "two"}) == (
+                "\n\nAttached document 'a.txt' (full text):\n---\none\n---"
+                "\n\nAttached document 'b.txt' (full text):\n---\ntwo\n---")
+
+            # a window too small for all of it: the file first, then the
+            # newest exchanges, then the memory
+            call = O.planning_messages(O.GUIDED_PLAIN, ask)
+            full = cli.attached_text(state.full_attachments)
+            pairs = [{"role": role, "content": f"{role} {i} " + "word " * 40}
+                     for i in range(3) for role in ("user", "assistant")]
+            block = cli.MEMORY_BLOCK.format(body="[a]\n" + "word " * 30)
+            size = state.count_tokens
+            base = (size("\n\n".join(m["content"] for m in call))
+                    + cli.MEMORY_CAP_RESERVE)
+            pair = size(f"{pairs[0]['content']}\n\n{pairs[1]['content']}")
+
+            def carried(room, window=True):
+                state.runner.max_input_len = base + room if window else None
+                return cli.round_context(state, state.runner, None, call,
+                                         pairs, block)
+
+            everything = size(full) + 3 * pair + size(block)
+            assert carried(everything + 6) == (pairs, full, block)
+            assert carried(0, window=False) == (pairs, full, block), (
+                "a window nobody knows cut something")
+            assert carried(size(full) + 2 * pair + 6) == (
+                pairs[2:], full, ""), "the newest exchanges did not stay"
+            assert carried(size(full) + 6) == ([], full, "")
+            assert carried(size(full) + pair + 6) == (pairs[4:], full, "")
+            state.full_attachments = {"long.txt": "word " * 4000}
+            assert carried(3 * pair + size(block) + 6) == (pairs, "", block), (
+                "a file that does not fit took the messages with it")
+            state.full_attachments["contract.txt"] = paper
+            out = io.StringIO()
+            with redirect_stdout(out):
+                assert carried(everything + 6) == (pairs, full, block), (
+                    "a file that does not fit took a small one with it")
+            assert out.getvalue().strip() == (
+                "note: this call has no room for long.txt"), out.getvalue()
+
+            # the session's own model counts words another way
+            state.full_attachments, state.tokens_per_word = {}, 0.2
+            parts = [f"[{part}]\n" + "2,417.50 " * 30 for part in "abcd"]
+            made = [""] + [cli.MEMORY_BLOCK.format(
+                body="\n\n".join(parts[:n])) for n in (1, 2, 3, 4)]
+            block = made[4]
+            for n in (4, 3, 2, 1):
+                room = 3 * pair + size(made[n])
+                assert carried(room)[2] == made[n], f"{n} parts had room"
+                assert carried(room - 1)[2] == made[n - 1], (
+                    f"{n} parts were sent where {n - 1} fit")
+            state.runner.max_input_len = 4096
+        finally:
+            with redirect_stdout(io.StringIO()):
+                cli.close_ingest(state)
+
+    # a roster orchestrator is measured by its own window and tokenizer
+    with Stub(cards=[{"id": "some/model", "max_model_len": 2048}]) as s:
+        roster = R.Roster(path=str(tmp / "o.json"), entries=(R.RosterEntry(
+            name="boss", alias="stub", role="orchestrator", server_url=s.url,
+            model={"alias": "stub", "hf_id": "some/model",
+                   "path": STUB_TOKENIZER}),))
+        state = canned_state(tmp, "round_boss", tok, mdl, [], roster)
+        try:
+            with redirect_stdout(io.StringIO()):
+                planner = O.orchestrator_endpoint(state)
+                writer = O.writing_endpoint(state)
+            for end in (planner, writer):
+                assert not end.main and end.runner.max_input_len == 2048, end
+                assert end.reply_tokens == O.planning_tokens(end.runner), end
+            mine = O.main_endpoint(state)
+            assert mine.runner is state.runner, mine
+            assert mine.reply_tokens == O.planning_tokens(state.runner)
+            assert O.main_endpoint(state, O.SYNTHESIS_GEN).reply_tokens is None
+        finally:
+            with redirect_stdout(io.StringIO()):
+                cli.close_ingest(state)
+    print("96. what a round is shown: the plan, the follow-up, the write-up "
+          "and the checker all read the latest messages and the files given "
+          "in full, the oldest exchanges go first where the window is "
+          "small, a file with no room is named and no other one goes with "
+          "it, and each call is measured by the model that answers it")
+
+
 def local_tokenizer():
     """The encoder's tokenizer files on disk, so a stub worker opens its
     tokenizer the way a registered model does, without the network."""
@@ -10604,6 +10762,7 @@ def main():
         check_load_failures(tmp, tok, mdl)
         check_server_restart(tmp, tok_path)
         check_server_and_terminal(tmp, tok_path)
+        check_round_context(tmp, tok, mdl)
         check_add_config(tmp)
         print("PASS")
     finally:

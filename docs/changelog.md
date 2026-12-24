@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.73
+## 3.0.0 - 3.0.75
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -264,6 +264,13 @@ the details, and the 2.11 section below lists each step.
   a card in any case and ended in a traceback unless `--device cpu` was
   given. It now runs on the CPU there and says so in one line. A card
   named with `--gpu` or `--device` is still the one it uses.
+- **3.0.75** A planned turn sees the last messages. `/agent` planned and
+  wrote its reply from the memory block alone, so "shorten your last
+  answer", or a name given one message earlier, had nothing to go on.
+  The plan, the follow-up, the write-up and the checker now read the
+  latest messages and the files attached with `attach@` too, cut to what
+  fits the model that answers. A file that does not fit is named on the
+  screen.
 
 ## 2.11.0 - 2.11.123
 
