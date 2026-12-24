@@ -1664,7 +1664,8 @@ anyway.</p>
 <div class="highlight"><pre><span></span><code>saltChat<span class="w"> </span>--model<span class="w"> </span>qwen05<span class="w"> </span>--conversation-id<span class="w"> </span>demo1<span class="w"> </span>--doc<span class="w"> </span>report.txt
 </code></pre></div>
 <p>The default backend runs the model through HF transformers and works
-on any machine, for any model type the installed transformers knows.
+on any machine, on the CPU when it finds no GPU, for any model type the
+installed transformers knows.
 <code>--backend vllm</code> serves the same registered weights through an
 in-process vLLM engine with automatic prefix caching, so the stable prompt
 head and tail are reused from the GPU KV cache instead of being re-prefilled

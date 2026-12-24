@@ -1094,8 +1094,10 @@
 
 <h1 id="installation">📦 Installation</h1>
 <p>Requires Python 3.10 and a CUDA GPU with an NVIDIA driver 570 or newer,
-since the pinned torch is built for CUDA 12.8 (CPU works for compression,
-just slower).</p>
+since the pinned torch is built for CUDA 12.8. Everything but vLLM also
+runs without one, just slower: <code>saltChat</code> and the quick start switch to
+the CPU on their own, and <code>salt</code> and <code>eval.py --backend hf</code> take
+<code>--device cpu</code>.</p>
 <p><strong>1. Clone the repository</strong></p>
 <div class="highlight"><pre><span></span><code>git<span class="w"> </span>clone<span class="w"> </span>https://github.com/oteomamo/SALT.git
 <span class="nb">cd</span><span class="w"> </span>SALT
