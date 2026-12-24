@@ -1520,10 +1520,13 @@ adds a turn is usually about to read memory. Past
 <code>--max-open-sessions</code> the one used longest ago is closed, and closing
 means finishing what it was still encoding, writing it if it changed,
 and then letting go.</p>
-<p>One client per server, and one server per folder of conversations.
-Nothing locks a session folder, so two servers over the same folder
-would each save over the other. A server that sees signs of another one
-holding a conversation says so in the reply rather than refusing.</p>
+<p>One client per server. The folder of conversations can be shared, so
+<code>saltChat</code> at the prompt and a server in an editor may both have the
+same conversation open, and two servers may too. Before each use a
+conversation is read again when another program has saved it, and a save
+puts its own new turns after the ones already on disk. After an update,
+restart the ones that are still running, since a version from before
+3.0.65 saves over the others.</p>
 <p>No GPU is required. On a machine without one the encoder runs on the
 CPU, which is slower per call and needs nothing installed beyond the
 package. <code>--gpu</code>, <code>--device</code> and <code>--bge-device</code> put it on a card when
@@ -1726,17 +1729,12 @@ finished first, so a turn added a moment earlier is never missed.</p>
 <p>Open sessions are held warm, up to <code>--max-open-sessions</code> of them. Past
 that the one used longest ago is closed, and closing writes it first,
 so a conversation is never dropped with unsaved turns in it.</p>
-<p>One server per set of conversations. Nothing locks a session folder, so
-two servers on the same folder would each save over the other. A server
-that notices another one holding a session says so in its reply rather
-than refusing, since a leftover marker from a crashed server must not
-be what stops the next one from working.</p>
 <p>Anything a client should know about a conversation that is not a
-refusal comes back in a <code>warnings</code> list on the reply: another server
-looking like it holds this one, or a repair the open had to make. A
-conversation whose files disagree after a crash is rolled back to its
-last complete state as it opens, the dropped text is kept in
-<code>load_repairs.jsonl</code> beside it, and the reply says what was dropped.</p>
+refusal comes back in a <code>warnings</code> list on the reply, such as a repair
+its files needed. A conversation whose files disagree after a crash is
+rolled back to its last complete state as it opens, the dropped text is
+kept in <code>load_repairs.jsonl</code> beside it, and the reply says what was
+dropped.</p>
 <p>However the server ends, it ends the same way. A client hanging up, a
 Ctrl-C or a kill all drain every open conversation and write the ones
 that changed before the process stops. A Ctrl-C or kill that arrives
@@ -1927,8 +1925,7 @@ written down.</p>
 <p>A memory read normally counts as a turn: the selection is committed, so
 what has already surfaced shapes what surfaces next. Read-only drops
 that commit, and says so in the reply with <code>committed: false</code>. Nothing
-in the session folder is written at all, not even the marker a normal
-server leaves to notice a second one.</p>
+in the session folder is written at all.</p>
 <p>This is what to point a shared or automated client at when it should
 be able to look at conversations without being able to change them.</p>
 <p>A useful pair: run your own work through <code>saltChat</code> or a normal server,
