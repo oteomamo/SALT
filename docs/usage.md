@@ -16,6 +16,10 @@ Defaults: 20% token budget (`--token-budget-pct`), GPU compression
 (`--device cpu` runs without one), `BAAI/bge-small-en-v1.5` as the
 compression model (`--model`).
 
+Each line of the output is one JSON record, with the compressed text in
+its `context` field. The statistics of the run go beside it, here in
+`out/hotpotqa_metadata.jsonl`.
+
 ## Compress a single file
 
 `--doc` compresses one `.pdf`, `.txt`, or `.md` instead of a dataset. The file

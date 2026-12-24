@@ -9,7 +9,7 @@
 #   SALT_PY=/path/to/python bash scripts/verify.sh all  # or under any interpreter
 #   SMOKE_BASE=runs/base bash scripts/verify.sh smoke   # compare with a reference run
 #
-# Areas: chat, engine, dedup, keys, evict, incr, tail, text, scope, turns, summary, when,
+# Areas: chat, engine, salt, dedup, keys, evict, incr, tail, text, scope, turns, summary, when,
 # gate, floor, agents, mcp, models, pdf, docs, smoke, vllm, serve, all. `all` covers everything that
 # runs on CPU with no server (vllm and serve need a GPU or a running server, run
 # them explicitly).
@@ -111,17 +111,18 @@ area_agents() { run "agent layer"     "${PY[@]}" scripts/chat_agents_regression.
 area_mcp()    { run "mcp server"      "${PY[@]}" scripts/chat_mcp_regression.py; }
 area_models() { run "model loading"   "${PY[@]}" scripts/chat_models_regression.py; }
 area_pdf()    { run "pdf ingestion"   pdf_suite; }
+area_salt()   { run "salt command"    "${PY[@]}" scripts/salt_command_regression.py; }
 area_smoke()  { run "eval smoke"      smoke_suite; }
 area_docs()   { run "mkdocs strict"   docs_suite; }
-area_engine() { area_chat; area_smoke; }
+area_engine() { area_chat; area_salt; area_smoke; }
 area_vllm()   { run "vllm backend"    "${PY[@]}" scripts/chat_vllm_regression.py; }
 area_serve()  { run "serving"         "${PY[@]}" scripts/chat_serve_regression.py; }
 area_all()    { area_text; area_keys; area_chat; area_dedup; area_evict
                 area_incr; area_tail; area_agents; area_mcp; area_models; area_pdf
-                area_smoke; area_docs; }
+                area_salt; area_smoke; area_docs; }
 
 case "${1:-}" in
-  chat|engine|dedup|keys|evict|incr|tail|text|scope|turns|summary|when|gate|floor|agents|mcp|models|pdf|docs|smoke|vllm|serve|all)
+  chat|engine|salt|dedup|keys|evict|incr|tail|text|scope|turns|summary|when|gate|floor|agents|mcp|models|pdf|docs|smoke|vllm|serve|all)
     "area_$1" ;;
   *)
     awk 'NR == 1 { next } !/^#/ { exit } { sub(/^# ?/, ""); print }' "$0"

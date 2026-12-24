@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.58
+## 3.0.0 - 3.0.59
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -164,6 +164,10 @@ the details, and the 2.11 section below lists each step.
   call, though only the keyword pass reads them, so one attached file
   could take 3.8 GB of a card a `saltServe` server had already filled.
   The same file now takes 0.8 GB, and what is selected does not change.
+- **3.0.59** `salt --output` keeps the compressed text whatever the file
+  is called. Under a name that did not end in `.jsonl` the run's
+  statistics replaced the text. They now always go beside it, to
+  `result_metadata.jsonl` for `--output result.json`.
 
 ## 2.11.0 - 2.11.123
 

@@ -87,16 +87,26 @@ def load_bge(model_name, device):
     return tokenizer, model
 
 
+def metadata_path(output_path):
+    """Where a run's statistics go: beside the output, never over it. A
+    device such as /dev/stdout has no beside, so it takes both."""
+    path = Path(output_path)
+    if str(path.parent) in ("/dev", "/dev/fd"):
+        return output_path
+    return str(path.with_name(path.stem + "_metadata.jsonl"))
+
+
 def write_outputs(output_path, results, metadata):
     """Write results + metadata JSONL. Returns the metadata path."""
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)
-    with open(output_path, "w", encoding="utf-8") as f:
-        for r in results:
-            f.write(json.dumps(r, ensure_ascii=False) + "\n")
-    meta_path = output_path.replace(".jsonl", "_metadata.jsonl")
-    with open(meta_path, "w", encoding="utf-8") as f:
-        for m in metadata:
-            f.write(json.dumps(m, ensure_ascii=False) + "\n")
+    meta_path = metadata_path(output_path)
+    files = {output_path: results, meta_path: metadata}
+    if meta_path == output_path:
+        files = {output_path: [*results, *metadata]}
+    for path, records in files.items():
+        with open(path, "w", encoding="utf-8") as f:
+            for r in records:
+                f.write(json.dumps(r, ensure_ascii=False) + "\n")
     return meta_path
 
 

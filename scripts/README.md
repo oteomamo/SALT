@@ -15,6 +15,8 @@ plain install stays green.
 - `chat_ingest_regression.py` covers per-turn ingestion, the session
   trie, and the chat CLI.
 - `chat_theme_regression.py` covers the theme-coverage selection engine.
+- `salt_command_regression.py` covers the `salt` command and the files
+  it writes.
 - `chat_dedup_regression.py` covers the near-duplicate memory gate
   (`--dedup-cos`).
 - `chat_pdf_regression.py` covers PDF and text ingestion.

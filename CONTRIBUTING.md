@@ -84,6 +84,7 @@ The table it wraps, for reference:
 | Chat model loading (`salt/chat/tokload.py` and the runners that use it) | `python scripts/chat_models_regression.py` |
 | The vLLM backend (`--backend vllm`) | `python scripts/chat_vllm_regression.py` |
 | Persistent serving (`saltServe`, `--backend vllm-serve`) | `python scripts/chat_serve_regression.py` |
+| The `salt` command and the files it writes (`salt/engine/compressor.py`) | `python scripts/salt_command_regression.py` |
 | The selection engine (`salt/engine/`) | `python scripts/chat_theme_regression.py` plus a smoke run: `MAX_SAMPLES=5 RUN_EVAL=0 bash scripts/run_datasets.sh` |
 | Anything under `docs/` or `mkdocs.yml` | `mkdocs build --strict` |
 
