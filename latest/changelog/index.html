@@ -1074,10 +1074,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#300-3060" class="md-nav__link">
+  <a href="#300-3061" class="md-nav__link">
     <span class="md-ellipsis">
       
-        3.0.0 - 3.0.60
+        3.0.0 - 3.0.61
       
     </span>
   </a>
@@ -1270,10 +1270,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#300-3060" class="md-nav__link">
+  <a href="#300-3061" class="md-nav__link">
     <span class="md-ellipsis">
       
-        3.0.0 - 3.0.60
+        3.0.0 - 3.0.61
       
     </span>
   </a>
@@ -1448,7 +1448,7 @@
 match the git tags on the
 <a href="https://github.com/oteomamo/SALT">repository</a>. The patch versions
 listed under them are not tagged.</p>
-<h2 id="300-3060">3.0.0 - 3.0.60</h2>
+<h2 id="300-3061">3.0.0 - 3.0.61</h2>
 <p>The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
 grades the reply it wrote against the material it was written from,
@@ -1615,6 +1615,13 @@ the details, and the 2.11 section below lists each step.</p>
   words. The check for repeated sentences read only the letters a to z,
   so a message in one of them kept its first sentence and lost nearly
   everything after it.</li>
+<li><strong>3.0.61</strong> A short attached file is read. The memory block is a fifth
+  of what is searched, which for a file of three lines is less than one
+  line, so a small file attached on its own was never quoted. Beside a
+  longer file one of one or two sentences was not even searched. Every
+  turn now has room for the line of the files that is closest to the
+  question, and a file too short to be compared with the others is
+  searched on every turn, as <code>/stats</code> shows.</li>
 </ul>
 <h2 id="2110-211123">2.11.0 - 2.11.123</h2>
 <p>The MCP milestone. SALT is a working memory layer for any MCP client:
