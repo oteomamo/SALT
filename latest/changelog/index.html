@@ -1074,10 +1074,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#300-3061" class="md-nav__link">
+  <a href="#300-3062" class="md-nav__link">
     <span class="md-ellipsis">
       
-        3.0.0 - 3.0.61
+        3.0.0 - 3.0.62
       
     </span>
   </a>
@@ -1270,10 +1270,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#300-3061" class="md-nav__link">
+  <a href="#300-3062" class="md-nav__link">
     <span class="md-ellipsis">
       
-        3.0.0 - 3.0.61
+        3.0.0 - 3.0.62
       
     </span>
   </a>
@@ -1448,7 +1448,7 @@
 match the git tags on the
 <a href="https://github.com/oteomamo/SALT">repository</a>. The patch versions
 listed under them are not tagged.</p>
-<h2 id="300-3061">3.0.0 - 3.0.61</h2>
+<h2 id="300-3062">3.0.0 - 3.0.62</h2>
 <p>The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
 grades the reply it wrote against the material it was written from,
@@ -1622,6 +1622,15 @@ the details, and the 2.11 section below lists each step.</p>
   turn now has room for the line of the files that is closest to the
   question, and a file too short to be compared with the others is
   searched on every turn, as <code>/stats</code> shows.</li>
+<li><strong>3.0.62</strong> Short lines are remembered. A line under 30 characters or
+  five words, such as "Door code: 4471", was dropped from an attached
+  file, from a saved reply and from what <code>salt --doc</code> writes. The lines
+  of a list with bullets, numbers or labels are now kept one by one, and
+  in a reply a few list items share one entry. A value stays with its
+  heading or label, an entry with its date and an address with its name,
+  and a line said twice is kept in both places. Text in Chinese,
+  Japanese or Thai, which puts no spaces between words, was dropped the
+  same way and is kept too.</li>
 </ul>
 <h2 id="2110-211123">2.11.0 - 2.11.123</h2>
 <p>The MCP milestone. SALT is a working memory layer for any MCP client:

@@ -2020,13 +2020,24 @@ figure or footnote are re-joined. Tables and pseudocode are kept as
 rows grouped under their captions, and headings, panel labels and
 equations survive even though they are short. A sentence mentioning a
 URL keeps its prose with the link stored as <code>&lt;url&gt;</code>.</p>
+<p>Text and Markdown files go through the same steps, and their short lines
+are kept. The lines of a list with bullets, numbers or labels are
+remembered one by one, so "Door code: 4471" can be found on its own. A
+very short list, or one with none of these and no capital letters, stays
+one entry. A value stays with the heading or label above it and an entry
+with its date. The lines of an entry in an address book stay in one
+piece, with or without a blank line between the entries, and so do the
+rows of a small table.</p>
 <h2 id="what-conversation-text-keeps">What conversation text keeps</h2>
 <p>Messages are stored the way you typed them. Code keeps its generics,
-tables and pipelines keep their pipes, and short decisive turns like
-"go with option B" are kept rather than filtered as fragments. Only
-whitespace is normalized, a link becomes <code>&lt;url&gt;</code>, and lines that are
-mostly URL or pure junk still drop. Sessions from before this behavior
-keep their previously stored text as is.</p>
+tables and pipelines keep their pipes, and short decisive turns like "go
+with option B" are kept rather than filtered as fragments. The short
+lines of a reply are kept too: a few items of a list share one entry,
+and a list number or a label such as "Rent:" stays with the text after
+it. Only whitespace is normalized, a link becomes <code>&lt;url&gt;</code>, and lines
+that are mostly URL or pure junk still drop, as does a "Great question!"
+that opens a reply or a "Good luck!" that closes it. Sessions from
+before this behavior keep their previously stored text as is.</p>
 <h2 id="what-the-model-sees">What the model sees</h2>
 <p>The system prompt carries a reading guide
 (<a href="https://github.com/oteomamo/SALT/blob/main/salt/chat/instructions.md"><code>salt/chat/instructions.md</code></a>)

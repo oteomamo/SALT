@@ -1266,8 +1266,8 @@ its <code>context</code> field. The statistics of the run go beside it, here in
 <p><code>--doc</code> compresses one <code>.pdf</code>, <code>.txt</code>, or <code>.md</code> instead of a dataset. The file
 goes through the same PDF pipeline the chatbot uses (tables and pseudocode
 grouped under their captions, sentences re-joined across figure interruptions,
-headings and equations preserved), then through the same selector. <code>--query</code>
-biases the selection:</p>
+headings, equations and short lines preserved), then through the same selector.
+<code>--query</code> biases the selection:</p>
 <div class="highlight"><pre><span></span><code>salt<span class="w"> </span>--doc<span class="w"> </span>paper.pdf<span class="w"> </span>--query<span class="w"> </span><span class="s2">"average accuracy on LongBench?"</span><span class="w"> </span>--output<span class="w"> </span>out/paper.jsonl
 </code></pre></div>
 <p>When a sample carries a query, its keywords and proper nouns are matched against
