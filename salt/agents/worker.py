@@ -347,17 +347,21 @@ class WorkerHandle:
             log_path = d / f"{self.name}.log"
             try:
                 # appended, never truncated: a restart's log has to keep
-                # the previous crash that explains why it was restarted
+                # the previous crash that explains why it was restarted.
+                # In a session of its own, so a Ctrl-C typed at the prompt
+                # stops a reply and never the server
                 with open(log_path, "ab") as log:
                     self.process = subprocess.Popen(
                         argv, stdout=log, stderr=subprocess.STDOUT,
-                        stdin=subprocess.DEVNULL, cwd=str(d))
+                        stdin=subprocess.DEVNULL, cwd=str(d),
+                        start_new_session=True)
             except OSError as exc:
                 self.state = DEAD
                 self.last_error = f"{type(exc).__name__}: {exc}"
                 raise WorkerError(
                     f"worker {self.name!r}: cannot run {argv[0]!r}: "
                     f"{exc}") from exc
+            self._drop_client()
             self.port = port
             self.url = f"http://{HOST}:{port}"
             self.log_path = log_path
@@ -368,6 +372,15 @@ class WorkerHandle:
             # and an exit path that skips /worker stop is still an exit
             atexit.register(self.stop)
             return self.process
+
+    def _drop_client(self):
+        """Forget a client whose server is gone, and what was learned
+        through it. The next call opens a new one at the address this
+        worker has then."""
+        runner, self.runner = self.runner, None
+        self.guided, self.guided_detail = GUIDED_UNKNOWN, ""
+        if runner is not None:
+            runner.unload()
 
     def _previous_run(self, d):
         """A one-line description of a still-running server this handle's
@@ -489,7 +502,7 @@ class WorkerHandle:
             proc.terminate()
             try:
                 proc.wait(grace)
-            except subprocess.TimeoutExpired:
+            except (subprocess.TimeoutExpired, KeyboardInterrupt):
                 proc.kill()
                 try:
                     proc.wait(grace)
@@ -501,9 +514,7 @@ class WorkerHandle:
         released = self._lock.acquire(timeout=grace)
         if released:
             try:
-                runner, self.runner = self.runner, None
-                if runner is not None:
-                    runner.unload()
+                self._drop_client()
             finally:
                 self._lock.release()
         if self.record_path is not None:
@@ -551,6 +562,14 @@ class WorkerHandle:
         result = probe_endpoint(self.entry, url=url or self.url,
                                 timeout=timeout)
         self.probe_result = result
+        # a worker that died is a new server when it answers again, so the
+        # client of the old one goes, unless a call is still holding it
+        if (DEAD in (self.state, result.state)
+                and self._lock.acquire(blocking=False)):
+            try:
+                self._drop_client()
+            finally:
+                self._lock.release()
         if result.state == PROBED:
             # an answering endpoint clears an earlier failure, and an open
             # client is worth more than a probe: it needs no reopening

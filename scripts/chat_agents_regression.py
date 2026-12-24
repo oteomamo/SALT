@@ -781,6 +781,22 @@ def check_stopping(tmp):
     assert code == -signal.SIGKILL, f"the exit code was {code}"
     assert not alive(pid), "the child that ignored SIGTERM survived"
 
+    # Ctrl-C pressed again while it waits asks for the short way
+    stubborn.start(d)
+    stubborn.wait_ready(timeout=30, poll=0.2)
+    pid, wait, asked = stubborn.process.pid, stubborn.process.wait, []
+
+    def pressed(grace=None):
+        asked.append(grace)
+        if len(asked) == 1:
+            raise KeyboardInterrupt
+        return wait(grace)
+
+    stubborn.process.wait = pressed
+    assert stubborn.stop() == -signal.SIGKILL, asked
+    assert not alive(pid) and stubborn.state == DECLARED, (
+        "a second Ctrl-C left a server nothing can stop any more")
+
     attach = WorkerHandle(attach_entry("a"))
     try:
         attach.stop()
@@ -823,8 +839,9 @@ def check_stopping(tmp):
     assert not out.stderr.strip(), (
         f"exiting after an explicit stop printed to stderr, so the atexit "
         f"hook ran a second time:\n{out.stderr}")
-    print("10. stopping: SIGTERM, SIGKILL after the grace, idempotent, and a "
-          "session that exits without stopping still takes its worker down")
+    print("10. stopping: SIGTERM, SIGKILL after the grace or at a second "
+          "Ctrl-C, idempotent, and a session that exits without stopping "
+          "still takes its worker down")
 
 
 def placement_entry(name="w", gpu=None, util=None):
@@ -5930,11 +5947,63 @@ def check_parallel_fanout(tmp, tok, mdl):
         finally:
             with redirect_stdout(io.StringIO()):
                 cli.close_ingest(state)
+
+    # a program told to leave joins these threads first, so they are told
+    # to stop rather than waited for, and one whose helper has said nothing
+    # yet hears of it by the end of its server
+    with Stub(cards=CARDS, pieces=("a ",) * 60, delay=0.25) as slow, \
+            Stub(cards=CARDS, pieces=("b ",) * 60, delay=0.25) as other:
+        speaking = three_worker_roster((("w", slow.url), ("y", other.url)), tmp)
+        silent = R.Roster(path=str(Path(tmp) / "silent.json"), entries=tuple(
+            R.RosterEntry(name=name, alias="stub", role="worker",
+                          model=speaking.entries[0].model,
+                          spawn={"port": "auto", "ready_timeout": 30,
+                                 "command": [sys.executable, stub_server(tmp),
+                                             "--silent", "40"]})
+            for name in ("w", "y")))
+        for cid, roster in (("fanout_kill", speaking),
+                            ("fanout_silent", silent)):
+            killed_round(O, tmp, cid, tok, mdl, roster)
     print("54. parallel fan-out: three pieces for three helpers run at "
           "once and come back in plan order with ids handed out by the "
           "session's own thread, the same plan run one at a time reads "
-          "identically, and the wall limit stops what is still going and "
-          "types it without killing the worker")
+          "identically, the wall limit stops what is still going and "
+          "types it without killing the worker, and a program told to "
+          "leave does not wait for the replies, begun or not")
+
+
+def killed_round(O, tmp, cid, tok, mdl, roster):
+    """A kill during a round of two helpers ends it within seconds."""
+    state = replayed_state(tmp, cid, tok, mdl, roster=roster)
+    before = signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    kill = threading.Timer(1.5, os.kill, (os.getpid(), signal.SIGTERM))
+    try:
+        with redirect_stdout(io.StringIO()):
+            for name in ("w", "y"):
+                h = state.worker(name)
+                if not h.entry.attach:
+                    h.start(state.workers_dir())
+                    h.wait_ready(timeout=30, poll=0.2)
+                assert h.opened() is not None, name
+        t0 = time.monotonic()
+        kill.start()
+        try:
+            O.execute(state, plan_of(("a", "w"), ("b", "y")))
+            raise AssertionError("the kill was swallowed by the round")
+        except SystemExit as exc:
+            assert exc.code == 143, exc.code
+        took = time.monotonic() - t0
+        assert took < 8, (
+            f"a killed program waited {took:.1f}s for replies of 15s "
+            f"or more")
+    finally:
+        kill.cancel()
+        signal.signal(signal.SIGTERM, before)
+        with redirect_stdout(io.StringIO()):
+            cli.close_ingest(state)
+            for h in state.worker_handles():
+                if not h.entry.attach:
+                    h.stop()
 
 
 def check_partial_failure(tmp, tok, mdl):
@@ -10220,6 +10289,202 @@ def check_add_config(tmp):
           "and a missing config.json refuses nothing")
 
 
+def check_server_restart(tmp, tok_path):
+    """A server that died and was started again is the one that is
+    called, whichever way it came back."""
+    cfg = {"alias": "stub", "hf_id": "some/model", "path": tok_path}
+    msg = [{"role": "user", "content": "hi"}]
+    d = Path(tmp) / "restart" / "workers"
+    h = WorkerHandle(R.RosterEntry(
+        name="again", alias="stub", role="worker", model=cfg,
+        spawn={"port": "auto", "ready_timeout": 30,
+               "command": [sys.executable, stub_server(tmp)]}))
+    try:
+        with redirect_stdout(io.StringIO()):
+            h.start(d)
+            h.wait_ready(timeout=30, poll=0.2)
+            assert "".join(h.call(msg)), "the first server never answered"
+            first, h.guided = h.runner.server_url, "guided_json"
+            h.process.kill()
+            h.process.wait(10)
+            h.start(d)
+            assert h.runner is None and h.guided == W.GUIDED_UNKNOWN, (
+                "the client of the dead server was kept for the new one")
+            h.wait_ready(timeout=30, poll=0.2)
+            assert "".join(h.call(msg)), "the new server was not called"
+        assert h.runner.server_url == h.url != first, (
+            h.runner.server_url, h.url, first)
+    finally:
+        h.stop()
+
+    # an attached server: nothing here started it, so the probe is what
+    # finds out that it is another one now
+    with Stub(cards=[{"id": "some/model", "max_model_len": 4096}],
+              pieces=("one",)) as s:
+        h = WorkerHandle(entry(s.url, model=cfg))
+        with redirect_stdout(io.StringIO()):
+            assert "".join(h.call(msg)) == "one"
+        kept = h.runner
+        assert h.probe().state == PROBED and h.runner is kept, (
+            "probing a healthy worker cost it its open client")
+        h.state = DEAD
+        assert h.probe().state == PROBED and h.runner is None, (
+            "a worker that was given up on kept its old client")
+        assert h.state == PROBED, h.state
+        with redirect_stdout(io.StringIO()):
+            assert "".join(h.call(msg)) == "one", "no reconnection"
+    assert h.probe(timeout=2).state == DEAD and h.runner is None, (
+        "a client was kept for a server that is gone")
+    print("94. a server that came back: a restarted worker is called at its "
+          "new address, a worker that was given up on is reconnected by a "
+          "probe, and a healthy one keeps its open client")
+
+
+TERMINAL_CHILD = """
+import os, signal, sys, time
+sys.path[:0] = [{repo!r}, {scripts!r}]
+import chat_agents_regression as S
+from pathlib import Path
+from transformers import AutoTokenizer
+from salt.chat import cli, registry
+
+class Slow(S._FakeRunner):
+    def stream_chat(self, messages, **overrides):
+        for i in range(600):
+            yield f"word{{i}} "
+            time.sleep(0.1)
+
+cli.SESSIONS_DIR = Path({sessions!r})
+cli.make_runner = lambda *a, **kw: Slow(
+    AutoTokenizer.from_pretrained({tok!r}), [])
+registry.resolve_model = cli.resolve_model = lambda name: {{
+    "alias": name, "hf_id": "some/model", "path": {tok!r}, "downloaded": True}}
+close = cli.close_ingest
+
+def close_ingest(state):
+    # the hangup that follows the end of input lands in the way out
+    os.kill(os.getpid(), signal.SIGHUP)
+    return close(state)
+
+cli.close_ingest = close_ingest
+print("home", cli.__file__, flush=True)
+sys.exit(cli.main(["--model", "fake", "--device", "cpu", "--roster",
+                   {roster!r}, "--workers-autostart",
+                   "--conversation-id", {cid!r}]))
+"""
+
+
+def check_server_and_terminal(tmp, tok_path):
+    """Ctrl-C stops a reply and no server. A closed terminal, a plain
+    kill and the quit key end the session, its servers with it."""
+    import pty
+    import select
+
+    home = Path(tmp) / "terminal"
+    home.mkdir()
+    roster = home / "r.json"
+    roster.write_text(json.dumps({"models": [{
+        "name": "w", "alias": "stub", "role": "worker",
+        "server_url": None, "spawn": {
+            "port": "auto", "ready_timeout": 60,
+            "command": [sys.executable, stub_server(tmp)]}}]}))
+    line = "My uncle Petrit keeps the boat papers in the green dresser."
+
+    def gone(pid):
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text()
+        except OSError:
+            return not alive(pid)
+        return stat.rsplit(")", 1)[1].split()[0] == "Z"
+
+    for how in ("closed", "killed", "quit"):
+        prog = TERMINAL_CHILD.format(
+            repo=str(REPO), scripts=str(REPO / "scripts"), tok=tok_path,
+            sessions=str(home), roster=str(roster), cid=how)
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.execv(sys.executable, [sys.executable, "-c", prog])
+        seen, server = b"", None
+
+        def until(mark, limit=120):
+            nonlocal seen
+            end = time.monotonic() + limit
+            while mark not in seen:
+                assert time.monotonic() < end, (mark, seen[-600:])
+                if select.select([fd], [], [], 0.2)[0]:
+                    try:
+                        seen += os.read(fd, 65536)
+                    except OSError:
+                        raise AssertionError(f"it ended early: {seen!r}")
+            seen = seen.split(mark, 1)[1]
+
+        try:
+            until(f"home {REPO}".encode())
+            until(b"you> ")
+            server = json.loads(
+                (home / how / "workers" / "w.json").read_text())["pid"]
+            assert alive(server), "the autostart left no server"
+            os.write(fd, line.encode() + b"\n")
+            until(b"word3 ")
+            os.write(fd, b"\x03")
+            until(b"[interrupted]")
+            until(b"you> ")
+            time.sleep(0.5)
+            assert not gone(server), (
+                "a Ctrl-C at the prompt stopped the worker's server")
+            os.write(fd, b"/worker probe w\n")
+            until(b"PROBED", 20)
+            if how == "closed":
+                os.close(fd)
+                fd = None
+            if how == "quit":
+                os.kill(pid, signal.SIGQUIT)
+            elif how == "killed":       # as a login session is ended
+                os.kill(pid, signal.SIGTERM)
+                os.kill(pid, signal.SIGHUP)
+            end = time.monotonic() + 30
+            while not (gone(pid) and gone(server)):
+                if fd is not None and select.select([fd], [], [], 0)[0]:
+                    try:
+                        seen += os.read(fd, 65536)
+                    except OSError:
+                        pass
+                assert time.monotonic() < end, (
+                    f"after the terminal was {how}: program gone "
+                    f"{gone(pid)}, server gone {gone(server)}")
+                time.sleep(0.5)
+            assert b"Traceback" not in seen, seen[-900:]
+            assert not (home / how / "workers" / "w.json").exists(), (
+                "the record of a stopped server was left behind")
+            trie = SessionTrie(how, cache_dir=home, model_name=BGE_MODEL)
+            assert line in trie.texts, "the session was not saved"
+        finally:
+            for p in (pid, server):
+                if p and not gone(p):
+                    os.kill(p, signal.SIGKILL)
+            os.waitpid(pid, 0)
+            if fd is not None:
+                os.close(fd)
+
+    before = {s: signal.getsignal(s) for s in cli.LEAVE_SIGNALS}
+    try:
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        cli.leave_on_signals()
+        assert signal.getsignal(signal.SIGHUP) is signal.SIG_IGN, (
+            "a run started under nohup would end with its terminal")
+        assert callable(signal.getsignal(signal.SIGTERM))
+    finally:
+        signal.set_wakeup_fd(-1)
+        for sig, was in before.items():
+            signal.signal(sig, was)
+    print("95. a server and the terminal: Ctrl-C stops the reply and leaves "
+          "the server up, a closed terminal, the quit key and a kill with a "
+          "hangup right behind it save the session and stop the server, "
+          "another signal on the way out changes nothing, and an ignored "
+          "signal stays ignored")
+
+
 def local_tokenizer():
     """The encoder's tokenizer files on disk, so a stub worker opens its
     tokenizer the way a registered model does, without the network."""
@@ -10337,6 +10602,8 @@ def main():
         check_probe_by_output(tmp, tok, mdl)
         check_template_opened(tmp, tok, mdl)
         check_load_failures(tmp, tok, mdl)
+        check_server_restart(tmp, tok_path)
+        check_server_and_terminal(tmp, tok_path)
         check_add_config(tmp)
         print("PASS")
     finally:

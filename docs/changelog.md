@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.70
+## 3.0.0 - 3.0.71
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -247,6 +247,13 @@ the details, and the 2.11 section below lists each step.
   Commands and attachments on the first lines of a paste still run one
   by one. A message can now start with a file path, and `/clear the
   cache first` is a message and no longer clears the conversation.
+- **3.0.71** Ctrl-C stops a reply and no longer the worker servers
+  `saltChat` started, which every Ctrl-C at the prompt used to end. A
+  server that died and was started again is called at its new address,
+  where the session kept calling the old one. Closing the terminal or a
+  plain `kill` saves the conversation and stops the servers, which a
+  `kill` used to leave on the card, and Ctrl-C during `/worker start`
+  stops the server it was waiting for.
 
 ## 2.11.0 - 2.11.123
 

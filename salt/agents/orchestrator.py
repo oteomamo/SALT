@@ -745,6 +745,15 @@ def execute_together(state, subtasks, limits, on_result=None, switches=None):
                              f"before the worker finished")
             except KeyboardInterrupt:
                 stop.set("the round was interrupted", status="aborted")
+            except BaseException:
+                # the program is ending: the pool joins its threads first,
+                # and one that waits for a silent worker is freed by the
+                # end of its server
+                stop.set("the session ended", status="aborted")
+                for handle in state.worker_handles():
+                    if not handle.entry.attach:
+                        handle.stop()
+                raise
             # bounded however it is reached: every call sees the flag at
             # its next piece, and a worker sending nothing gives up at
             # its own read timeout. A second Ctrl-C lands here and must

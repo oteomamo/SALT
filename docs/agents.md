@@ -305,7 +305,10 @@ never starts or stops them.
 the engine gets its chance to shut down cleanly. A worker answering a
 call right now refuses to stop until that call finishes. Leaving the
 REPL stops every worker the session started, whether or not you stopped
-them by hand.
+them by hand. Closing the terminal or ending the program with `kill`
+counts as leaving, and saves the conversation too. Ctrl-C does not reach
+a worker's server, so it stops a reply and the server stays up. During
+`/worker start` it gives up on the start and stops that one server.
 
 Each spawned worker writes to `<session>/workers/<name>.log`, with a
 small `<name>.json` beside it holding its pid and port. A restart
@@ -343,7 +346,8 @@ A refused connection is retried once, and only before any text has
 arrived, since asking again for a half written reply would duplicate it.
 Two failed calls in a row mark the worker `DEAD` and the session stops
 sending work there. `/worker probe <name>` reconnects it and clears the
-count.
+count, and a server started again with `/worker start` is reached at its
+new address.
 
 Inside a planned turn a piece that timed out or found its worker dead
 gets one more try, on a different set of weights: another worker, or a

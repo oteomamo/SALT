@@ -27,8 +27,10 @@ import math
 import os
 import re
 import shutil
+import signal
 import string
 import sys
+import threading
 import time
 import weakref
 from collections import Counter, namedtuple
@@ -1115,6 +1117,10 @@ def start_worker(state, handle):
     except WorkerError as exc:
         print(f"\n  {handle.name}: {exc}")
         return False
+    except KeyboardInterrupt:
+        handle.stop()
+        print(f"\n  {handle.name}: stopped before it was ready")
+        raise
     print(f"\n  {handle.name}: ready, {result.note}")
     return True
 
@@ -2497,6 +2503,42 @@ def settle(state):
     elif added > 0:
         print(f"note: another program added {added} sentence(s) to this "
               f"conversation.")
+
+
+# a closed terminal, a plain kill, the quit key
+LEAVE_SIGNALS = [getattr(signal, name) for name in
+                 ("SIGHUP", "SIGTERM", "SIGQUIT") if hasattr(signal, name)]
+
+
+def leave_on_signals():
+    """End the ordinary way when the terminal is closed or the program is
+    told to stop: the session is saved, and the servers it started stop
+    with it. A signal somebody chose to ignore stays ignored, which is
+    how a run under nohup outlives its terminal."""
+    left = threading.Event()
+
+    def leave(signum, frame):
+        left.set()
+        sys.exit(128 + signum)
+
+    for sig in LEAVE_SIGNALS:
+        if signal.getsignal(sig) is signal.SIG_DFL:
+            signal.signal(sig, leave)
+
+    # a signal that another thread takes, or that comes just before the
+    # prompt waits for a key, is seen at that key only: it is sent again
+    heard, told = os.pipe()
+    os.set_blocking(told, False)
+    prompt = threading.main_thread().ident
+
+    def again():
+        while (signum := os.read(heard, 1)[0]) not in LEAVE_SIGNALS:
+            pass
+        if not left.wait(0.2):
+            signal.pthread_kill(prompt, signum)
+
+    threading.Thread(target=again, daemon=True).start()
+    signal.set_wakeup_fd(told, warn_on_full_buffer=False)
 
 
 def close_ingest(state):
@@ -4966,6 +5008,7 @@ def main(argv=None):
               f"attachment(s): {', '.join(state.full_attachments)}")
         warn_prompt_budget(state)
 
+    leave_on_signals()
     if args.workers_autostart and state.roster is not None:
         start_all_workers(state)
 
@@ -4979,6 +5022,11 @@ def main(argv=None):
         else:
             repl(state)
     finally:
+        # leaving already: the hangup that follows the end of input must
+        # not cut the save or the stop of a server. Python reports one it
+        # finds ignored by then as an error, so it goes to nobody instead
+        for sig in LEAVE_SIGNALS:
+            signal.signal(sig, lambda signum, frame: None)
         # "Session saved" must be true: a failed or interrupted final
         # save gets the warning instead
         if close_ingest(state) and not state.trie.dirty:
