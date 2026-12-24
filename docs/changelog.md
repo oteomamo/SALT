@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.71
+## 3.0.0 - 3.0.72
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -254,6 +254,12 @@ the details, and the 2.11 section below lists each step.
   plain `kill` saves the conversation and stops the servers, which a
   `kill` used to leave on the card, and Ctrl-C during `/worker start`
   stops the server it was waiting for.
+- **3.0.72** The quick start runs in every install the README offers.
+  `scripts/run_datasets.sh` stopped at once without conda, asked for a
+  GPU that was not there, and compressed all the data before it said
+  that vLLM was missing. It now runs in the conda environment `salt` or
+  in your active venv, compresses on the CPU without a GPU, and scores
+  with the Hugging Face backend without vLLM.
 
 ## 2.11.0 - 2.11.123
 

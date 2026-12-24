@@ -62,11 +62,19 @@ MAX_SAMPLES=5 RUN_EVAL=0 bash scripts/run_datasets.sh
 
 The script routes each dataset to the right mode automatically
 (`--synthetic` for `passage_count`/`passage_retrieval_en`, `--code` for
-`lcc`/`repobench-p`, few-shot bypass for `trec`/`triviaqa`/`samsum`, standard
-prose for the rest), then scores the results. Knobs via env vars: `BUDGET`
-(default `0.20`), `GPU` (default `0`), `DATA_DIR`, `OUT_DIR`, `EVAL_BACKEND`
-(`vllm`|`hf`), `MAX_INPUT_LEN`. Outputs land in `runs/run_<timestamp>/`,
-scores in `eval_all.json`.
+`lcc`/`repobench-p`, few-shot bypass for `trec`/`triviaqa`/`samsum`,
+standard prose for the rest), then scores the results. Knobs via env
+vars: `BUDGET` (default `0.20`), `GPU` (default `0`), `SALT_DEVICE`
+(`cuda`|`cpu`), `DATA_DIR`, `OUT_DIR`, `RUN_EVAL` (`1`|`0`),
+`EVAL_BACKEND` (`vllm`|`hf`), `MAX_INPUT_LEN`, `SALT_PY` (a Python
+interpreter). Outputs land in `runs/run_<timestamp>/`, scores in
+`eval_all.json`.
+
+It runs in the conda environment `salt`, or without one under the
+`python` on the path, such as the one of your active venv, and prints
+which one it took. Without a GPU it compresses on the CPU and leaves the
+scoring out. Without vLLM it scores with the Hugging Face backend, which
+takes longer.
 
 ## Evaluate
 

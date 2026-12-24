@@ -94,7 +94,8 @@ plain install stays green.
 - `setup_env.sh` creates the `salt` conda environment and installs the
   dependencies.
 - `run_datasets.sh` compresses the LongBench datasets and can then
-  evaluate the compressed outputs.
+  evaluate the compressed outputs. It works in a venv or a conda
+  environment, and without a GPU or vLLM.
 - `smoke_compare.py` checks an eval smoke run against a reference run,
   byte for byte or across environments (`verify.sh smoke` calls it when
   `SMOKE_BASE` is set).

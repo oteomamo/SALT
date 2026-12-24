@@ -227,6 +227,11 @@ MAX_SAMPLES=5 RUN_EVAL=0 bash scripts/run_datasets.sh
 The download step only needs to run once, because the data lands under
 `salt/datasets/longbench/data` and stays there.
 
+The script runs in the conda environment `salt`, or without one in your
+active venv. Without a GPU it compresses on the CPU and leaves the
+scoring out, and without vLLM it scores with the slower Hugging Face
+backend.
+
 The script routes each dataset to the right mode automatically, then scores
 the results. Every command, flag, and knob is documented on the
 [Usage](https://oteomamo.github.io/SALT/latest/usage/) and

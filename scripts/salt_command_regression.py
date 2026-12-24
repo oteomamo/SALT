@@ -12,6 +12,9 @@ Asserts:
      output is called.
   3. The short lines of a document reach the output: with room for all of
      it, every line of a page of notes is there.
+  4. The batch script runs with what is there: the conda environment or
+     the python on the PATH, the CPU without a GPU, the HF backend without
+     vLLM. What it cannot do it says before compressing.
 
 Needs the BGE encoder (downloaded to the HF cache on first use). CPU is
 the default device.
@@ -24,7 +27,9 @@ import argparse
 import contextlib
 import io
 import json
+import os
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -122,6 +127,101 @@ def check_lines(tmp, device):
           f"run with room for them")
 
 
+STUB_PYTHON = """#!/bin/sh
+case "$*" in
+  *is_available*) exit "$NO_CARD" ;;
+  *"import vllm") exit "$BAD_VLLM" ;;
+  *find_spec*vllm) exit "$NO_VLLM" ;;
+  *find_spec*) case "$0" in $NO_TORCH) exit 1 ;; esac; exit 0 ;;
+esac
+echo "$0 $*" >> "$CALLS"
+case "$*" in *eval.py*) exit "$NO_MODEL" ;; esac
+"""
+STUB_CONDA = '#!/bin/sh\necho "$CONDA_BASE"\n'
+
+
+def check_batch_script(tmp):
+    """The script with programs of our own on the PATH: what it calls, and
+    with which arguments, for each kind of machine."""
+    script = Path(__file__).resolve().parent / "run_datasets.sh"
+    base, data, calls = tmp / "base", tmp / "batch", tmp / "calls"
+    pythons = {name: base / name / "python" for name in
+               ("path", "venv", "envs/salt/bin", "own")}
+    for path in pythons.values():
+        path.parent.mkdir(parents=True)
+        path.write_text(STUB_PYTHON)
+        path.chmod(0o755)
+    conda = base / "conda" / "conda"
+    conda.parent.mkdir()
+    conda.write_text(STUB_CONDA)
+    conda.chmod(0o755)
+    data.mkdir()
+    (data / "hotpotqa.jsonl").write_text("")
+
+    def batch(code=0, conda=False, venv=False, **env):
+        calls.write_text("")
+        path = ([str(base / "conda")] if conda else []) + (
+            [str(pythons["venv"].parent)] if venv else []) + [
+            str(pythons["path"].parent), "/usr/bin", "/bin"]
+        env = {"PATH": ":".join(path), "HOME": str(tmp), "CALLS": str(calls),
+               "CONDA_BASE": str(base), "DATA_DIR": str(data),
+               "OUT_DIR": str(tmp / "batch_out"), "NO_CARD": "0",
+               "NO_VLLM": "0", "BAD_VLLM": "0", "NO_TORCH": "none",
+               "NO_MODEL": "0", **env}
+        done = subprocess.run(["bash", str(script)], env=env, text=True,
+                              capture_output=True, timeout=60)
+        said = done.stdout + done.stderr
+        assert done.returncode == code, (done.returncode, said)
+        return said, calls.read_text().splitlines()
+
+    for name, kind in (("path", {}), ("venv", {"venv": True}),
+                       ("envs/salt/bin", {"conda": True}),
+                       ("envs/salt/bin", {"conda": True, "venv": True}),
+                       ("venv", {"conda": True, "venv": True,
+                                 "NO_TORCH": "*/envs/*"}),
+                       ("own", {"conda": True,
+                                "SALT_PY": str(pythons["own"])})):
+        said, ran = batch(**kind)
+        assert len(ran) == 3 and all(
+            line.startswith(f"{pythons[name]} ") for line in ran), (name, ran)
+        assert f"python: {pythons[name]}\n" in said, said
+        assert "--device cuda " in ran[0], ran[0]
+        assert "eval.py --backend vllm " in ran[1], ran[1]
+        assert "--device" not in ran[1], ran[1]
+    said, ran = batch(NO_TORCH="*", code=1)
+    assert not ran and "SALT_PY=" in said, said
+    said, ran = batch(SALT_PY=str(tmp / "typo"), code=1)
+    assert not ran and "python not found" in said, said
+
+    said, ran = batch(NO_CARD="1")
+    assert len(ran) == 1 and "--device cpu " in ran[0], ran
+    assert "no CUDA GPU found" in said and "scoring needs a GPU" in said
+    assert "eval.py --backend vllm " in said, said
+    assert "--device cpu" not in said, said
+    said, ran = batch(NO_CARD="1", GPU="7", code=1)
+    assert not ran and "no CUDA GPU 7 found" in said, (ran, said)
+    said, ran = batch(NO_CARD="1", RUN_EVAL="1")
+    assert "eval.py --backend hf " in ran[1] and "--device cpu" in ran[1], ran
+    said, ran = batch(NO_CARD="1", RUN_EVAL="1", EVAL_BACKEND="vllm", code=1)
+    assert not ran and "needs a CUDA GPU" in said, (ran, said)
+    said, ran = batch(SALT_DEVICE="cpu", DEVICE="gpu")
+    assert len(ran) == 1 and "--device cpu " in ran[0], ran
+
+    said, ran = batch(NO_VLLM="1", BAD_VLLM="1")
+    assert "eval.py --backend hf " in ran[1] and "cpu" not in ran[1], ran
+    assert said.index("scoring with the HF backend") < said.index("== hot")
+    said, ran = batch(BAD_VLLM="1", EVAL_BACKEND="vllm", code=1)
+    assert not ran and "EVAL_BACKEND=hf" in said, (ran, said)
+    said, ran = batch(NO_VLLM="1", BAD_VLLM="1", RUN_EVAL="0")
+    assert len(ran) == 1 and "eval.py --backend hf " in said, (ran, said)
+    said, ran = batch(NO_MODEL="1", code=1)
+    assert len(ran) == 2 and "are kept" in said, (ran, said)
+    assert f"eval.py --backend vllm --data-dir {tmp / 'batch_out'} " in said
+    print("4. the batch script finds its python in the conda environment or "
+          "on the PATH, compresses without a GPU, scores without vLLM, and "
+          "refuses what it cannot do before it starts")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--device", default="cpu")
@@ -131,6 +231,7 @@ def main():
         check_names(tmp)
         check_run(tmp, args.device)
         check_lines(tmp, args.device)
+        check_batch_script(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("PASS")
