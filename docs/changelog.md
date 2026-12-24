@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.63
+## 3.0.0 - 3.0.64
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -199,6 +199,13 @@ the details, and the 2.11 section below lists each step.
   for. A request for a summary of a time, a question about nothing but a
   time gone by, and a window pinned with `/when` still get that time
   alone.
+- **3.0.64** Times are read the way they are said. `Since May` searched
+  May alone and `until last week` that week alone, and both now leave
+  the other end open. `Before 2023` ends with 2022, and `before the end
+  of May` is about May. `The last week of August` is about August and
+  not about the week before the question, `in the last week` runs up to
+  now, and a date written with its year is read before a `last Friday`
+  beside it.
 
 ## 2.11.0 - 2.11.123
 

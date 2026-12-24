@@ -58,6 +58,19 @@ _M = "|".join(sorted(_MONTHS, key=len, reverse=True))
 _W = "|".join(sorted(_WEEKDAYS, key=len, reverse=True))
 _N = r"\d+|" + "|".join(sorted(_NUMBERS, key=len, reverse=True))
 _BEFORE = r"(?:in|on|during|of|since|from|until|till|through|early|late|mid|last|this|for|around|about)"
+# "since May" runs on from May and "until May" up to it, May included
+_EDGE = re.compile(r"\b(since|after|until|(?<!the )till|up to|as of|before)"
+                   r"\s+(?:the\s+)?(?:((?:beginning|start|middle|end"
+                   r"|(?:first|last)\s+(?:days?|week|weekend|half))\s+of"
+                   r"|early|mid|late)\s+(?:the\s+)?)?$")
+# "before the end of May" and "before last week's exam" name days in it
+_WITHIN = {"before": ("middle", "mid", "end", "late", "last"),
+           "after": ("beginning", "start", "early", "first", "middle", "mid")}
+_ITS_OWN = re.compile(r"(?:(?:last|this|past)\s+)?\w+(?:['\u2019]s\b|\s+(?:is|ends)\b)")
+# "the last week of May" is a time in May, not the week before this one
+_ALONE = rf"(?!\s+(?:of|in\s+(?:{_M}))\b)"
+# "since Friday is a holiday" gives a reason and names no time
+_REASON = r"(?!\s+(?:is|was|are|were|will|would|can|has|had|does|works|suits)\b)"
 # "the 8 may be too many": a day before the month "may" with no year is
 # read as a date only when the next word does not carry the modal on
 _MODAL_NEXT = {"be", "have", "not", "also", "still", "never", "well", "need",
@@ -129,110 +142,146 @@ def _label(start, end):
 def parse(line, anchor=None):
     """The time a line names, as a spec, or None when it names none.
     A spec is {"kind": day|month|year|span, ...}: a day or a month
-    without a year carries year None and takes one when resolved.
-    Relative terms are read against `anchor` (epoch seconds, the
-    moment of asking; None means now)."""
+    without a year carries year None and takes one when resolved. An
+    "edge" of "since", "after", "until" or "before" leaves the other end
+    open. A relative term is read against `anchor` (epoch seconds, the
+    moment of asking; None means now), and before a date, unless that
+    one has its year and stands beside it."""
     text = " ".join((line or "").lower().replace(",", " ").split())
     if not text:
         return None
     now = datetime.fromtimestamp(time.time() if anchor is None else anchor)
+    full, told = _dated(text, True), _relative(text, now)
+    if full and told:
+        between = text[min(full[1], told[1]):max(full[1], told[1])]
+        if (not re.fullmatch(r"(?:[\w/-]+\s+){0,3}", between)
+                or re.search(r"\b(?:about|for)\b", between)):
+            full = None             # the date of something else
+    found = full or told or _dated(text, False)
+    if found is None:
+        return None
+    spec, at = found
+    edge = _EDGE.search(text[:at])
+    # "what was I up to last week" is about that week alone
+    if edge and not (edge.group(1) == "up to" and spec["kind"] == "span"):
+        word, part = edge.group(1), (edge.group(2) or " ").split(" ")[0]
+        word = word if word in ("since", "after", "before") else "until"
+        if word not in _WITHIN or not (part in _WITHIN[word]
+                                       or _ITS_OWN.match(text[at:])):
+            spec["edge"] = word
+    return spec
+
+
+def _dated(text, with_year):
+    """(spec, where it starts) for a date written out, or None."""
+    m = re.search(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b", text)
+    if m:
+        y, mo, d = (int(x) for x in m.groups())
+        if 1 <= mo <= 12 and 1 <= d <= calendar.monthrange(y, mo)[1]:
+            return {"kind": "day", "day": d, "month": mo, "year": y}, m.start()
+    year = r"\s+(\d{4})\b" if with_year else r"()"
+    m = re.search(rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({_M})\b{year}", text)
+    if m and 1 <= int(m.group(1)) <= 31 and not _modal(text, m):
+        return ({"kind": "day", "day": int(m.group(1)),
+                 "month": _MONTHS[m.group(2)],
+                 "year": int(m.group(3)) if m.group(3) else None}, m.start())
+    m = re.search(rf"\b({_M})\s+(\d{{1,2}})(?:st|nd|rd|th)?\b{year}", text)
+    if m and 1 <= int(m.group(2)) <= 31:
+        return ({"kind": "day", "day": int(m.group(2)),
+                 "month": _MONTHS[m.group(1)],
+                 "year": int(m.group(3)) if m.group(3) else None}, m.start())
+    if with_year:
+        m = re.search(rf"\b({_M})\s+(\d{{4}})\b", text)
+    else:
+        # "after April left" may be about a person
+        m = (re.search(rf"\b{_BEFORE}\s+({_M})\b()", text)
+             or re.search(rf"\b(?:after|before|(?:first|last)\s+\w+\s+of)"
+                          rf"\s+({_M})\b()(?=\W*$|\s+(?:about|for|on|wh\w+|how)\b)",
+                          text))
+    if m:
+        return ({"kind": "month", "month": _MONTHS[m.group(1)],
+                 "year": int(m.group(2)) if m.group(2) else None}, m.start(1))
+    m = re.search(r"\b(?:in|during|of|since|from|through|until|till|before|after)"
+                  r"\s+(\d{4})\b", text)
+    if m and not with_year and 1900 <= int(m.group(1)) <= 2100:
+        return {"kind": "year", "year": int(m.group(1))}, m.start(1)
+    return None
+
+
+def _relative(text, now):
+    """(spec, where it starts) for a span told from the moment of asking,
+    or None."""
     today = _day(now)
 
-    def span(start, end):
-        return {"kind": "span", "start": start.timestamp(),
-                "end": end.timestamp()}
+    def span(m, start, end):
+        return ({"kind": "span", "start": start.timestamp(),
+                 "end": end.timestamp()}, m.start())
 
-    if re.search(r"\bday before yesterday\b", text):
-        return span(today - timedelta(days=2), today - timedelta(days=1))
-    if re.search(r"\byesterday\b", text):
-        return span(today - timedelta(days=1), today)
-    if re.search(r"\btoday\b", text):
-        return span(today, today + timedelta(days=1))
+    def months_back(n):
+        y, mo = now.year, now.month - n
+        while mo < 1:
+            mo += 12
+            y -= 1
+        return y, mo
+
+    m = re.search(r"\bday before yesterday\b", text)
+    if m:
+        return span(m, today - timedelta(days=2), today - timedelta(days=1))
+    m = re.search(r"\byesterday\b", text)
+    if m:
+        return span(m, today - timedelta(days=1), today)
+    m = re.search(r"\btoday\b", text)
+    if m:
+        return span(m, today, today + timedelta(days=1))
     m = re.search(rf"\b({_N})\s+(day|week|month)s?\s+ago\b", text)
     if m:
         n, unit = _num(m.group(1)), m.group(2)
         if unit == "day":
             d = today - timedelta(days=n)
-            return span(d, d + timedelta(days=1))
+            return span(m, d, d + timedelta(days=1))
         if unit == "week":
-            return span(*_week(today - timedelta(days=7 * n)))
-        y, mo = now.year, now.month - n
-        while mo < 1:
-            mo += 12
-            y -= 1
-        return span(*_month(y, mo))
-    m = re.search(rf"\b(?:the\s+)?(?:last|past)\s+({_N})\s+(day|week|month)s?\b", text)
+            return span(m, *_week(today - timedelta(days=7 * n)))
+        return span(m, *_month(*months_back(n)))
+    m = (re.search(rf"\b(?:last|past)\s+({_N})\s+(day|week|month)s?\b{_ALONE}", text)
+         or re.search(rf"\b(?:the\s+(?:last|past)|past)()\s+(week|month|year)\b{_ALONE}", text))
     if m:
-        n, unit = _num(m.group(1)), m.group(2)
+        n, unit = _num(m.group(1) or "one"), m.group(2)
         end = today + timedelta(days=1)
         if unit == "day":
-            return span(today - timedelta(days=n - 1), end)
+            return span(m, today - timedelta(days=n - 1), end)
         if unit == "week":
-            return span(today - timedelta(days=7 * n), end)
-        y, mo = now.year, now.month - n
-        while mo < 1:
-            mo += 12
-            y -= 1
-        return span(datetime(y, mo, 1), end)
-    if re.search(r"\blast week\b", text):
-        return span(*_week(today - timedelta(days=7)))
-    if re.search(r"\bthis week\b", text):
-        return span(*_week(today))
-    if re.search(r"\blast month\b", text):
-        y, mo = (now.year - 1, 12) if now.month == 1 else (now.year, now.month - 1)
-        return span(*_month(y, mo))
-    if re.search(r"\bthis month\b", text):
-        return span(*_month(now.year, now.month))
-    if re.search(r"\blast year\b", text):
-        return span(datetime(now.year - 1, 1, 1), datetime(now.year, 1, 1))
-    if re.search(r"\bthis year\b", text):
-        return span(datetime(now.year, 1, 1), datetime(now.year + 1, 1, 1))
-    m = re.search(rf"\b(last|on|this)\s+({_W})\b", text)
+            return span(m, today - timedelta(days=7 * n), end)
+        return span(m, datetime(*months_back(12 if unit == "year" else n), 1), end)
+    m = re.search(rf"\b(last|this)\s+(week|month|year)\b{_ALONE}", text)
     if m:
-        wd = _WEEKDAYS[m.group(2)]
-        back = (today.weekday() - wd) % 7
-        if m.group(1) == "last" and back == 0:
+        last = m.group(1) == "last"
+        if m.group(2) == "week":
+            return span(m, *_week(today - timedelta(days=7 * last)))
+        if m.group(2) == "month":
+            return span(m, *_month(*months_back(int(last))))
+        y = now.year - last
+        return span(m, datetime(y, 1, 1), datetime(y + 1, 1, 1))
+    m = re.search(rf"\b(?:(last|on|this)\s+({_W})|since\s+({_W}){_REASON})\b", text)
+    if m:
+        back = (today.weekday() - _WEEKDAYS[m.group(2) or m.group(3)]) % 7
+        if m.group(1) in ("last", None) and back == 0:
             back = 7
         d = today - timedelta(days=back)
-        return span(d, d + timedelta(days=1))
-    m = re.search(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b", text)
-    if m:
-        y, mo, d = (int(x) for x in m.groups())
-        if 1 <= mo <= 12 and 1 <= d <= calendar.monthrange(y, mo)[1]:
-            return {"kind": "day", "day": d, "month": mo, "year": y}
-    m = re.search(rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({_M})(?:\s+(\d{{4}}))?\b", text)
-    if m and 1 <= int(m.group(1)) <= 31 and not _modal(text, m):
-        return {"kind": "day", "day": int(m.group(1)),
-                "month": _MONTHS[m.group(2)],
-                "year": int(m.group(3)) if m.group(3) else None}
-    m = re.search(rf"\b({_M})\s+(\d{{1,2}})(?:st|nd|rd|th)?\b(?:\s+(\d{{4}})\b)?", text)
-    if m and 1 <= int(m.group(2)) <= 31:
-        return {"kind": "day", "day": int(m.group(2)),
-                "month": _MONTHS[m.group(1)],
-                "year": int(m.group(3)) if m.group(3) else None}
-    m = (re.search(rf"\b({_M})\s+(\d{{4}})\b", text)
-         or re.search(rf"\b{_BEFORE}\s+({_M})\b()", text))
-    if m:
-        return {"kind": "month", "month": _MONTHS[m.group(1)],
-                "year": int(m.group(2)) if m.group(2) else None}
-    m = re.search(r"\b(?:in|during|of|since|from|through)\s+(\d{4})\b", text)
-    if m and 1900 <= int(m.group(1)) <= 2100:
-        return {"kind": "year", "year": int(m.group(1))}
+        spec, at = span(m, d, d + timedelta(days=1))
+        return spec, at if m.group(1) else m.start(3)
     return None
 
 
 def window(spec, year=None):
-    """(start, end, label) for a spec, epoch seconds, end exclusive.
-    `year` fills a day or a month that named none. None when the day
-    does not exist in that year."""
-    if spec["kind"] == "span":
-        start, end = spec["start"], spec["end"]
-        return start, end, _label(datetime.fromtimestamp(start),
-                                  datetime.fromtimestamp(end))
+    """(start, end, label) for a spec, epoch seconds, end exclusive, an
+    open end None. `year` fills a day or a month that named none. None
+    when the day does not exist in that year."""
     y = spec.get("year") or year
-    if y is None:
+    if spec["kind"] == "span":
+        s, e = (datetime.fromtimestamp(spec[k]) for k in ("start", "end"))
+    elif y is None:
         return None
-    if spec["kind"] == "year":
+    elif spec["kind"] == "year":
         s, e = datetime(y, 1, 1), datetime(y + 1, 1, 1)
     elif spec["kind"] == "month":
         s, e = _month(y, spec["month"])
@@ -241,13 +290,24 @@ def window(spec, year=None):
             return None
         s = datetime(y, spec["month"], spec["day"])
         e = s + timedelta(days=1)
+    edge, day = spec.get("edge"), timedelta(days=1)
+    if e - s > day:                 # "before May" leaves May out
+        if edge == "after":
+            edge, s = "since", e
+        elif edge == "before":
+            edge, e = "until", s
+    if edge in ("since", "after"):
+        return s.timestamp(), None, f"since {_label(s, s + day)}"
+    if edge in ("until", "before"):
+        return None, e.timestamp(), f"until {_label(e - day, e)}"
     return s.timestamp(), e.timestamp(), _label(s, e)
 
 
 def rows_outside(trie, start, end):
     """(held out, rows in): the living conversation rows filed outside
-    [start, end), and how many are inside. A row without a time is
-    never held out and never counted in; a file row is never touched."""
+    [start, end), and how many are inside. None leaves that end open. A
+    row without a time is never held out and never counted in; a file
+    row is never touched."""
     out, n_in = set(), 0
     for i in range(len(trie.texts)):
         if not trie.alive[i] or trie.sources[i] is not None:
@@ -255,7 +315,7 @@ def rows_outside(trie, start, end):
         ts = trie.timestamps[i]
         if ts is None:
             continue
-        if start <= ts < end:
+        if (start is None or start <= ts) and (end is None or ts < end):
             n_in += 1
         else:
             out.add(i)
@@ -329,6 +389,12 @@ def decide(mode, line, trie, anchor=None, pinned=None, vector=None,
             if w is None:
                 continue
             start, end, label = w
+            if (pinned is None and start is None and not spec.get("year")
+                    and spec["kind"] != "span" and end <= now
+                    and y >= datetime.fromtimestamp(now).year - 1
+                    and not _PAST.search(line.lower())):
+                # "to pay before 10 January" is said of the next one
+                return None, None
             out, n_in = rows_outside(trie, start, end)
             if first is None:
                 first = (start, end, label)

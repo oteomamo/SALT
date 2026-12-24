@@ -9,8 +9,12 @@ the conversation rows a window holds out. Groups:
      a year or after a preposition; a year after a preposition; and
      the relative spans (today, yesterday, the day before, N days or
      weeks or months ago, the last N days, last or this week, month
-     and year, last or on a weekday). A modal "may", a bare month
-     that is a verb, and an ordinary question name nothing.
+     and year, the last week up to now, last or on a weekday). "since"
+     and "until" leave the other end open, "after" and "before" a month
+     or a year leave it out, a date with its year is read before a
+     relative term beside it, and the last week of a month is that
+     month. A modal "may", a bare month that is a verb, a "since" that
+     gives a reason, and an ordinary question name nothing.
   B. THE ROWS - on a hand-built session with timestamps (no encoder):
      a day window holds out the other days' conversation rows and
      never a file row or a row without a time; a day without a year
@@ -53,6 +57,7 @@ import sys
 from contextlib import redirect_stdout
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -112,6 +117,58 @@ def check_parser():
         "on friday you mentioned a gasket": (*day(2026, 9, 4), "4 September 2026"),
         "last year's plans": (datetime(2025, 1, 1).timestamp(),
                               datetime(2026, 1, 1).timestamp(), "2025"),
+        "what came up in the last week": (datetime(2026, 9, 3).timestamp(),
+                                          datetime(2026, 9, 11).timestamp(),
+                                          "3 to 10 September 2026"),
+        "my spending over the past month": (datetime(2026, 8, 1).timestamp(),
+                                            datetime(2026, 9, 11).timestamp(),
+                                            "1 August to 10 September 2026"),
+        "last Friday, on 4 May 2023, she called": (*day(2023, 5, 4), "4 May 2023"),
+        "the last two weeks of May 2023": (datetime(2023, 5, 1).timestamp(),
+                                           datetime(2023, 6, 1).timestamp(), "May 2023"),
+        "what changed since last week": (datetime(2026, 8, 31).timestamp(), None,
+                                         "since 31 August 2026"),
+        "everything since Thursday": (datetime(2026, 9, 3).timestamp(), None,
+                                      "since 3 September 2026"),
+        "after the 8 May 2023 meeting": (day(2023, 5, 8)[0], None, "since 8 May 2023"),
+        "what had we decided until yesterday": (None, day(2026, 9, 9)[1],
+                                                "until 9 September 2026"),
+        "the plan as of May 2023": (None, datetime(2023, 6, 1).timestamp(),
+                                    "until 31 May 2023"),
+        "before 2023": (None, datetime(2023, 1, 1).timestamp(), "until 31 December 2022"),
+        "after May 2023": (datetime(2023, 6, 1).timestamp(), None, "since 1 June 2023"),
+        "since the beginning of May 2023": (datetime(2023, 5, 1).timestamp(), None,
+                                            "since 1 May 2023"),
+        "until the end of May 2023": (None, datetime(2023, 6, 1).timestamp(),
+                                      "until 31 May 2023"),
+        "before the end of May 2023": (datetime(2023, 5, 1).timestamp(),
+                                       datetime(2023, 6, 1).timestamp(), "May 2023"),
+        "since the last week of May 2023": (datetime(2023, 5, 1).timestamp(), None,
+                                            "since 1 May 2023"),
+        "before last week's exam": (datetime(2026, 8, 31).timestamp(),
+                                    datetime(2026, 9, 7).timestamp(),
+                                    "31 August to 6 September 2026"),
+        "after last week\u2019s meeting": (datetime(2026, 8, 31).timestamp(),
+                                       datetime(2026, 9, 7).timestamp(),
+                                       "31 August to 6 September 2026"),
+        "to do before this week is over": (datetime(2026, 9, 7).timestamp(),
+                                           datetime(2026, 9, 14).timestamp(),
+                                           "7 to 13 September 2026"),
+        "after the end of May 2023": (datetime(2023, 6, 1).timestamp(), None,
+                                      "since 1 June 2023"),
+        "before the beginning of May 2023": (None, datetime(2023, 5, 1).timestamp(),
+                                             "until 30 April 2023"),
+        "what did I say last month about 12 June 2026": (
+            datetime(2026, 8, 1).timestamp(), datetime(2026, 9, 1).timestamp(),
+            "August 2026"),
+        "the last week in May 2023": (datetime(2023, 5, 1).timestamp(),
+                                      datetime(2023, 6, 1).timestamp(), "May 2023"),
+        "what was I up to last week": (datetime(2026, 8, 31).timestamp(),
+                                       datetime(2026, 9, 7).timestamp(),
+                                       "31 August to 6 September 2026"),
+        "The contract of 4 May 2023, what did I say about it last week?": (
+            datetime(2026, 8, 31).timestamp(), datetime(2026, 9, 7).timestamp(),
+            "31 August to 6 September 2026"),
     }
     for line, want in cases.items():
         got = resolved(line)
@@ -122,14 +179,25 @@ def check_parser():
     assert W.window(spec, None) is None
     assert W.window(spec, 2023)[2] == "8 May 2023"
     assert W.parse("what happened in may", ANCHOR) == {"kind": "month", "month": 5, "year": None}
+    assert W.parse("the last week of May", ANCHOR) == {"kind": "month", "month": 5, "year": None}
+    assert W.parse("since May", ANCHOR) == {"kind": "month", "month": 5, "year": None,
+                                            "edge": "since"}
+    for line, edge in (("What did we decide after May?", "after"),
+                       ("before May, what was planned?", "before")):
+        assert W.parse(line, ANCHOR) == {"kind": "month", "month": 5,
+                                         "year": None, "edge": edge}, line
     assert W.window({"kind": "day", "day": 31, "month": 2, "year": None}, 2024) is None
     for line in ("we may have discussed it already", "can you summarize?",
+                 "what did I do after April left?",
+                 "the day after may be too late",
+                 "since Friday is a holiday, who feeds the cat?",
                  "march the troops home", "the 8 may be too many",
                  "what is 2023 minus 5", "nothing dated here", ""):
         assert W.parse(line, ANCHOR) is None, line
     print("A. parser: days, months, years and relative spans resolve to the "
-          "asserted windows against a fixed moment, a day or month without "
-          "a year waits for one, and modal or bare words name nothing")
+          "asserted windows against a fixed moment, since and until leave one "
+          "end open, a day or month without a year waits for one, and modal "
+          "or bare words name nothing")
 
 
 def hand_built(tmp):
@@ -172,6 +240,23 @@ def check_rows(tmp):
     assert held == {3, 4} and rec["label"] == "8 May 2023", rec
     held, rec = W.decide("auto", "and on the 25th of May?", trie, ANCHOR)
     assert held == {0, 1, 2} and rec["rows_in"] == 2, rec
+    held, rec = W.decide("auto", "What came up since 9 May?", trie, ANCHOR)
+    assert held == {0, 1, 2} and rec["label"] == "since 9 May 2023", rec
+    assert (rec["end"], rec["rows_in"]) == (None, 2), rec
+    held, rec = W.decide("auto", "What was planned until 9 May?", trie, ANCHOR)
+    assert held == {3, 4} and rec["label"] == "until 9 May 2023", rec
+    assert W.decide("auto", "What must I pay before 10 January?", trie,
+                    ANCHOR) == (None, None), "said of the January to come"
+    here = SimpleNamespace(texts=["a", "b"], alive=[True, True],
+                           sources=[None, None],
+                           timestamps=[day(2026, 3, 2)[0], day(2026, 6, 2)[0]])
+    held, rec = W.decide("auto", "What did we decide until April?", here, ANCHOR)
+    assert held == {1} and rec["label"] == "until 30 April 2026", rec
+    assert W.decide("auto", "What must I pay until April?", here,
+                    ANCHOR) == (None, None), "said of the April to come"
+    assert W.decide("auto", "What must I pay before 10 January?", here,
+                    datetime(2027, 1, 2).timestamp()) == (None, None), (
+        "said of this January before anything else was, that year")
     held, rec = W.decide("auto", "What about 9 May 2023?", trie, ANCHOR)
     assert held is None and rec["note"] == W.EMPTY and rec["rows_in"] == 0, rec
     assert rec["label"] == "9 May 2023", rec

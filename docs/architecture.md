@@ -510,10 +510,10 @@ tokens and forty percent of the time. That is exactly what handing the
 day's own turns over by hand is worth: on a question that names its day,
 the rule leaves nothing on the table. Without the window the block held
 a quarter of the day's rows and three percent of the block belonged to
-that day, whatever else was tuned. On the 232 questions of the LoCoMo
+that day, whatever else was tuned. On the 233 questions of the LoCoMo
 set that name a time, none of them a request for a summary, the window
-alone reaches 90 percent of the messages the answer rests on. Letting
-rows in from outside by this rule reaches 93 percent, at four percent
+alone reaches 92 percent of the messages the answer rests on. Letting
+rows in from outside by this rule reaches 94 percent, at three percent
 more words and with no question worse off.
 
 A turn that asks for a summary can profile more themes. The trie's

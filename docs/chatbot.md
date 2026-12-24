@@ -317,21 +317,23 @@ time off the question, a day (`on 8 May 2023`, `May 8`, `2023-05-08`), a
 month (`in May`, `May 2023`), a year (`during 2023`) or a span relative
 to the moment of asking (`yesterday`, `three days ago`, `last week`,
 `the last two weeks`, `last month`, `last Monday`), and searches the
-conversation rows filed inside that window. The time in a question is
-often when something happens and not when it was said. `When does my
-flight leave on Friday?` needs the booking you mentioned weeks ago. So
-when the question's own words are found better outside the window than
-inside it, or the window holds only a few rows, the closest rows from
-outside stay in as well, up to twenty of them and as many as the block
-has room for beside the rows of that time. A request for a summary of
-that time gets the window alone, and so does a question about nothing
-but a time gone by, such as `what happened yesterday?`, and every turn
-under a window you pin by hand. A day or a month without a year takes
-the conversation's own years, latest first. Attached files are never
-held out, since their rows are filed when they are attached and a date
-on the line says nothing about them, and a window that holds no
-conversation rows, or only ones still among the recent messages, is not
-applied. The budget is not resized, so a day that fits inside it is
+conversation rows filed inside that window. `since` and `until` leave
+the other end open, and `after May` or `before 2023` leaves that month
+or year out, while `before the end of May` is about May. The time in a
+question is often when something happens and not when it was said. `When
+does my flight leave on Friday?` needs the booking you mentioned weeks
+ago. So when the question's own words are found better outside the
+window than inside it, or the window holds only a few rows, the closest
+rows from outside stay in as well, up to twenty of them and as many as
+the block has room for beside the rows of that time. A request for a
+summary of that time gets the window alone, and so does a question about
+nothing but a time gone by, such as `what happened yesterday?`, and
+every turn under a window you pin by hand. A day or a month without a
+year takes the conversation's own years, latest first. Attached files
+are never held out, since their rows are filed when they are attached
+and a date on the line says nothing about them, and a window that holds
+no conversation rows, or only ones still among the recent messages, is
+not applied. The budget is not resized, so a day that fits inside it is
 handed over whole. `--when off` searches every row as before.
 
 `/when auto` and `/when off` set the mode for the session, and `/when
