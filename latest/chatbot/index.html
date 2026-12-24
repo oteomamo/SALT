@@ -774,6 +774,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-question-beside-a-long-text" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A question beside a long text
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#whether-a-turn-searches" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1470,6 +1481,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-question-beside-a-long-text" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A question beside a long text
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#whether-a-turn-searches" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1971,6 +1993,19 @@ many rows it held in and out, and a census of how the session's turns
 came out. The ledger carries the window's label and the rows held out
 on such turns. A scripted turn's <code>timestamp</code> is the moment of asking
 for its relative spans.</p>
+<h2 id="a-question-beside-a-long-text">A question beside a long text</h2>
+<p>A message can hold a question and a text that has little to do with it,
+an article or a log. Memory is then searched by meaning with both, and
+the question counts twice as much as the whole. It is known by its
+question mark, among the first or the last three lines of the message,
+and needs 40 words of other text beside it. A single line is parted from
+250 words on, by its sentences. A question that says nothing without the
+text, such as <code>Why does this fail?</code> or <code>What do you think?</code>, is searched
+together with it like any shorter message. The keywords of the whole
+message count either way.</p>
+<p>The time a turn searches is read off the question too, and off a line
+there that speaks of you, such as <code>Summarize what I told you in May.</code>,
+so a date in a log sets no window.</p>
 <h2 id="whether-a-turn-searches">Whether a turn searches</h2>
 <p>Some turns carry everything they need: a passage to summarize, a sum
 to work, a fact anyone knows. With <code>--gate auto</code> the chat model is
