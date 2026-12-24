@@ -55,7 +55,7 @@ so it is the fastest way to find where a change belongs:
 │ 3 SELECT         once per turn, five questions in order                  │
 │   whether        a gate may skip memory                         opt-in   │
 │   where          branch scores pick the files, chat always in            │
-│   when           a date on the line keeps the other days out             │
+│   when           a date on the line puts its own days first              │
 │   how much       20% of that, under a 4k-token ceiling                   │
 │                  the floor and the hold                         opt-in   │
 │   which          coverage (CELF) across turns · branch discounts         │
@@ -475,33 +475,46 @@ filed, the moment it was said in a live session or the `timestamp` a
 scripted turn names, and nothing read the day off the question. Two
 things changed.
 
-A turn searches a window in time. By default the session reads a
-day, a month, a year or a span relative to the moment of
-asking off the question, `on 8 May 2023`, `in May`, `during 2023`,
-`yesterday`, `last week`, `the last two weeks`, `last Monday`, and
-holds the conversation rows filed outside that window out of the
-turn's candidacy, the way sentences still visible in the recent
-messages are held out. A day or a month without a year takes the
-conversation's own years, latest first. Attached files are never held
-out, since their rows are filed when they are attached and a date on
-the line says nothing about them, and a window that holds no
-conversation rows is not applied. The budget is not resized, so a day
-that fits inside it is handed over whole. Nothing about the decision
-persists: the next question is read again. `--when off` searches
-every row as before. `/when <time>` pins a
-window by hand, `/when auto` and `/when off` set the mode, and
-`/stats` and the ledger report the window a turn searched.
+A turn searches a window in time. By default the session reads a day, a
+month, a year or a span relative to the moment of asking off the
+question, `on 8 May 2023`, `in May`, `during 2023`, `yesterday`, `last
+week`, `the last two weeks`, `last Monday`, and holds the conversation
+rows filed outside that window out of the turn's candidacy, the way
+sentences still visible in the recent messages are held out. The time in
+a question is as often when something happens as when it was said, and
+`when does my flight leave on Friday` needs a booking told weeks ago. So
+the share of the question's own words found in the rows held out is
+compared with the share found in the rows left in. When it is larger by
+more than a tenth, when neither side holds any of it, or when the window
+holds fewer than twenty rows, the rows from outside that are closest to
+the question stay in, up to twenty of them, in the room the rows of the
+window leave in the block and in a quarter of it at least. A request for
+a summary of the time, a question about nothing but a time gone by, or a
+window pinned by hand, gets the window alone. A day or a month without a
+year takes the conversation's own years, latest first. Attached files
+are never held out, since their rows are filed when they are attached
+and a date on the line says nothing about them, and a window that holds
+no conversation rows, or only ones still visible in the recent messages,
+is not applied. The budget is not resized, so a day that fits inside it
+is handed over whole. Nothing about the decision persists: the next
+question is read again. `--when off` searches every row as before.
+`/when <time>` pins a window by hand, `/when auto` and `/when off` set
+the mode, and `/stats` and the ledger report the window a turn searched.
 
 What it is worth. Measured on eight conversations and 234 session
 summaries, each asked for as a summary of one day with the whole
 conversation in memory, the window is worth nine ROUGE-L points and
 raises the share of the day's events the answer carries from four
 percent to thirty, on every conversation, at a fifth of the prompt
-tokens and forty percent of the time. That is exactly what handing
-the day's own turns over by hand is worth: on a question that names
-its day, the rule leaves nothing on the table. Without the window the
-block held a quarter of the day's rows and three percent of the block
-belonged to that day, whatever else was tuned.
+tokens and forty percent of the time. That is exactly what handing the
+day's own turns over by hand is worth: on a question that names its day,
+the rule leaves nothing on the table. Without the window the block held
+a quarter of the day's rows and three percent of the block belonged to
+that day, whatever else was tuned. On the 232 questions of the LoCoMo
+set that name a time, none of them a request for a summary, the window
+alone reaches 90 percent of the messages the answer rests on. Letting
+rows in from outside by this rule reaches 93 percent, at four percent
+more words and with no question worse off.
 
 A turn that asks for a summary can profile more themes. The trie's
 themes are the keywords above a frequency cutoff, and coverage spreads

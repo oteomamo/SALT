@@ -107,7 +107,7 @@ Memory sizing:
 | `--summary-themes P` | `0.6` | under `--summary auto`, the keyword-frequency percentile a summary turn profiles themes at, lower admits more |
 | `--summary-lam L` | `0.3` | under `--summary auto`, the coverage discount a summary turn selects with, lower spreads the budget across more branches |
 | `--gate off\|auto` | `off` | `auto` asks the chat model once, with the request alone, whether the turn needs the memory of earlier conversations, and skips the search only when the model is sure the turn needs none (served backend only), `off` always searches |
-| `--when off\|auto` | `auto` | `auto` reads a day, month, year or span off the question and holds the conversation rows filed outside it out of that turn's selection, `off` searches every row |
+| `--when off\|auto` | `auto` | `auto` reads a day, month, year or span off the question and searches the conversation rows filed inside it, with the few closest from outside when the question's words are found better there, `off` searches every row |
 
 Behavior already on by default:
 

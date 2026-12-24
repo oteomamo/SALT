@@ -2680,6 +2680,18 @@ def memory_word_cap(state, user_line=""):
     return max(words, MEMORY_CAP_FLOOR_WORDS)
 
 
+def block_words(state, line, sources):
+    """How many words this turn's memory block may hold, when it searches
+    the conversation and these files, or every file at None."""
+    trie = state.trie
+    words = sum(n for n, alive, source in zip(trie.n_words, trie.alive,
+                                              trie.sources)
+                if alive and (source is None or sources is None
+                              or source in sources))
+    cap = memory_word_cap(state, line)
+    return min(int(words * state.budget), words if cap is None else cap)
+
+
 def warn_prompt_budget(state):
     """Warn when the whole prompt - the fixed head plus the expected
     memory block - is headed past the model's usable input ceiling (the
@@ -3117,8 +3129,8 @@ def turn_switch_values(state):
 def branch_query(state, line, switches):
     """This turn's branch scores, None when the session was not asked for
     them, and the question's vector, None when the line holds no query.
-    The vector goes on to the compressor, so a turn pays the encoder
-    once."""
+    The vector goes on to the time window and the compressor, so a turn
+    pays the encoder once."""
     query = line.strip()
     if not query:
         return None, None
@@ -3318,28 +3330,32 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
     if state.trie.n_sentences > 0 and not skipped:
         excl = (tail_resident_sent_idx(state.trie, state.tail)
                 if switches["tail_exclude"] else None)
+        rows, q_vec = branch_query(state, line, switches)
+        scope_sources, scope_note = scope_module.decide(
+            state.scope_mode, rows, state.scope_margin,
+            state.scope_peak_margin, state.scope_names,
+            state.trie.attached_sources)
+        # a summary of a time wants that time alone
+        strict = state.summary_next or summary_module.is_summary_ask(line)
         held, when_rec = when_module.decide(
             state.when_mode, line, state.trie,
             anchor=filed_at if filed_at is not None else time.time(),
-            pinned=state.when_pinned)
+            pinned=state.when_pinned, vector=None if strict else q_vec,
+            hidden=excl or (), budget=block_words(state, line, scope_sources))
         if held:
             excl = set(excl or ()) | held
         state.last_when = when_rec
         if state.when_mode != "off" or state.when_pinned is not None:
             when_module.count(state.when_stats, when_rec)
-        rows, q_vec = branch_query(state, line, switches)
         state.last_branch_scores = rows if state.branch_stats else None
-        scope_sources, scope_note = scope_module.decide(
-            state.scope_mode, rows, state.scope_margin,
-            state.scope_peak_margin, state.scope_names,
-            state.trie.attached_sources)
         summary_on, summary_why = summary_module.decide(
             state.summary_mode, line, state.summary_next)
         state.summary_next = False
         knobs = ((state.summary_themes, state.summary_lam) if summary_on
                  else (None, None))
         hold_ok, hold_why = hold_module.may_hold(
-            line, summary=summary_on, windowed=bool(held),
+            line, summary=summary_on,
+            windowed=bool(held or (when_rec and when_rec["rows_near"])),
             named=state.scope_mode == scope_module.NAMED)
         comp = state.trie.compress(
             **compress_kwargs(state, line, excl, switches, q_vec,
@@ -4106,9 +4122,10 @@ def build_parser():
                         "(default: off)")
     p.add_argument("--when", default="auto", choices=list(when_module.MODES),
                    help="which time a turn searches: 'auto' reads a day, "
-                        "month, year or span off the question and holds the "
-                        "conversation rows filed outside it out of that "
-                        "turn's selection, 'off' searches every row "
+                        "month, year or span off the question and searches "
+                        "the conversation rows filed inside it, with the "
+                        "few closest from outside when the question's words "
+                        "are found better there, 'off' searches every row "
                         "(default: auto)")
     p.add_argument("--scope-peak-margin", type=float,
                    default=scope_module.SCOPE_PEAK_MARGIN,

@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.62
+## 3.0.0 - 3.0.63
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -189,6 +189,16 @@ the details, and the 2.11 section below lists each step.
   and a line said twice is kept in both places. Text in Chinese,
   Japanese or Thai, which puts no spaces between words, was dropped the
   same way and is kept too.
+- **3.0.63** A question that says `today`, `on Friday` or `this month`
+  also reaches what was said before. Such a question searched only the
+  conversation rows filed inside that time, so `When does my flight
+  leave on Friday?` never saw a booking mentioned weeks earlier. When
+  the question's own words are found better outside that time than
+  inside it, or that time holds only a few rows, the closest rows from
+  outside now stay in, up to twenty of them and as many as there is room
+  for. A request for a summary of a time, a question about nothing but a
+  time gone by, and a window pinned with `/when` still get that time
+  alone.
 
 ## 2.11.0 - 2.11.123
 

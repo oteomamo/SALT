@@ -102,7 +102,7 @@ so it is the fastest way to find where a change belongs:
 │ 3 SELECT         once per turn, five questions in order                  │
 │   whether        a gate may skip memory                         opt-in   │
 │   where          branch scores pick the files, chat always in            │
-│   when           a date on the line keeps the other days out             │
+│   when           a date on the line puts its own days first              │
 │   how much       20% of that, under a 4k-token ceiling                   │
 │                  the floor and the hold                         opt-in   │
 │   which          coverage (CELF) across turns · branch discounts         │
@@ -245,7 +245,8 @@ saltChat --model qwen05 --conversation-id demo1 --doc report.txt
 
 Each turn searches the attached files the question is about, any file of
 one or two sentences and, when the question names a day, a month or a
-span, only the exchanges filed inside it, so the memory block comes from
+span, the exchanges filed inside it, with the few closest from outside
+when its words are found better there, so the memory block comes from
 where the answer is. The block is a fifth of that, and a ceiling that is
 on by default stops it at 4096 tokens, so in a long session it keeps the
 same size and covers a smaller share of what is remembered. Two opt-in

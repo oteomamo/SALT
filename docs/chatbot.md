@@ -311,20 +311,28 @@ defaults are a starting point rather than a measured optimum.
 
 ## When a turn searches
 
-A question about what was said on a given day is answered from the
-whole history unless something holds the other days out. Every turn
-reads the time off the question, a day (`on 8 May 2023`, `May 8`,
-`2023-05-08`), a month (`in May`, `May 2023`), a year (`during 2023`)
-or a span relative to the moment of asking (`yesterday`, `three days
-ago`, `last week`, `the last two weeks`, `last month`, `last Monday`),
-and holds the conversation rows filed outside that window out of the
-turn's selection. A day or a month without a year takes the
-conversation's own years, latest first. Attached files are never held
-out, since their rows are filed when they are attached and a date on
-the line says nothing about them, and a window that holds no
-conversation rows is not applied. The budget is not resized, so a day
-that fits inside it is handed over whole. `--when off` searches every
-row as before.
+A question about what was said on a given day is answered from the whole
+history unless something holds the other days out. Every turn reads the
+time off the question, a day (`on 8 May 2023`, `May 8`, `2023-05-08`), a
+month (`in May`, `May 2023`), a year (`during 2023`) or a span relative
+to the moment of asking (`yesterday`, `three days ago`, `last week`,
+`the last two weeks`, `last month`, `last Monday`), and searches the
+conversation rows filed inside that window. The time in a question is
+often when something happens and not when it was said. `When does my
+flight leave on Friday?` needs the booking you mentioned weeks ago. So
+when the question's own words are found better outside the window than
+inside it, or the window holds only a few rows, the closest rows from
+outside stay in as well, up to twenty of them and as many as the block
+has room for beside the rows of that time. A request for a summary of
+that time gets the window alone, and so does a question about nothing
+but a time gone by, such as `what happened yesterday?`, and every turn
+under a window you pin by hand. A day or a month without a year takes
+the conversation's own years, latest first. Attached files are never
+held out, since their rows are filed when they are attached and a date
+on the line says nothing about them, and a window that holds no
+conversation rows, or only ones still among the recent messages, is not
+applied. The budget is not resized, so a day that fits inside it is
+handed over whole. `--when off` searches every row as before.
 
 `/when auto` and `/when off` set the mode for the session, and `/when
 <time>` pins a window, `/when last week` for instance, for every turn
@@ -521,9 +529,10 @@ page lists them all with when to reach for each. In concept:
   `--scope off` searches every file, `/scope` names files by hand. See
   [Where a turn searches](#where-a-turn-searches).
 - **When a turn searches.** A question that names a day, a month, a
-  year or a span such as last week searches only the conversation rows
-  filed inside it. `--when off` searches every row, `/when` pins a
-  window by hand. See [When a turn searches](#when-a-turn-searches).
+  year or a span such as last week searches the conversation rows filed
+  inside it, and a few from outside when the question's words are found
+  better there. `--when off` searches every row, `/when` pins a window
+  by hand. See [When a turn searches](#when-a-turn-searches).
 - **Summary turns.** `--summary auto` profiles more themes and spreads
   the budget wider on a turn that asks for a summary. Off by default.
   See [Summary turns](#summary-turns).

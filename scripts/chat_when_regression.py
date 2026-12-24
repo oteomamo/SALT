@@ -16,14 +16,22 @@ the conversation rows a window holds out. Groups:
      never a file row or a row without a time; a day without a year
      takes the conversation's own year; a time with no rows is
      reported as not applied; the mode and a pinned window are
-     honored; the record and the census carry the asserted keys and
-     print as promised.
+     honored; given the question's vector, the closest rows from
+     outside stay in when the question's words are found better there or
+     nowhere, or the time has few rows, past those already hidden from
+     the turn and in the room the time leaves them, and none does when
+     the words are found inside or the question is about nothing but a
+     time gone by; a time whose rows are all in view holds nothing out;
+     the record and the census carry the asserted keys and print as
+     promised.
   C. THE FLAG - real sessions through the chat turn against a fake
      runner: --when auto against off on an undated line is
      byte-identical (prompts, stats, no record, no ledger fields); a
-     dated line under auto holds the other days out so the block holds
-     that day's rows and the attached file's, records the window and
-     carries it into the ledger; a time with no rows selects as off
+     summary of one day under auto holds the other days out so the
+     block holds that day's rows and the attached file's, records the
+     window and carries it into the ledger; a question that names a day
+     also reaches the closest rows of the other days, and "today" finds
+     what was said weeks earlier; a time with no rows selects as off
      does and says so; under off a dated line selects as before.
   D. THE COMMAND AND THE CENSUS - /when shows, sets and pins; a pinned
      window holds out under off and clears on a mode; a time that does
@@ -47,6 +55,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import numpy as np
 
 from salt.chat import when as W
 from salt.engine.session_trie import SessionTrie
@@ -175,6 +185,65 @@ def check_rows(tmp):
     trie.alive[3] = False
     held, rec = W.decide("auto", "on 8 May 2023", trie, ANCHOR)
     assert held == {4}, held
+    trie.alive[3] = True
+    # rows 3 and 4 are outside 8 May; the vector is closer to row 4
+    trie.embeddings = np.eye(len(trie.texts), dtype=np.float32)
+    vec = np.array([0, 0, 0, .5, .9, 1, 1], dtype=np.float32)
+    line, many = "What about the tent on 8 May 2023?", W.NEAREST
+    held, near = W.decide("auto", line, trie, ANCHOR, vector=vec)
+    assert held == set() and near["rows_near"] == 2, (held, near)
+    held, near = W.decide("auto", "What did we talk about on 8 May 2023?",
+                          trie, ANCHOR, vector=vec)
+    assert held == {3, 4} and near["rows_near"] == 0, (held, near)
+    noon = datetime(2023, 5, 8, 12).timestamp()
+    for asked, n in (("What is on today?", 2), ("What did I say today?", 0),
+                     ("What happened this month?", 0),
+                     ("What did I work on today?", 0),
+                     ("What kept me busy today?", 0),
+                     ("When do I work today?", 2)):
+        held, near = W.decide("auto", asked, trie, noon, vector=vec)
+        assert near["rows_near"] == n, (asked, held, near)
+    # the time's own rows, 27 words with the undated one, come first in
+    # the block, and rows from outside get a quarter of it in any case
+    assert [trie.n_words[i] for i in (0, 1, 2, 6, 3, 4)] == [7, 6, 6, 8, 6, 5]
+    for budget, want in ((38, set()), (32, {3}), (20, {3}), (12, {3, 4})):
+        held, _ = W.decide("auto", line, trie, ANCHOR, vector=vec,
+                           budget=budget)
+        assert held == want, (budget, held)
+    held, near = W.decide("auto", line, trie, ANCHOR, vector=vec,
+                          hidden={0, 1, 2, 6})
+    assert held is None and near["note"] == W.IN_VIEW, (held, near)
+    assert (near["rows_in"], near["rows_out"]) == (3, 0), near
+    assert W.lines(near) == ["time window (auto): not applied '8 May 2023', "
+                             "its rows are all among the recent messages"]
+    try:
+        W.NEAREST = 1
+        held, near = W.decide("auto", line, trie, ANCHOR, vector=vec)
+        assert held == {3} and (near["rows_out"], near["rows_near"]) == (1, 1), near
+        assert W.lines(near) == ["time window (auto): 8 May 2023, 3 conversation "
+                                 "rows in, 1 held out, the 1 closest from outside "
+                                 "kept"], W.lines(near)
+        both = "Do I bring the good tent to the support group on 8 May 2023?"
+        held, _ = W.decide("auto", both, trie, ANCHOR, vector=vec)
+        assert held == {3}, held
+        held, _ = W.decide("auto", both, trie, ANCHOR, vector=vec, hidden={4})
+        assert held == {3, 4}, ("the words of a hidden row let others in", held)
+        held, _ = W.decide("auto", "Is the camping trip with the tent on 8 May 2023?",
+                           trie, ANCHOR, vector=vec, hidden={4})
+        assert held == {4}, ("a hidden row took the place of one the turn can read", held)
+        for asked in ("Who went to the support group on 8 May 2023?",
+                      "What did we talk about on 8 May 2023?"):
+            held, near = W.decide("auto", asked, trie, ANCHOR, vector=vec)
+            assert held == {3, 4} and near["rows_near"] == 0, (asked, held, near)
+        held, near = W.decide("auto", "Who has the saxophone on 8 May 2023?",
+                              trie, ANCHOR, vector=vec)
+        assert near["rows_near"] == 1, ("a word found nowhere", held, near)
+        held, near = W.decide("auto", line, trie, ANCHOR, vector=vec,
+                              pinned=W.parse("8 May 2023", ANCHOR))
+        assert held == {3, 4} and near["rows_near"] == 0, (held, near)
+    finally:
+        W.NEAREST = many
+    trie.alive[3] = False
     c = W.census()
     assert tuple(c) == W.CENSUS_KEYS
     for r in (rec, None, {**rec, "note": W.EMPTY}, {**rec, "mode": W.PINNED}):
@@ -182,7 +251,7 @@ def check_rows(tmp):
     assert c == {"asked": 4, "windowed": 1, "pinned": 1, "plain": 1, "empty": 1}, c
     text = W.census_lines(c)[0]
     assert text.startswith("time census: 4 turns looked at, 1 windowed by the rule, "
-                           "1 pinned by hand, 1 naming no time, 1 with no rows"), text
+                           "1 pinned by hand, 1 naming no time, 1 with no rows to search"), text
     assert W.lines(rec) == ["time window (auto): 8 May 2023, 3 conversation rows in, "
                             "1 held out"], W.lines(rec)
     assert W.lines({**rec, "note": W.EMPTY}) == [
@@ -191,8 +260,10 @@ def check_rows(tmp):
     print("B. rows: a day window holds out the other days' conversation rows "
           "and never a file row or an undated row, a year is taken from the "
           "conversation, an empty time is reported and not applied, the mode "
-          "and a pinned window are honored, and the record and census print "
-          "as promised")
+          "and a pinned window are honored, the closest rows from outside "
+          "stay in only when the question's words are found better there and "
+          "only in the room left for them, a time still in view holds "
+          "nothing out, and the record and census print as promised")
 
 
 BGE_MODEL = "BAAI/bge-small-en-v1.5"
@@ -220,7 +291,8 @@ DOC_TEXT = ("The orchard holds forty apple trees and twelve pear trees on "
             "the buds swell. Pear trees tolerate wetter ground than apple "
             "trees do. The orchard's drip line runs from the pond pump.")
 UNDATED = "Which tent did Melanie recommend?"
-DATED = "What did Caroline and Melanie talk about on 8 May 2023?"
+DATED = "Summarize what Caroline and Melanie talked about on 8 May 2023."
+ASKED = "Which tent did Melanie recommend on 8 May 2023?"
 
 
 class _FakeRunner:
@@ -315,17 +387,57 @@ def check_flag(tmp, tok, mdl, device):
     assert "orchard" in block, "the file's rows were held out"
     assert s_on["excluded_sent"] >= 6, s_on
     assert ledger_keys(on) >= {"when_label", "when_rows_out"}, ledger_keys(on)
+    many = W.NEAREST
+    try:
+        W.NEAREST = 1
+        p_on, _ = turn(on, ASKED)
+    finally:
+        W.NEAREST = many
+    rec, block = on.last_when, block_of(p_on)
+    assert rec["rows_near"] == 1 and rec["rows_out"] > 6, rec
+    assert "good tent" in block and "support group" in block, block
+    assert "kayak" not in block and "bear" not in block, block
     p_empty, s_empty = turn(on, "What did they talk about on 9 May 2023?")
     assert on.last_when["note"] == W.EMPTY and on.last_when["label"] == "9 May 2023"
     p_same, _ = turn(off, "What did they talk about on 9 May 2023?")
     assert block_of(p_empty) == block_of(p_same), "an empty window changed the block"
     assert not any(k.startswith("when_") for k in ledger_keys(on))
     assert cli.build_parser().parse_args([]).when == "auto"
+    check_today(tmp, tok, mdl, device)
     print("C. flag: --when auto is byte-identical to off on an undated line, "
-          "a dated line under auto holds the other day out and keeps the "
-          "file, records the window and ledgers it, a time with no rows "
-          "selects as off and says so, and under off a dated line selects "
-          "as before")
+          "a summary of one day under auto holds the other day out and keeps "
+          "the file, records the window and ledgers it, a question that names "
+          "a day also reaches the closest row of the other, today finds what "
+          "was said weeks earlier, a time with no rows selects as off and "
+          "says so, and under off a dated line selects as before")
+
+
+def check_today(tmp, tok, mdl, device):
+    """A fact told weeks ago, thirty rows about other things, and a
+    question that says today, asked on a day with rows of its own."""
+    from salt.chat import cli
+    args = cli.build_parser().parse_args(["--device", device, "--sync-ingest"])
+    trie = SessionTrie("when_today", cache_dir=tmp / "today",
+                       model_name=BGE_MODEL, budget_pct_default=args.budget_pct)
+    old = (ASK - timedelta(days=30)).timestamp()
+    told = ["I take 5 mg of amlodipine for my blood pressure every morning."] + [
+        f"The {w} meeting moved to room {n} on the second floor again."
+        for n, w in enumerate(("budget", "design", "hiring", "review", "sales",
+                               "safety", "travel", "press", "legal", "audit") * 3)]
+    for i, text in enumerate(told):
+        trie.add_turn(text, "user", tokenizer=tok, model=mdl, device=device,
+                      save=False, filed_at=old + 60 * i)
+    trie.add_turn("I slept badly, so let us keep things light this morning.",
+                  "user", tokenizer=tok, model=mdl, device=device, save=False,
+                  filed_at=ANCHOR - 3600)
+    st = cli.ChatState(args, tok, mdl, _FakeRunner(tok), trie)
+    with redirect_stdout(io.StringIO()):
+        cli.chat_turn(st, "Which tablet do I need to take today?", filed_at=ANCHOR)
+    rec = st.last_when
+    assert rec["label"] == "10 September 2026" and rec["rows_in"] == 1, rec
+    assert 1 < rec["rows_near"] < W.NEAREST, "more rows than the block has room for"
+    assert rec["rows_out"] == len(told) - rec["rows_near"], rec
+    assert "5 mg of amlodipine" in block_of(st.runner.prompts[-1])
 
 
 def check_command_census(tmp, tok, mdl, device):

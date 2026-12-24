@@ -10,6 +10,13 @@ filed outside it to the compressor as out of candidacy for that turn.
 Attached files are never held out: their rows are filed when they are
 attached, and a date on the line says nothing about them. A window
 that holds no conversation rows is not applied.
+
+The time in a question is as often when something happens as when it
+was said: "when does my flight leave on Friday" needs a booking told
+weeks ago. So when the question's own words are found better outside the
+window than inside it, the few rows from outside that are closest to the
+question stay in, unless it asks for a summary of that time or for
+nothing but the time ("what happened last week").
 """
 
 import calendar
@@ -17,15 +24,27 @@ import re
 import time
 from datetime import datetime, timedelta
 
+import numpy as np
+
+from salt.engine.trie_core import (extract_proper_nouns_in_query,
+                                   extract_query_keywords)
+
 MODES = ("off", "auto")
 # the third mode, reachable only by /when: a window pinned by hand
 PINNED = "pinned"
+# how much more of the question's wording the rows outside must hold, as
+# a share of it, and how many of them then stay in, in what room the
+# rows of the time leave them and at least this share of the block
+MARGIN = 0.1
+NEAREST = 20
+ROOM = 0.25
 # what a turn records about its window, in this order
 RECORD_KEYS = ("mode", "label", "start", "end", "rows_in", "rows_out",
-               "note")
+               "rows_near", "note")
 # the census of a session's time windows, one counter per outcome
 CENSUS_KEYS = ("asked", "windowed", "pinned", "plain", "empty")
 EMPTY = "no conversation rows in that window"
+IN_VIEW = "its rows are all among the recent messages"
 
 _MONTHS = {n.lower(): i for i, n in enumerate(calendar.month_name) if n}
 _MONTHS.update({n.lower(): i for i, n in enumerate(calendar.month_abbr) if n})
@@ -44,6 +63,24 @@ _BEFORE = r"(?:in|on|during|of|since|from|until|till|through|early|late|mid|last
 _MODAL_NEXT = {"be", "have", "not", "also", "still", "never", "well", "need",
                "want", "get", "come", "go", "take", "make", "seem", "only",
                "just", "even", "already", "as", "or", "and"}
+
+
+_PAST = re.compile(r"\b(?:did|was|were|been|had|came|went|kept|happened"
+                   r"|said|told)\b")
+# a question is about its other words: these name the time, the two who
+# talk, or nothing in particular
+_NOT_ASKED = {*_MONTHS, *_WEEKDAYS, *_NUMBERS, *"""
+    today yesterday tomorrow tonight date time last past ago day days week
+    weeks month months year years since until till before after up through
+    early late me my you your we us our they them any anything everything
+    anyone about out again still much many new list make give write talk
+    talked discuss discussed tell told mention mentioned remind please go
+    going get got doing went done busy kept weekly monthly report describe
+    timeline chat gist highlight highlights problem problems achieve
+    achieved
+    """.split()}
+# "what did I work on" names nothing, "when do I work" asks about work
+_WORKED = {"work", "worked", "working"}
 
 
 def _num(text):
@@ -234,21 +271,55 @@ def years_of(trie):
     return sorted(years, reverse=True)
 
 
-def decide(mode, line, trie, anchor=None, pinned=None):
+def _told_outside(trie, line, out, kept, hidden, vector, over):
+    """Whether the rows held out carry more of the question's own words
+    than the conversation rows left in, past those already `hidden`."""
+    plain = _NOT_ASKED | (_WORKED if _PAST.search(line.lower()) else set())
+    words = [found - plain for found in (
+        extract_query_keywords(line), extract_proper_nouns_in_query(line))]
+    if not any(words):              # "what happened" or "what is on"
+        return not over
+    if len(kept) < NEAREST:
+        return True                 # few rows say little either way
+    without, within = (trie.evidence(rows, vector, *words)["match"]
+                       for rows in (out.difference(hidden), kept))
+    return without - within > MARGIN or not (without or within)
+
+
+def _closest(trie, rows, vector, room):
+    """The rows closest to the question, as many as `room` words hold."""
+    rows, near = sorted(rows), set()
+    order = np.argsort(-(trie.embeddings[rows] @ vector), kind="stable")
+    for i in (rows[k] for k in order[:NEAREST]):
+        if trie.n_words[i] <= room:
+            near.add(i)
+            room -= trie.n_words[i]
+    return near
+
+
+def decide(mode, line, trie, anchor=None, pinned=None, vector=None,
+           hidden=(), budget=float("inf")):
     """The window for one turn as (held out, record): held out is None
     when the turn is not windowed; the record says what was decided, or
     None when there was nothing to decide. A pinned spec wins over the
     mode; under `auto` the line decides; under `off` nothing else does.
     A day or a month without a year tries the conversation's own years,
-    latest first, and the anchor's year last. Never raises into a turn."""
+    latest first, and the anchor's year last. With `vector`, the encoded
+    question, up to NEAREST rows from outside stay in when the question's
+    words are found better there, chosen among those not already `hidden`
+    from the turn. The rows of the time have the first call on the
+    `budget`, the words of the block. A time whose rows are all hidden
+    holds nothing out. A pinned window is always strict. Never raises
+    into a turn."""
     try:
         spec = pinned if pinned is not None else (
             parse(line, anchor) if mode == "auto" else None)
         if spec is None:
             return None, None
         how = PINNED if pinned is not None else mode
+        now = time.time() if anchor is None else anchor
         years = [spec["year"]] if spec.get("year") else years_of(trie) + [
-            datetime.fromtimestamp(time.time() if anchor is None else anchor).year]
+            datetime.fromtimestamp(now).year]
         seen, first = set(), None
         for y in years:
             if y in seen:
@@ -262,15 +333,31 @@ def decide(mode, line, trie, anchor=None, pinned=None):
             if first is None:
                 first = (start, end, label)
             if n_in:
-                return out, {"mode": how, "label": label, "start": start,
-                             "end": end, "rows_in": n_in, "rows_out": len(out),
-                             "note": None}
+                near, note = set(), None
+                if pinned is None and vector is not None:
+                    kept = [i for i in range(len(trie.texts))
+                            if trie.alive[i] and trie.sources[i] is None
+                            and i not in out and i not in hidden]
+                    if not kept:
+                        out, note = set(), IN_VIEW
+                    elif _told_outside(trie, line, out, kept, hidden, vector,
+                                       end is None or end <= now
+                                       or _PAST.search(line.lower())):
+                        room = budget - sum(trie.n_words[i] for i in kept)
+                        near = _closest(trie, out.difference(hidden), vector,
+                                        max(room, ROOM * budget))
+                out -= near
+                return (None if note else out), {
+                    "mode": how, "label": label, "start": start, "end": end,
+                    "rows_in": n_in, "rows_out": len(out),
+                    "rows_near": len(near), "note": note}
         start, end, label = first if first else (None, None, "")
         return None, {"mode": how, "label": label, "start": start, "end": end,
-                      "rows_in": 0, "rows_out": 0, "note": EMPTY}
+                      "rows_in": 0, "rows_out": 0, "rows_near": 0,
+                      "note": EMPTY}
     except Exception as exc:
         return None, {"mode": mode, "label": "", "start": None, "end": None,
-                      "rows_in": 0, "rows_out": 0,
+                      "rows_in": 0, "rows_out": 0, "rows_near": 0,
                       "note": f"{type(exc).__name__}: {exc}"}
 
 
@@ -302,7 +389,7 @@ def census_lines(census):
     return [f"time census: {census['asked']} turns looked at, "
             f"{census['windowed']} windowed by the rule, {census['pinned']} "
             f"pinned by hand, {census['plain']} naming no time, "
-            f"{census['empty']} with no rows in the time named"]
+            f"{census['empty']} with no rows to search in the time named"]
 
 
 def lines(rec):
@@ -314,5 +401,7 @@ def lines(rec):
     if rec["note"]:
         named = f" {rec['label']!r}" if rec["label"] else ""
         return [f"time window ({rec['mode']}): not applied{named}, {rec['note']}"]
+    near = (f", the {rec['rows_near']} closest from outside kept"
+            if rec["rows_near"] else "")
     return [f"time window ({rec['mode']}): {rec['label']}, {rec['rows_in']} "
-            f"conversation rows in, {rec['rows_out']} held out"]
+            f"conversation rows in, {rec['rows_out']} held out{near}"]
