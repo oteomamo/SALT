@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../assets/favicon.svg">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -55,7 +55,7 @@
     
       <link rel="stylesheet" href="../assets/extra.css">
     
-    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -2226,8 +2226,10 @@ is launched. Each server's share plus a small margin is added up per
 card: past 0.95 the start still runs and prints the total as a warning,
 and past 1.0 it refuses. The card holding the
 BGE encoder is fine to share and says so, since the encoder needs about
-130 MB. An entry naming no card at all is allowed with a note, because
-then the child chooses for itself.</p>
+130 MB. For the moment it reads an attached file it usually takes less
+than 1 GB, and up to 2 GB for a text without sentence ends. An entry
+naming no card at all is allowed with a note, because then the child
+chooses for itself.</p>
 <h2 id="when-a-worker-is-given-up-on">When a worker is given up on</h2>
 <p>A worker that goes quiet mid-reply is given up on after <code>timeout_s</code>, 300
 seconds by default, and the response is severed so the worker stops
