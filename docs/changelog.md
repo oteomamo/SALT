@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.113
+## 3.0.0 - 3.0.114
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -380,6 +380,9 @@ the details, and the 2.11 section below lists each step.
 - **3.0.113** A QuALITY or LooGLE download that broke off is fetched
   again instead of ending in a JSON error, and `--force` fetches the
   source again too.
+- **3.0.114** `--token-budget-pct 20` means 20 percent, as in
+  `saltChat`, and a number that cannot be a share is refused.
+  `--max-samples` no longer reads the whole file.
 
 ## 2.11.0 - 2.11.123
 

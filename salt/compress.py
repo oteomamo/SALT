@@ -72,7 +72,9 @@ def build_parser():
     p.add_argument("--device", type=str, default=None,
                    help="cuda, cuda:1 or cpu (default: cuda, or cpu where "
                         "there is no GPU)")
-    p.add_argument("--token-budget-pct", type=float, default=0.20)
+    p.add_argument("--token-budget-pct", type=compressor.budget_share,
+                   default=0.20,
+                   help="share of the document kept, as 0.2 or as 20")
     p.add_argument("--max-keywords-ratio", type=float, default=0.4)
     p.add_argument("--theme-percentile", type=float, default=None,
                    help="df percentile for theme keywords (default 0.9; "

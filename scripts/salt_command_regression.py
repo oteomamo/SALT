@@ -54,6 +54,9 @@ Asserts:
      and reads its files as UTF-8 on a system that has another encoding.
  15. A download that broke off is not taken for a whole one, and --force
      replaces the half of one that is already there.
+ 16. --token-budget-pct 20 is 20 percent, and what cannot be a share of
+     the text is refused. --max-samples reads no further than it has to.
+     Run as a module the command ends with the status of its run.
 
 Needs the BGE encoder (downloaded to the HF cache on first use). CPU is
 the default device.
@@ -68,6 +71,7 @@ import importlib.util
 import io
 import json
 import os
+import runpy
 import shutil
 import subprocess
 import sys
@@ -862,6 +866,46 @@ def check_download(tmp):
           f"{len(text)} bytes is fetched again")
 
 
+def check_budget(tmp, device):
+    data, out = tmp / "budget.jsonl", tmp / "budget_out.jsonl"
+    data.write_text("\n".join(json.dumps({"_id": str(i), "context": STORY})
+                              for i in range(5)), encoding="utf-8")
+    argv = ("--data", str(data), "--output", str(out), "--device", device,
+            "--token-budget-pct")
+    want = None
+    for share in ("0.2", "20", "2e1"):
+        run(*argv, share, "--max-samples", "1")
+        rec, = rows(out)
+        assert rec["compression_stats"]["token_budget_pct"] == 0.2, share
+        want = want or rec
+        assert rec == want, share
+    for share in ("0", "-1", "101", "nan", "a fifth"):
+        said = run(*argv, share, status=2)[1]
+        assert f"{share!r} is not a share of the text, use 0.2 or 20 for " \
+            "20%\n" in said, said
+
+    parse, seen = compressor._parse_record, []
+    with mock.patch.object(compressor, "_parse_record",
+                           lambda line: seen.append(line) or parse(line)):
+        assert len(compressor.load_samples(str(data), 2)) == 2
+        assert len(seen) == 2, seen
+        for every in (None, 0, -1, 9):
+            assert len(compressor.load_samples(str(data), every)) == 5, every
+
+    with mock.patch.object(sys, "argv", ["salt", "--doc", str(tmp / "none.md"),
+                                         "--output", str(out)]), \
+            contextlib.redirect_stdout(io.StringIO()), \
+            contextlib.redirect_stderr(io.StringIO()):
+        try:
+            runpy.run_module("salt.compress", run_name="__main__")
+        except SystemExit as exc:
+            assert exc.code == 1, exc.code
+        else:
+            raise AssertionError("a missing document ended well")
+    print("16. 0.2 and 20 are the same budget, five others are refused, and "
+          "two records are read for --max-samples 2")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--device", default="cpu")
@@ -883,6 +927,7 @@ def main():
         check_own_data(tmp, args.device)
         check_empty_answers(tmp)
         check_download(tmp)
+        check_budget(tmp, args.device)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("PASS")

@@ -13,6 +13,8 @@ connector builds on. It owns:
 The selector is injected by the connector (`trie_select`), so this module never
 imports a selector directly.
 """
+import argparse
+import itertools
 import json
 import os
 import sys
@@ -123,6 +125,20 @@ def usable_device(asked=None):
     return asked
 
 
+def budget_share(text):
+    """0.3, or 30 for 30 percent, as a share of the document."""
+    try:
+        share = float(text)
+    except ValueError:
+        share = 0
+    if share > 1:
+        share /= 100
+    if not 0 < share <= 1:
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not a share of the text, use 0.2 or 20 for 20%")
+    return share
+
+
 def encodable(text):
     """The text with a ? for half a character, which a broken font in a PDF
     leaves and the tokenizer refuses."""
@@ -159,10 +175,10 @@ def load_samples(path, max_samples=None):
     but those raises one."""
     with open(path, "r", encoding="utf-8-sig",
               errors="surrogateescape") as f:
-        samples = [(f"line {n}", _parse_record(line))
-                   for n, line in enumerate(f, 1) if line.strip()]
-    if max_samples:
-        samples = samples[:max_samples]
+        lines = ((n, line) for n, line in enumerate(f, 1) if line.strip())
+        if max_samples and max_samples > 0:
+            lines = itertools.islice(lines, max_samples)
+        samples = [(f"line {n}", _parse_record(line)) for n, line in lines]
     if samples and all(isinstance(r, ValueError) for _, r in samples):
         raise ValueError(f"No record in {path}: {samples[0][0]} is "
                          f"{samples[0][1]}. A dataset has one JSON object on "

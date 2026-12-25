@@ -166,7 +166,7 @@ One shot compression of a dataset or a single document.
 | `--whole-text` | off | select from the whole text of each `--data` record, the way `--doc` reads a file, without the cleaning made for English prose |
 | `--output FILE` | required | where the compressed records go, with the run's statistics beside them in `<name>_metadata.jsonl` |
 | `--selector coverage\|legacy` | `coverage` | CELF coverage selection or the legacy heuristic |
-| `--token-budget-pct P` | `0.20` | share of the document kept |
+| `--token-budget-pct P` | `0.20` | share of the document kept, as `0.20` or as `20` for 20% |
 | `--model NAME` | BGE small | encoder |
 | `--device D` | `cuda`, or `cpu` without a GPU | encoder device |
 | `--theme-percentile P` | mode default | frequency cutoff for theme keywords |
@@ -175,7 +175,7 @@ One shot compression of a dataset or a single document.
 | `--synthetic` | off | paragraph unit adapter for enumerated tasks |
 | `--code` | off | line record adapter for code datasets |
 | `--fewshot` | off | few-shot mode: for exemplar-shaped contexts, keep a diverse subset of whole exemplars chosen by the selector |
-| `--max-samples N` | all | cap the number of records |
+| `--max-samples N` | all | read only the first N records |
 | `--verbose` | off | also print the top theme keywords for each record |
 
 The tuning knobs are intentionally not documented here: the shared trie
