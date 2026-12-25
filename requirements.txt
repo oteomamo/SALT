@@ -4,7 +4,7 @@ accelerate==1.14.0
 numpy==2.2.5
 tiktoken==0.12.0
 huggingface_hub
-pypdf==6.14.2
+pypdf==6.21.4
 datasets==3.6.0
 requests==2.34.2
 rouge==1.0.1

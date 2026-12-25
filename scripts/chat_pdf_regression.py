@@ -37,8 +37,9 @@ following invariants hold:
   damaged   a PDF that keeps the library busy for good is given up with a
             sentence that says so, a page that does or cannot be read is
             left out and named, and nothing is left running, also when
-            the program that asked is stopped, and half a character, as
-            some fonts name it, is left out
+            the program that asked is stopped; a page with a drawing of
+            two million parts is not taken for a damaged one, and half a
+            character, as some fonts name it, is left out
 
 CPU-only (no models); the trie-level path is covered by
 scripts/chat_theme_regression.py. SALT.pdf checks run twice: pypdf line
@@ -53,6 +54,7 @@ import sys
 import tempfile
 import textwrap
 import time
+import zlib
 from pathlib import Path
 
 from salt.chat import pdfio
@@ -68,6 +70,28 @@ PDF = REPO / "salt" / "files" / "SALT.pdf"
 LOOP = (b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
         b"2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n"
         b"startxref\n130\n%%EOF\nxref\n0 9\n000")
+
+
+def dense_pdf():
+    """One page with a sentence below a drawing of two million parts."""
+    page = zlib.compress(b"h " * 2050000 + b"BT /F 12 Tf 40 700 Td (" + b"The "
+                         b"boiler in the cellar was made in Leeds. " * 5
+                         + b") Tj ET")
+    parts = [b"<< /Type /Catalog /Pages 2 0 R >>",
+             b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+             b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents "
+             b"4 0 R /Resources << /Font << /F 5 0 R >> >> >>",
+             b"<< /Length %d /Filter /FlateDecode >>\nstream\n%b\nendstream"
+             % (len(page), page),
+             b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    out, at = b"%PDF-1.4\n", []
+    for i, part in enumerate(parts, 1):
+        at.append(b"%010d 00000 n \n" % len(out))
+        out += b"%d 0 obj\n%b\nendobj\n" % (i, part)
+    return (b"%bxref\n0 6\n0000000000 65535 f \n%btrailer\n<< /Size 6 /Root 1 "
+            b"0 R >>\nstartxref\n%d\n%%%%EOF\n"
+            % (out, b"".join(at), len(out)))
+
 
 # takes the place of pypdf: every line of the file is a page
 STAND_IN = """
@@ -417,6 +441,10 @@ def damaged_checks():
     signal.alarm(300)
     with tempfile.TemporaryDirectory() as tmp:
         pdf, said = Path(tmp) / "report.pdf", []
+        pdf.write_bytes(dense_pdf())
+        check("a page with a dense drawing is read",
+              "made in Leeds" in read_document(pdf, said.append)[0]
+              and not said)
         pdfio.PAGE_SECONDS = 1
         pdf.write_bytes(LOOP)
         try:

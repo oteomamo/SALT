@@ -48,6 +48,12 @@ def pages_of(path):
     except ImportError:
         raise ValueError("PDF support needs pypdf - install it with: "
                          "pip install pypdf") from None
+    try:
+        # an ordinary page with a dense plot has more parts than it allows
+        from pypdf import overwrite_configuration
+        overwrite_configuration(stream_parsing_work_maximum_count=10**7)
+    except (ImportError, TypeError):
+        pass
     reader = PdfReader(path)
     if reader.is_encrypted and not reader.decrypt(""):
         raise ValueError("it is protected by a password")

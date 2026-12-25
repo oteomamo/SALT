@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "salt"
-version = "3.0.124"
+version = "3.0.125"
 description = "SALT: Salience-Aware Lexical Trie for Long-Context Compression"
 readme = "README.md"
 license = "MIT"
@@ -17,7 +17,7 @@ dependencies = [
     "numpy>=1.26",
     "tiktoken>=0.7",
     "huggingface_hub",
-    "pypdf>=4.0,<6.16",
+    "pypdf>=6.21.4,<7",
     "requests>=2.31",
 ]
 
