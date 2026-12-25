@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.161
+## 3.0.0 - 3.0.162
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -533,6 +533,10 @@ the details, and the 2.11 section below lists each step.
   no longer lost. For route rules, `turns_since_round` counts turns, and
   `last_round_answered` is empty after a turn the planner answered by
   itself.
+- **3.0.162** `--roster auto` counts a model's weights once when its
+  repository ships them twice, as Mistral models do, so those models are
+  fitted instead of refused. Each candidate's tokenizer is also read
+  only once, so the fit is quicker.
 
 ## 2.11.0 - 2.11.123
 

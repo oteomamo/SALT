@@ -8403,6 +8403,38 @@ def check_roster_fit(tmp):
             f"{alias} sized {facts[alias].weights_gib}: the fit is counting "
             f"files that are not the checkpoint")
 
+    # a repository may ship its weights twice, and a server loads one copy
+    def shipped(alias, files, index=None):
+        folder = tmp / "fitcopies" / alias
+        folder.mkdir(parents=True, exist_ok=True)
+        for name, gib in files.items():
+            with open(folder / name, "wb") as f:
+                f.truncate(gib * PROV.GIB)
+        if index is not None:
+            (folder / "model.safetensors.index.json").write_text(index)
+        (folder / "config.json").write_text(json.dumps({
+            **cfg, "max_position_embeddings": 32768}))
+        return {"alias": alias, "hf_id": f"fixture/{alias}",
+                "path": str(folder), "downloaded": True}
+
+    shards = {"model-00001-of-00002.safetensors": 8,
+              "model-00002-of-00002.safetensors": 7}
+    named = json.dumps({"weight_map": dict(zip("abc", list(shards) * 2))})
+    whole = {"consolidated.safetensors": 15}
+    copies = (("indexed", {**shards, **whole}, named),
+              ("unindexed", {**shards, **whole}, None),
+              ("torn-index", {**shards, **whole}, '{"weight_map": ["a"'),
+              ("odd-index", {**shards, **whole}, '["not", "a", "map"]'),
+              ("extra-dtype", {**shards, "model.fp16.safetensors": 6}, named),
+              ("two-formats", {**shards, "pytorch_model.bin": 15}, None),
+              ("one-file", whole, None),
+              ("bin-only", {"pytorch_model.bin": 15}, None))
+    for alias, files, index in copies:
+        read = PROV.model_facts(shipped(alias, files, index)).weights_gib
+        assert read == 15, (
+            f"{alias}: {sorted(files)} hold one 15 GiB checkpoint and were "
+            f"read as {read:.0f} GiB")
+
     # Qwen3-0.6B asked for an 8192 window at 0.15 and vLLM refused it
     # with 0.72 GiB of KV cache against the 0.88 GiB it needed
     small = facts["small"]
@@ -8435,6 +8467,20 @@ def check_roster_fit(tmp):
     # fan-out is the point, so two workers take two cards where the
     # memory allows it rather than contending for one
     assert by_job["writer"].card != by_job["finder"].card, fit.report()
+
+    # a model that ships its weights twice still fits the card one copy
+    # fits, and no candidate's tokenizer is loaded more than once
+    asked = []
+    double = PROV.fit_session(
+        [shipped("indexed", {**shards, **whole}, named)]
+        + [m for m in models if m["alias"] in ("small", "thinker")], "chat",
+        free_fractions={0: 1.0, 1: 1.0}, totals_gib=cards,
+        thinks=lambda m: asked.append(m.alias) or thinks(m))
+    assert double.ok, double.report()
+    assert {p.job.name: p.model.alias for p in double.placements} == {
+        "writer": "indexed", "finder": "small"}, double.report()
+    assert sorted(asked) == ["indexed", "small", "thinker"], (
+        f"one fit loaded these tokenizers: {asked}")
 
     doc = fit.document()
     assert doc["version"] == R.ROSTER_SCHEMA, doc
@@ -8557,7 +8603,10 @@ def check_roster_fit(tmp):
     pulled = imports_pulled("salt.agents.provision",
                             ("torch", "transformers", "requests", "vllm"))
     assert not pulled, f"importing salt.agents.provision pulled {pulled}"
-    print("75. --roster auto: the sizing that reproduces both live "          "deaths, two workers on two cards, max_tokens on every entry, "
+    print("75. --roster auto: the sizing that reproduces both live "
+          "deaths, a checkpoint shipped twice counted once, two workers on "
+          "two cards with each candidate's tokenizer loaded once, "
+          "max_tokens on every entry, "
           "the planner left as the chat model, the live free reading "
           "binding where the shipped placement rule does not, and a "
           "refusal that prints the near miss it would have written")

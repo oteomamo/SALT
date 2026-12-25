@@ -180,11 +180,12 @@ pass it back with `--roster` next time.
 Sizing a worker means picking its `gpu_mem_util`, and the number has to
 cover three things inside the share it declares: the model's weights,
 the KV cache for the window it serves, and a flat reserve for everything
-else a server keeps resident. A worker sized to exactly what it needs
-sits on the line vLLM refuses to start at, so the fit adds room on top,
-rounds the share up, and never goes below a floor that has nothing to do
-with the model, because a server costs something even when its weights
-are tiny.
+else a server keeps resident. Some repositories ship their weights
+twice, and only the copy a server loads is counted. A worker sized to
+exactly what it needs sits on the line vLLM refuses to start at, so the
+fit adds room on top, rounds the share up, and never goes below a floor
+that has nothing to do with the model, because a server costs something
+even when its weights are tiny.
 
 Placement follows the free memory, not a guess. Each worker goes on the
 roomiest card that still has space for it once the workers already

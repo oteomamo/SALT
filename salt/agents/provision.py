@@ -56,6 +56,7 @@ import math
 import re
 import subprocess
 from dataclasses import dataclass, replace
+from functools import cache
 from pathlib import Path
 
 from salt.agents.roster import (PLACEMENT_CEILING, PLACEMENT_MARGIN,
@@ -66,7 +67,9 @@ AUTO = "auto"
 ROSTER_FILENAME = "roster.auto.json"
 
 GIB = 1024 ** 3
+# in the order a server looks for them, and it loads the first it finds
 WEIGHT_SUFFIXES = (".safetensors", ".bin", ".pt", ".gguf")
+WEIGHT_INDEX = "model.safetensors.index.json"
 # a KV cache entry is 16 bit whatever the weights are quantized to
 KV_DTYPE_BYTES = 2
 
@@ -280,18 +283,34 @@ def util_for(need_gib, total_gib):
     return _ceil_grid(max(need_gib + FIT_MARGIN_GIB, FLOOR_GIB) / total_gib)
 
 
+def indexed_files(path):
+    """The files a sharded checkpoint's own index names, if it has one."""
+    try:
+        index = json.loads((Path(path) / WEIGHT_INDEX).read_text())
+        return set(index["weight_map"].values())
+    except (OSError, ValueError, LookupError, TypeError, AttributeError):
+        return set()
+
+
 def weights_gib(path):
     """What this model's weight files come to, the checkpoint only.
 
     A snapshot directory also carries tokenizers, ONNX exports and any
     other format the repository ships, and counting those would size a
-    135M model as though it were ten times itself.
+    135M model as though it were ten times itself. The same goes for a
+    repository that ships its weights twice, as shards beside one
+    consolidated file or in two formats: a server loads one copy.
     """
-    total = 0
-    for f in Path(path).iterdir():
-        if f.is_file() and f.suffix in WEIGHT_SUFFIXES:
-            total += f.stat().st_size
-    return total / GIB
+    files = [f for f in Path(path).iterdir() if f.is_file()]
+    for suffix in WEIGHT_SUFFIXES:
+        found = [f for f in files if f.suffix == suffix]
+        if found:
+            break
+    named = indexed_files(path)
+    found = ([f for f in found if f.name in named]
+             or [f for f in found if not f.name.startswith("consolidated")]
+             or found)
+    return sum(f.stat().st_size for f in found) / GIB
 
 
 def kv_bytes_per_token(cfg):
@@ -557,11 +576,9 @@ def fit_session(models, chat_alias, *, backend=None, chat_gpus=(),
         raise ProvisionError(
             f"the registry holds no downloaded model beside {chat_alias!r} "
             f"to hand work to. Register one with: saltChat --add <hf_id>")
-    measured = {}
-    reader = thinking_of if thinks is None else thinks
     ctx = {"chat_gpus": tuple(chat_gpus), "chat_mem_util": chat_mem_util,
            "bge_gpu": bge_gpu, "free_fractions": free,
-           "thinking_of": lambda m: measured.setdefault(m.alias, reader(m))}
+           "thinking_of": cache(thinking_of if thinks is None else thinks)}
     cards = _Cards(free, totals)
     running = []
     refusals = []
