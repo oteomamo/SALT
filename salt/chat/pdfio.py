@@ -33,8 +33,9 @@ column header), so table data stays indexed AND interpretable — a bare row
 has no column meaning on its own; stray single numeric rows are still
 dropped.
 
-Plain-text files (.txt/.md and friends) skip extraction but share the
-reflow + sentence stage. A web page (.html) goes in without its tags.
+Plain-text files (.txt/.md and friends) skip extraction and the rules
+for papers but share the reflow + sentence stage. A web page (.html) goes
+in without its tags.
 """
 
 import json
@@ -45,7 +46,8 @@ from collections import Counter
 from pathlib import Path
 
 from salt.engine.chat_text import (LIST_ROW_WORDS, is_short_unit, is_when,
-                                   join_short_units, too_short)
+                                   join_short_units, keep_chat_unit,
+                                   too_short)
 from salt.engine.embedder import ABBREVIATIONS as _BASE_ABBREVIATIONS
 
 # lines this close to a page's top/bottom are header/footer candidates
@@ -64,6 +66,12 @@ FILE_SUFFIXES = {".pdf"} | PAGE_SUFFIXES | PLAIN_SUFFIXES
 
 class ExtractionError(Exception):
     """User-facing extraction failure (unreadable, encrypted, image-only)."""
+
+
+class PaperText(str):
+    """The text of a PDF. Only there do the rules written for papers act:
+    a figure in the middle of a sentence, footnotes, the steps of an
+    algorithm, equations and the list of references."""
 
 
 # ── per-line artifact scrub ─────────────────────────────────────────────────
@@ -294,7 +302,7 @@ def _ends_in_hyphen(text):
     return bool(re.search(r"[A-Za-z]-$", text[-2:]))
 
 
-def _reflow_blocks(lines):
+def _reflow_blocks(lines, paper=True):
     """Group physical lines into logical (kind, text) blocks. Wrapped lines
     join (re-joining end-of-line hyphenation); blank lines, headings,
     captions, bullets, footnotes and table rows start new blocks.
@@ -322,7 +330,7 @@ def _reflow_blocks(lines):
         # (they would steal a later paragraph's resume). A fresher qualifying
         # paragraph evicts a stale held one, which is emitted as-is.
         nonlocal held, kind, buf
-        if (buf and (kind or "body") == "body"
+        if (paper and buf and (kind or "body") == "body"
                 and len(buf.split(None, 3)) >= 4
                 and not _ends_sentence(buf)):
             release_held()
@@ -361,7 +369,7 @@ def _reflow_blocks(lines):
                 hold_or_flush()
                 blocks.append(("table", line))
                 continue
-        if _ALGO_STEP_RE.match(line):
+        if paper and _ALGO_STEP_RE.match(line):
             hold_or_flush()
             blocks.append(("algo", line))
             continue
@@ -381,7 +389,8 @@ def _reflow_blocks(lines):
                 kind = "bullet"
             buf = line
             continue
-        if _FOOTNOTE_RE.match(line) and (kind or "body") == "body":
+        if (paper and _FOOTNOTE_RE.match(line)
+                and (kind or "body") == "body"):
             hold_or_flush()
             kind = "footnote"
             buf = line
@@ -393,7 +402,7 @@ def _reflow_blocks(lines):
         # Only with a table row directly below — on ordinary text the same
         # shape is a hyphenated wrap ("...Long-Context Compression") and
         # splitting it scrambles titles and headings
-        m = re.match(
+        m = paper and re.match(
             r"^(.*[a-z]-)((?:[A-Z(][\w()%.-]{0,40}(?:\s+|$)){2,6})$", line)
         if (m and (kind or "body") == "body"
                 and _is_table_line(_next_nonblank(lines, i))):
@@ -625,6 +634,12 @@ def is_protected_unit(text):
     return _is_structural(text) or is_short_unit(text)
 
 
+def keep_rule(text):
+    """The keep= predicate for the units of a document. In a text file a
+    person wrote every line, so all that a message keeps stays there."""
+    return is_protected_unit if isinstance(text, PaperText) else keep_chat_unit
+
+
 _ALGO_CAPTION_RE = re.compile(r"^Algorithm\s+\d+\s*[:.]")
 
 
@@ -673,8 +688,9 @@ def _is_list(para):
         return False
     if len(para) > 3 and all(re.search(r"\d", p) for p in para[1:]):
         return True
-    width = 0.9 * max([_NARROWEST_WRAP] + [len(re.sub(r"\S{40,}", "", p))
-                                           for p in para if " " in p])
+    width = 0.9 * max([_NARROWEST_WRAP] + [
+        len(re.sub(r"\S{40,}", "", p)) for p in para
+        if " " in p and len(p) <= _WIDEST_WRAP])
     room = sum(len(a) + 1 + len(b.split()[0]) <= width
                for a, b in zip(para, para[1:]))
     return 2 * room >= len(para)
@@ -769,12 +785,7 @@ def _part_lines(lines):
     not run them together. A line stays with the one before it when the
     sentence visibly goes on or when the file has said the line before,
     and so do the lines of one entry and the rows of a small Markdown
-    table. Below a date the lines up to the next one stay together. Text
-    from a PDF comes reflowed, a paragraph to a line and no blank ones,
-    and is left alone."""
-    if (all(map(str.strip, lines))
-            and any(len(l) > _WIDEST_WRAP for l in lines)):
-        return lines
+    table. Below a date the lines up to the next one stay together."""
     out, para, paras, seen, code = [], [], [], set(), False
 
     def starts(a, b):
@@ -816,17 +827,22 @@ def _part_lines(lines):
 def split_document_sentences(text):
     """Structured document text -> clean sentence units for trie ingestion.
 
-    Reference-list entries (between a References/Bibliography heading —
-    numbered or not — and the next real heading) are dropped; headings stay
-    whole units, bullet markers are stripped and the items sentence-split.
-    Short lines keep a unit each, with what they need to be read (see
-    _part_lines and join_short_units). Table rows are grouped per
+    Reference-list entries of a PDF (between a References/Bibliography
+    heading, numbered or not, and the next real heading) are dropped;
+    headings stay whole units, bullet markers are stripped, but not the
+    numbers in a text file, and the items sentence-split. Short lines keep
+    a unit each, with what they need to be read (see _part_lines and
+    join_short_units). Table rows are grouped per
     table and emitted caption-first (see _table_runs/_table_units); their
     caption block is consumed by the table units instead of being emitted
     twice. Stray single numeric rows, and tables inside the reference zone,
     are still dropped."""
-    text = _LONG_NUMBER_RE.sub(r"\1…", _CTRL_RE.sub(" ", text))
-    blocks = _reflow_blocks(_part_lines(text.splitlines()))
+    paper = isinstance(text, PaperText)
+    lines = _LONG_NUMBER_RE.sub(r"\1…", _CTRL_RE.sub(" ", text)).splitlines()
+    # a PDF comes reflowed, a paragraph to a line and no blank ones
+    if not (paper and any(len(l) > _WIDEST_WRAP for l in lines)):
+        lines = _part_lines(lines)
+    blocks = _reflow_blocks(lines, paper)
     runs = {start: (idx, cap, "[table]")
             for start, _, idx, cap in _table_runs(blocks)}
     for start, _, idx, cap in _algo_runs(blocks):
@@ -840,7 +856,7 @@ def split_document_sentences(text):
     in_refs = False
     for bi, (kind, btext) in enumerate(blocks):
         if kind == "heading":
-            if _REFS_HEAD_RE.match(btext):
+            if paper and _REFS_HEAD_RE.match(btext):
                 in_refs = True
                 continue
             if in_refs:
@@ -867,12 +883,16 @@ def split_document_sentences(text):
             continue
         if bi in consumed or in_refs or kind in ("table", "algo"):
             continue
+        number = ""
         if kind == "bullet":
             item = _BULLET_RE.sub("", btext, count=1)
             # a short item keeps its number or minus, it may say little alone
             if not (too_short(item) and re.match(r"\(?\w|-\s*\d", btext)):
+                if not paper and re.match(r"\(?\w", btext):
+                    number = btext[:-len(item)]
                 btext = item
-        out.extend(_split_block_sentences(btext))
+        units = _split_block_sentences(btext, tags=paper)
+        out.extend([number + u for u in units[:1]] + units[1:])
     # a short math fragment after a unit ending "=" is that equation's
     # severed right-hand side — re-join rather than emit a dangling stub
     merged = []
@@ -883,7 +903,8 @@ def split_document_sentences(text):
             continue
         merged.append(u)
     return join_short_units(
-        [_restore_math_glyphs(u) for u in merged], _is_structural,
+        [_restore_math_glyphs(u) if paper else u for u in merged],
+        _is_structural,
         # "17 Euro" is not about the line below it
         heads=lambda u: _is_heading(u) and (
             is_when(u) or not re.match(r"\d+\s", u)),
@@ -902,7 +923,7 @@ def clean_pdf_pages(page_texts):
     # across page breaks and are re-joined by the reflow
     lines = [l for page in pages for l in page]
     blocks = _reflow_blocks(lines)
-    return "\n".join(btext for _, btext in blocks)
+    return PaperText("\n".join(btext for _, btext in blocks))
 
 
 def _read_pages(path):

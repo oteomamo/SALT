@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.127
+## 3.0.0 - 3.0.128
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -411,6 +411,10 @@ the details, and the 2.11 section below lists each step.
 - **3.0.127** `salt@`, `/doc`, `attach@`, `--doc`, `salt --doc` and the
   MCP server take web pages (`.html`) and read them without tags,
   scripts and comments.
+- **3.0.128** Attached text and Markdown files are read as text. Rules
+  written for papers no longer drop what stands below "References" in a
+  CV or a line such as "15 end users", and one very long message no
+  longer runs a chat export together.
 
 ## 2.11.0 - 2.11.123
 

@@ -58,9 +58,8 @@ from salt.chat.folder import (BGE_MODEL, SESSIONS_DIR, fresh_conversation_id,
                               parse_memory_cap, valid_session_id)
 from salt.chat.ingest import IngestWorker, failure_note, left_behind
 from salt.chat.kvtrace import KVTrace
-from salt.chat.pdfio import (FILE_SUFFIXES, ExtractionError,
-                             is_protected_unit, read_document,
-                             split_document_sentences)
+from salt.chat.pdfio import (FILE_SUFFIXES, ExtractionError, keep_rule,
+                             read_document, split_document_sentences)
 from salt.chat.registry import (RegistryError, list_models, register_model,
                                 resolve_model)
 from salt.chat.runner import TEMPLATE_KEY, make_runner, render_prompt
@@ -2615,7 +2614,7 @@ def ingest_doc(state, path):
     merging = p.name in state.trie.attached_sources
     info = add_to_trie(state, text, "doc", source=p.name,
                        sentences=split_document_sentences(text),
-                       keep=is_protected_unit)
+                       keep=keep_rule(text))
     if info["added"] == 0:
         if merging:
             print(f"{p.name}: nothing new to add (already attached).")

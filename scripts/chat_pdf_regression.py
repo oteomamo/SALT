@@ -29,7 +29,10 @@ following invariants hold:
             row, an entry stays with its date; a line the file says twice
             is not lost; a list stays below its introduction; wrapped
             prose and small Markdown tables are not cut up, a long one is
-            by its rows; a number on its own and a picture still drop
+            by its rows; a picture still drops. No rule written for papers
+            acts on it: the number of an item, one on its own, what follows
+            "References" and "15 end users" stay, and a very long line
+            changes nothing for the others
   pages     a web page, or a piece of one, is read without its tags,
             scripts and comments: a row of a table is a line, a link
             keeps its words, and a text file keeps every sign
@@ -51,6 +54,7 @@ variant.
 """
 
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -61,9 +65,10 @@ import zlib
 from pathlib import Path
 
 from salt.chat import pdfio
-from salt.chat.pdfio import (ExtractionError, _restore_math_glyphs,
-                             clean_pdf_pages, is_protected_unit,
-                             read_document, split_document_sentences)
+from salt.chat.pdfio import (ExtractionError, PaperText,
+                             _restore_math_glyphs, clean_pdf_pages,
+                             is_protected_unit, keep_rule, read_document,
+                             split_document_sentences)
 from salt.engine.sentence_filter import filter_texts
 from salt.mcp.text import page_text
 
@@ -146,8 +151,12 @@ def check(name, ok):
     print(f"ok    {name}")
 
 
+def paper_units(text):
+    return split_document_sentences(PaperText(text))
+
+
 def synthetic_checks():
-    units = split_document_sentences(
+    units = paper_units(
         "Serving traffic is latency-bound and batch sizes stay small, while\n"
         "offline inference for scoring or distillation emphasizes high\n"
         "1Code at https://github.com/example/repo under Apache 2.0.\n"
@@ -157,14 +166,14 @@ def synthetic_checks():
     check("footnote splice: footnote isolated",
           any("Code at" in u for u in units))
 
-    units = split_document_sentences(
+    units = paper_units(
         "The attention map at full context materializes as a\n"
         "4096 × 4096 × 32 tensor per layer, which\n"
         "exceeds device memory on commodity accelerators today.\n")
     check("isolated numeric line stays in its paragraph",
           any("4096" in u and "exceeds device memory" in u for u in units))
 
-    units = split_document_sentences(
+    units = paper_units(
         "Results are shown below.\n"
         "Table 3: Accuracy by method and budget on the dev set today.\n"
         "SALT 40.05 41.42 26.95 62.21 53.37 37.06 43.51\n"
@@ -174,7 +183,7 @@ def synthetic_checks():
           any("Table 3" in u and "SALT 40.05" in u and "|" in u
               for u in units))
 
-    units = split_document_sentences(
+    units = paper_units(
         "5 Conclusion\nWe conclude the method works well across benchmarks.\n\n"
         "References\nAshish Vaswani and others. 2017. Attention is all you\n"
         "need. In Proceedings of NeurIPS, pages 5998-6008.\n\n"
@@ -186,7 +195,7 @@ def synthetic_checks():
           "arXiv-released checkpoints" in joined and "C Accuracy" in units)
     check("references never leak", "In Proceedings" not in joined)
 
-    units = split_document_sentences(
+    units = paper_units(
         "References\nJacob Devlin and others. 2019. BERT pre-training. In\n"
         "Proceedings of NAACL, pages 4171-4186.\n\n"
         "A Survey Of Compression Methods For Long Context\n"
@@ -206,7 +215,7 @@ def synthetic_checks():
           _restore_math_glyphs("X marks the spot on the map.")
           == "X marks the spot on the map.")
 
-    units = split_document_sentences(
+    units = paper_units(
         "SALT reduces peak memory to 16. 70 GB at 32k tokens while EXIT\n"
         "needs 23. 70 GB.\n")
     check("spaced decimal does not split the sentence", len(units) == 1)
@@ -215,9 +224,9 @@ def synthetic_checks():
               "Он живёт на ул. Мира, д. 2, кв. 11 со своей семьёй.",
               "Le contrat a été signé par É. Dupont à la mairie de Lyon."]
     check("initials and the short forms of an address end no sentence",
-          split_document_sentences(" ".join(signed)) == signed)
+          paper_units(" ".join(signed)) == signed)
 
-    units = split_document_sentences(
+    units = paper_units(
         "The uncovered mass is Uv(R) = X w∈Γ(v) cSF(w). (3) Thus, a branch\n"
         "can be represented compactly today.\n")
     check("(N) equation tag reattaches to its equation",
@@ -260,7 +269,7 @@ def stored(text):
     kept, *_ = filter_texts(split_document_sentences(text), aggressive=True,
                             remove_urls=True, deduplicate=False,
                             strip_urls=True, lenient=True,
-                            keep=is_protected_unit)
+                            keep=keep_rule(text))
     return kept
 
 
@@ -346,6 +355,14 @@ def line_checks():
                             "You may not bring these things into the hall",
                             "glass of any kind",
                             "- 2 kg of ice, or anything wet"])
+    steps = ["1. Heat the oven to 180 degrees and butter a round tin.",
+             "2) Cut the peeled apples into thin slices for the pie.",
+             "Put them on the dough.",
+             "5. Januar 2024 war der erste Tag nach den Ferien."]
+    text = "\n".join(steps).replace("pie.\nPut", "pie. Put")
+    check("an item keeps its number in a text file and loses it in a PDF",
+          stored(text) == steps and stored(PaperText(text)) == [
+              re.sub(r"^\d[.)] ", "", s) for s in steps])
     check("a picture stored as text leaves nothing behind",
           stored("# Notes\n\n![plan](data:image/png;base64,"
                  + "iVBOR" * 200 + f")\n\n{lost}\n") == ["# Notes", lost])
@@ -374,8 +391,28 @@ def line_checks():
              "| Monday | 8 | 17 |\n| Tuesday | 8 | 12 |\n")
     check("a Markdown table keeps its rows under the header",
           stored(table) == [" ".join(table.split())])
-    check("a number on its own still drops",
-          stored("4471\n") == stored("[3]\n") == [])
+    check("a number on its own stays in a text file and drops in a PDF",
+          stored("4471\n") == ["4471"] and stored("[3]\n") == ["[3]"]
+          and stored(PaperText("4471\n")) == [])
+
+    notes = ["Marina Keller", "References",
+             "Mr Abels at Harbour Systems, on request.",
+             "Google (2019 - 2023), engineer",
+             "15 end users try the new build on Monday.",
+             "Set P a=4 and b≥2 before the pump starts.",
+             "Close the valve first.", "(2) Then open the tap.",
+             "For more information call Ana on 0151 998877."]
+    text = "\n\n".join(notes).replace("first.\n\n(2)", "first. (2)")
+    rows = stored(text)
+    check("no rule for papers acts on a text file",
+          " ".join(rows) == " ".join(notes) and notes[-1] in rows
+          and notes[-2] in rows)
+    check("each of them acts on a PDF",
+          stored(PaperText(text)) == ["Marina Keller"])
+    said = ["Ana: When does the ferry leave?", "Ben: At seven.",
+            f"Ben: {prose}", "Ana: ok", "Ana: the door code is 4471"]
+    check("a very long message does not run a chat export together",
+          stored("\n".join(said)) == said[:2] + stored(said[2]) + said[3:])
 
 
 def page_checks():

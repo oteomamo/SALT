@@ -637,6 +637,8 @@ class SessionTrie:
                     "turn": self._next_turn_index}
 
         if sentences is not None:
+            if keep is keep_chat_unit:      # a text file keeps its words
+                sentences = resolve_chat_urls(sentences, words=True)
             all_texts = []
             for s in sentences:
                 s = " ".join((s or "").split())

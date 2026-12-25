@@ -59,12 +59,18 @@ def clean_chat_text(text):
     return _MULTINEWLINE_RE.sub('\n\n', _MULTISPACE_RE.sub(' ', text)).strip()
 
 
-def resolve_chat_urls(units):
+def resolve_chat_urls(units, words=False):
+    """The units with <url> for each link. One that is mostly a link drops.
+    With `words` it stays, and only one without a word beside the link is
+    left as it is, for the filter to drop and to count."""
     out = []
     for u in units:
-        if is_url_dominated(u):
-            continue
-        out.append(_URL_PATTERN.sub(_url_placeholder, u))
+        named = _URL_PATTERN.sub(_url_placeholder, u)
+        if not is_url_dominated(u):
+            out.append(named)
+        elif words:
+            said = any(map(str.isalnum, named.replace("<url>", "")))
+            out.append(named if said else u)
     return out
 
 

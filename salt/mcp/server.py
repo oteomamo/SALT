@@ -607,7 +607,7 @@ def ingest_document(engine, pool, conversation_id, path=None, text=None,
     the session, which is what keeps a long file from crowding out the
     conversation at selection time.
     """
-    from salt.chat.pdfio import is_protected_unit, split_document_sentences
+    from salt.chat.pdfio import keep_rule, split_document_sentences
     from salt.mcp.text import page_text
     if pool.read_only:
         refuse_write("salt_ingest_document",
@@ -640,7 +640,7 @@ def ingest_document(engine, pool, conversation_id, path=None, text=None,
                              model=engine.model, device=engine.device,
                              source=name,
                              sentences=split_document_sentences(body),
-                             keep=is_protected_unit, save=False)
+                             keep=keep_rule(body), save=False)
     session.save()
     session.failed += warnings
     return answered(session, {

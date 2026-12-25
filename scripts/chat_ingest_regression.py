@@ -25,7 +25,8 @@ worker mirroring chat_turn's order - and asserts:
      boundary save persists it.
  12. The stored corpus is faithful to what was typed: generics, table
      rows and rescued link sentences appear in trie.texts verbatim, and
-     so does a message or a reply that is only a number.
+     so does a message or a reply that is only a number. A text file
+     keeps the words beside a link.
  13. A torn save (embeddings.npy vs state.pkl length mismatch) is
      repaired on load: orphan rows drop byte-exact, a sentence without a
      vector stays and gets it back, a message stored in part goes with
@@ -1169,11 +1170,23 @@ def main():
         assert any(x.startswith("The eviction notes live at <url>")
                    for x in tf.texts), (
             "the link sentence did not survive with its prose")
+        from salt.chat.pdfio import (is_protected_unit, keep_rule,
+                                     split_document_sentences)
+        note = ("Call with Ana on Friday at 10:30\n"
+                "https://zoom.example/j/98237498237?pwd=abcdef0123456789\n\n"
+                "For more information see www.harbour.example, code 4471.\n\n"
+                "https://photos.example/album/8812\n")
+        tf.add_turn(note, "doc", tokenizer=tok, model=mdl, device=args.device,
+                    source="note.txt", keep=keep_rule(note),
+                    sentences=split_document_sentences(note))
+        assert [t for t, s in zip(tf.texts, tf.sources) if s] == [
+            "Call with Ana on Friday at 10:30 <url>",
+            "For more information see <url>, code 4471."], tf.texts
         print("faithful corpus: generics, table rows and the <url> "
-              "sentence stored as typed")
+              "sentence stored as typed, a file keeps what stands beside a "
+              "link")
 
         # assert 17: every alphabet, in all three ways in
-        from salt.chat.pdfio import is_protected_unit, split_document_sentences
         for name, said in ALPHABETS.items():
             ways = {"message": dict(text=" ".join(said + said[:1]),
                                     role="user"),

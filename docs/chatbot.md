@@ -474,8 +474,12 @@ and attaches nothing.
 A web page (`.html`) goes in without its tags, scripts and comments. A
 row of a table in it is one line, and a link keeps its words.
 
-Text and Markdown files go through the same steps, and their short lines
-are kept. The lines of a list with bullets, numbers or labels are
+Text and Markdown files have their wrapped lines and hyphenation
+repaired too, and keep every line with a word or a number in it: what
+stands below "References" in a CV and a number on its own are kept. A
+link becomes `<url>`, and one that stands alone is left out, as is a
+picture written into the text.
+The lines of a list with bullets, numbers or labels are
 remembered one by one, so "Door code: 4471" can be found on its own. A
 very short list, or one with none of these and no capital letters, stays
 one entry. A value stays with the heading or label above it and an entry
