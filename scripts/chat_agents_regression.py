@@ -5311,10 +5311,11 @@ def check_rules_sample(tmp, tok, mdl):
 
     path = Path(RU.__file__).resolve().parent / "switch_rules_sample.json"
     assert path.is_file(), f"the sample rules file is not there: {path}"
-    assert path.name in (REPO / "pyproject.toml").read_text(
-        encoding="utf-8"), (
-        f"{path.name} is not package data, so an installed wheel would not "
-        f"have the file its own help points at")
+    for name in (path.name, "route_rules_sample.json"):
+        assert name in (REPO / "pyproject.toml").read_text(
+            encoding="utf-8"), (
+            f"{name} is not package data, so an installed wheel would not "
+            f"have the file its own help points at")
     raw = json.loads(path.read_text(encoding="utf-8"))
     assert raw["version"] == RU.SCHEMA, raw["version"]
 
