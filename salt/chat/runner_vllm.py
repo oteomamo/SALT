@@ -10,11 +10,17 @@ the sync REPL through a queue, and dropping the generator aborts the request
 """
 
 import asyncio
+import contextlib
 import gc
+import multiprocessing
 import os
 import queue
+import signal
 import threading
+from concurrent.futures import wait
+from multiprocessing import resource_tracker
 
+import psutil
 import torch
 from transformers import AutoConfig
 
@@ -50,7 +56,15 @@ class VLLMChatRunner:
         self._loop = asyncio.new_event_loop()
         self._loop_thread = threading.Thread(target=self._loop.run_forever,
                                              daemon=True)
-        self._loop_thread.start()
+        # a Ctrl-C in a terminal reaches the engine's processes too, and they
+        # shut down on it. They inherit the block of the thread that starts
+        # them, and this one still hears the key
+        resource_tracker.ensure_running()  # its start would lift the block
+        mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
+        try:
+            self._loop_thread.start()
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, mask)
         # CUDA_VISIBLE_DEVICES steers the engine's worker processes (parent
         # CUDA is already live) and is restored right after: leaving it
         # mutated would hide GPUs from every later subprocess. A --gpu list
@@ -64,8 +78,9 @@ class VLLMChatRunner:
         elif ":" in device:
             os.environ["CUDA_VISIBLE_DEVICES"] = device.split(":", 1)[1]
         mutated = bool(gpus) or ":" in device
-        try:
-            self.engine = AsyncLLM.from_engine_args(AsyncEngineArgs(
+
+        async def start():
+            return AsyncLLM.from_engine_args(AsyncEngineArgs(
                 model=cfg["path"], tokenizer=engine_tok,
                 dtype=cfg.get("dtype", "bfloat16"),
                 tensor_parallel_size=tp,
@@ -75,8 +90,12 @@ class VLLMChatRunner:
                 enable_chunked_prefill=True,
                 enforce_eager=bool(cfg.get("enforce_eager", False)),
                 trust_remote_code=True))
+
+        starting = asyncio.run_coroutine_threadsafe(start(), self._loop)
+        try:
+            self.engine = starting.result()
         except BaseException:
-            self._loop.call_soon_threadsafe(self._loop.stop)
+            self._give_up(starting)
             raise
         finally:
             if mutated:
@@ -90,6 +109,24 @@ class VLLMChatRunner:
             print(f"Context window: {self.max_input_len} tokens")
         self._request_no = 0
         self.last_engine_stats = None
+
+    def _give_up(self, starting):
+        while not starting.done():
+            for child in multiprocessing.active_children():
+                # over several cards it has a worker for each, and those
+                # would go on until all their weights are read
+                with contextlib.suppress(psutil.NoSuchProcess):
+                    for worker in psutil.Process(child.pid).children():
+                        worker.kill()
+                child.terminate()
+            wait([starting], timeout=0.2)
+        if starting.exception() is None:
+            starting.result().shutdown()
+        self._stop_loop()
+
+    @property
+    def dead(self):
+        return self.engine is None or self.engine.errored
 
     def _resolved_window(self):
         try:
@@ -168,6 +205,10 @@ class VLLMChatRunner:
                 if item is done:
                     break
                 if isinstance(item, Exception):
+                    if self.dead:
+                        raise RuntimeError(
+                            f"the vLLM engine has stopped, /model "
+                            f"{self.alias} loads it again") from item
                     raise item
                 if len(item) > sent:
                     piece, sent = item[sent:], len(item)
@@ -189,16 +230,33 @@ class VLLMChatRunner:
                                           else self.last_prompt_tokens),
                 }
 
+    def _stop_loop(self):
+        async def settle():
+            tasks = asyncio.all_tasks() - {asyncio.current_task()}
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            self._loop.stop()
+
+        asyncio.run_coroutine_threadsafe(settle(), self._loop)
+        self._loop_thread.join(timeout=5)
+        if not self._loop_thread.is_alive():
+            self._loop.close()
+
     def unload(self):
-        if self.engine is not None:
-            try:
-                self.engine.shutdown()
-            except Exception:
-                pass
+        if self.engine is None:
+            return
+        # first, or vLLM logs its own shutdown as a crash
+        handler = self.engine.output_handler
+        if handler is not None:
+            self._loop.call_soon_threadsafe(handler.cancel)
+        try:
+            self.engine.shutdown()
+        except Exception:
+            pass
         self.engine = None
         self.tokenizer = None
-        self._loop.call_soon_threadsafe(self._loop.stop)
-        self._loop_thread.join(timeout=5)
+        self._stop_loop()
         gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()

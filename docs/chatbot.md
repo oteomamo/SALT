@@ -45,6 +45,11 @@ every turn (install vLLM first, see
 saltChat --model qwen05 --backend vllm
 ```
 
+Ctrl-C stops a reply and the model stays loaded, on every backend. It
+also stops a `/model` that is still loading and brings the model you had
+back. If the vLLM engine itself ever stops, `/model` with the same name
+loads it again.
+
 A model too big for one card splits across several with a `--gpu` list,
 on either backend, with the encoder riding the last card. Memory
 shares, window caps and device flags are on the [Options](options.md)

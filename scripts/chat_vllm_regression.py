@@ -8,7 +8,8 @@ Covers the seam from both sides:
      count identical post-truncation prompt tokens for the same turns
      (replies are NOT compared - kernels differ at the logits margin).
   3. Interrupt: dropping the stream mid-reply aborts the request and the
-     engine serves the next turn.
+     engine serves the next turn, also when the engine's own process got
+     the Ctrl-C, as it does in a terminal.
   4. Teardown: unload() returns the GPU to its pre-load footprint.
   5. APC reality: a scripted REPL session records real prefix-cache hits
      from turn 1 on (stable system prompt), while the ledger's
@@ -24,7 +25,10 @@ model.
 
 import argparse
 import json
+import multiprocessing
+import os
 import shutil
+import signal
 import subprocess
 import sys
 
@@ -119,11 +123,14 @@ def main():
         [{"role": "user", "content": "Count from 1 to 40, one per line."}],
         temperature=0.0, do_sample=False)
     next(gen), next(gen)
+    for child in multiprocessing.active_children():
+        os.kill(child.pid, signal.SIGINT)
     gen.close()
     after = "".join(vl.stream_chat([{"role": "user", "content": "Say OK."}],
                                    temperature=0.0, do_sample=False))
     assert after.strip(), "engine dead after aborted stream"
-    print("3. interrupt: aborted mid-stream, next turn healthy")
+    print("3. interrupt: aborted mid-stream with a Ctrl-C to the engine too, "
+          "next turn healthy")
 
     vl.unload()
     freed = gpu_used_mib(args.gpu)

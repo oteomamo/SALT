@@ -2882,7 +2882,8 @@ def switch_model(state, name):
     except RegistryError as exc:
         print(exc)
         return
-    if state.runner is not None and cfg["alias"] == state.runner.alias:
+    if (state.runner is not None and cfg["alias"] == state.runner.alias
+            and not getattr(state.runner, "dead", False)):
         print(f"{cfg['alias']} is already active.")
         return
     if state.backend == "vllm-serve":
@@ -2907,7 +2908,7 @@ def switch_model(state, name):
         gc.collect()  # drop the failed load's partial allocations first
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
-        if prev_cfg is None:
+        if prev_cfg is None or prev_cfg["alias"] == cfg["alias"]:
             print("No model loaded - use /model <name> when ready.")
             return
         print(f"Reloading previous model {prev_cfg['alias']} ...")
@@ -5209,6 +5210,11 @@ def main(argv=None):
         for sig in LEAVE_SIGNALS:
             signal.signal(sig, lambda signum, frame: None)
         print(saved_line(state.trie, close_ingest(state)))
+        if state.runner is not None:
+            try:
+                state.runner.unload()
+            except KeyboardInterrupt:
+                pass
     return 0
 
 

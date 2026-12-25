@@ -61,6 +61,11 @@ CPU only, no model weights. Asserts:
  15. A generation setting in an entry that the backend does not read is
      named in one line when the model loads, and nothing is said of those
      it does read.
+ 16. A Ctrl-C reaches saltChat and never the in-process vLLM engine it
+     started, and one that comes while the engine loads ends the load and
+     its process. /model with the active name loads a stopped engine
+     again, unloading leaves no process, thread or crash report, and
+     leaving the chat unloads its model.
 
 Usage:
     python scripts/chat_models_regression.py
@@ -70,15 +75,19 @@ import asyncio
 import contextlib
 import io
 import json
+import multiprocessing
 import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from multiprocessing import resource_tracker
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -1198,6 +1207,181 @@ def check_settings():
           "named in one line when the model loads")
 
 
+def engine_process(up, loads):
+    worker = subprocess.Popen(["sleep", "60"]).pid if loads else 0
+    os.write(up, worker.to_bytes(4, "big"))
+    time.sleep(60)
+
+
+class StubLLM:
+    """vLLM's engine as far as its process goes: a child started by the
+    thread that builds it, watched by a task that reports its end. While
+    it waits for the child, vLLM drops a Ctrl-C and goes on, and the child
+    has a worker that reads weights."""
+    stuck, last, reports = False, None, []
+    child = output_handler = None
+    model_config = SimpleNamespace(max_model_len=4096)
+
+    @classmethod
+    def from_engine_args(cls, args):
+        self = cls.last = cls()
+        resource_tracker.ensure_running()
+        ready, up = os.pipe()
+        child = multiprocessing.get_context("fork").Process(
+            target=engine_process, args=(up, cls.stuck))
+        child.start()
+        self.worker = int.from_bytes(os.read(ready, 4), "big")
+        os.close(ready), os.close(up)
+        self.child = child
+        if cls.stuck:
+            with contextlib.suppress(KeyboardInterrupt):
+                child.join()
+                raise RuntimeError("Engine core initialization failed.")
+        with contextlib.suppress(RuntimeError):
+            asyncio.get_running_loop()
+            self.listen()
+        return self
+
+    def listen(self):
+        if self.output_handler is None:
+            self.output_handler = asyncio.ensure_future(self.watch())
+
+    async def watch(self):
+        while not self.errored:
+            await asyncio.sleep(0.01)
+        self.reports.append("EngineCore died unexpectedly")
+
+    @property
+    def errored(self):
+        return not self.child.is_alive()
+
+    async def generate(self, prompt, params, request_id):
+        self.listen()
+        if self.errored:
+            raise ValueError("EngineCore encountered an issue.")
+        yield SimpleNamespace(prompt_token_ids=[1], num_cached_tokens=0,
+                              outputs=[SimpleNamespace(text="still here",
+                                                       finish_reason="stop")])
+
+    def shutdown(self):
+        self.child.terminate()
+        self.child.join()
+        time.sleep(0.1)
+
+
+def check_ctrl_c(tmp):
+    tok = PreTrainedTokenizerFast(tokenizer_object=byte_level_bpe(),
+                                  eos_token="<|im_end|>")
+    tok.chat_template = CHATML
+    entry = {"alias": "stub", "hf_id": "stub/stub", "path": "/nonexistent",
+             "downloaded": True}
+    state = SimpleNamespace(runner=None, max_new_tokens=None, device="cpu",
+                            backend="vllm", backend_opts={})
+    fake = {"vllm": SimpleNamespace(AsyncEngineArgs=SimpleNamespace,
+                                    SamplingParams=SimpleNamespace),
+            "vllm.inputs": SimpleNamespace(TokensPrompt=dict),
+            "vllm.v1.engine.async_llm": SimpleNamespace(AsyncLLM=StubLLM)}
+
+    def switch():
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            cli.switch_model(state, "stub")
+        return out.getvalue()
+
+    def reply():
+        return "".join(state.runner.stream_chat(
+            [{"role": "user", "content": "x"}]))
+
+    def ctrl_c(*pids):
+        for pid in pids:
+            os.kill(pid, signal.SIGINT)
+
+    heard = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        with mock.patch.dict(sys.modules, fake), \
+                mock.patch.object(runner_vllm, "load_tokenizer",
+                                  lambda path: tok), \
+                mock.patch.object(runner_vllm, "engine_tokenizer",
+                                  lambda path: None), \
+                mock.patch.object(cli, "warn_prompt_budget",
+                                  lambda state: None), \
+                mock.patch.object(cli, "resolve_model", lambda name: entry):
+            switch()
+            child = StubLLM.last.child
+            ctrl_c(child.pid)
+            child.join(1)
+            assert child.is_alive() and reply() == "still here", (
+                "the engine took the Ctrl-C")
+            assert signal.SIGINT not in signal.pthread_sigmask(
+                signal.SIG_BLOCK, ()), "saltChat no longer hears Ctrl-C"
+            assert "already active" in switch()
+
+            child.kill()
+            child.join()
+            try:
+                raise AssertionError(reply())
+            except RuntimeError as exc:
+                assert "/model stub loads it again" in str(exc), exc
+            assert "already active" not in switch()
+            assert reply() == "still here"
+
+            StubLLM.reports.clear()
+            runner, child = state.runner, StubLLM.last.child
+            runner.unload()
+            assert not child.is_alive() and runner.dead
+            assert runner._loop.is_closed(), "the event loop was left open"
+            assert StubLLM.reports == [], StubLLM.reports
+            runner.unload()
+
+            StubLLM.stuck, state.runner = True, None
+            before, old = threading.active_count(), StubLLM.last
+
+            def press():
+                while StubLLM.last is old or not StubLLM.last.child:
+                    time.sleep(0.01)
+                ctrl_c(StubLLM.last.child.pid, os.getpid())
+
+            threading.Thread(target=press).start()
+            since = time.monotonic()
+            said = switch()
+            assert time.monotonic() - since < 30, "the load went on"
+            assert "stub did not load: KeyboardInterrupt" in said, said
+            assert state.runner is None and "Reloading" not in said, said
+            assert not StubLLM.last.child.is_alive()
+            with contextlib.suppress(ProcessLookupError):
+                for _ in range(50):
+                    os.kill(StubLLM.last.worker, 0)
+                    time.sleep(0.1)
+                raise AssertionError("the engine's worker went on loading")
+            assert threading.active_count() == before, threading.enumerate()
+    finally:
+        signal.signal(signal.SIGINT, heard)
+
+    for leaves in (None, SystemExit(143)):
+        done = []
+        runner = SimpleNamespace(alias="stub", max_input_len=None,
+                                 unload=lambda: done.append("unloaded"))
+        with mock.patch.object(cli, "make_runner", lambda *a, **kw: runner), \
+                mock.patch.object(cli, "load_bge", lambda *a: (None, None)), \
+                mock.patch.object(cli, "list_models", lambda: []), \
+                mock.patch.object(cli, "resolve_model", lambda name: entry), \
+                mock.patch.object(cli, "SESSIONS_DIR", Path(tmp) / "s"), \
+                mock.patch.object(cli, "LEAVE_SIGNALS", ()), \
+                mock.patch.object(cli, "leave_on_signals", lambda: None), \
+                mock.patch.object(cli, "repl", mock.Mock(
+                    side_effect=[leaves])), \
+                contextlib.redirect_stdout(io.StringIO()) as said:
+            try:
+                cli.main(["--model", "stub", "--device", "cpu"])
+            except SystemExit as exc:
+                assert exc is leaves
+        assert done == ["unloaded"], (leaves, done)
+        assert "Session saved under" in said.getvalue(), said.getvalue()
+    print("16. in-process vLLM: a Ctrl-C reaches the chat and not the engine, "
+          "ends a load that is still going, a stopped engine is loaded again "
+          "by its name, and leaving unloads it without a crash report")
+
+
 def main():
     check_fixtures()
     check_registered()
@@ -1213,6 +1397,8 @@ def main():
     check_format()
     check_pick()
     check_settings()
+    with tempfile.TemporaryDirectory() as tmp:
+        check_ctrl_c(tmp)
     print("PASS")
 
 

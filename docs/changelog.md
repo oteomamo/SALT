@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.140
+## 3.0.0 - 3.0.141
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -449,6 +449,10 @@ the details, and the 2.11 section below lists each step.
 - **3.0.140** Replies of Llama 3.1 on the default backend keep the
   spaces the model wrote, so a command such as `pip install -e .` can be
   copied as shown.
+- **3.0.141** On `--backend vllm` Ctrl-C stops the reply and no longer
+  the model. It also ends a load that is still going, `/model` with the
+  active name loads an engine that stopped, and `/exit` leaves without a
+  crash report.
 
 ## 2.11.0 - 2.11.123
 
