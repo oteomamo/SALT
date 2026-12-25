@@ -117,5 +117,17 @@ python eval.py \
   --gpu 0 --max-input-len 14000
 ```
 
+The scores go to `eval_all.json` in the folder, or beside a single file given
+with `--compressed`, and are written after each task. A run that is stopped
+keeps those it has. A task that fails is named, the others go on, and the exit
+status is 1.
+
+A score file holds the scores of one model. When another model is scored, the
+first one's move to a file with its name in it, such as
+`eval_all.meta-llama-Llama-3.1-8B-Instruct.json`. `--skip-existing` scores only
+the tasks that `--model` has no scores of yet, so it also goes on with a run
+that was stopped. Without it every task is scored again, and an earlier score
+stays until then.
+
 Under vLLM 0.19, score Ministral with `--tokenizer-mode hf`. The default
 `auto` loads Mistral's own tokenizer there, which leaves many answers empty.

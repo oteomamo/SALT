@@ -15,7 +15,7 @@ plain install stays green.
 - `chat_ingest_regression.py` covers per-turn ingestion, the session
   trie, and the chat CLI.
 - `chat_theme_regression.py` covers the theme-coverage selection engine.
-- `salt_command_regression.py` covers the `salt` command and the files
+- `salt_command_regression.py` covers `eval.py`, `salt` and the files
   it writes.
 - `selection_regression.py` covers the text `salt --data` selects: seven
   small records through each selector that takes them, every text

@@ -175,8 +175,8 @@ if [ "$RUN_EVAL" = "1" ] && [ "$n_run" -gt 0 ]; then
   echo "== eval ($EVAL_BACKEND, $MODEL) =="
   [ "$card" = 1 ] || eval_flags+=(--device cpu)
   "$SALT_PY" eval.py "${eval_flags[@]}" || {
-    echo "ERROR: the scoring stopped. The compressed files are kept. To score them (--backend hf does without vLLM):" >&2
-    score_later >&2; exit 1; }
+    echo "ERROR: not every task is scored. The compressed files and the scores so far are kept. To score the rest (--backend hf does without vLLM):" >&2
+    eval_flags+=(--skip-existing); score_later >&2; exit 1; }
   echo "scores -> $OUT_DIR/eval_all.json"
 
   echo

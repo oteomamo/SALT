@@ -534,7 +534,7 @@ def eval_jsonl(jsonl_path, ds_name, backend, verbose=False, ctx_preview_chars=30
     scores, per_sample = [], []
     for i, (sample, raw) in enumerate(zip(samples, raw_preds)):
         prediction = post_process_prediction(raw, ds_name)
-        answers = sample.get("answers", [])
+        answers = sample.get("answers") or []
         if isinstance(answers, str):
             answers = [answers]
         score, best_gt = score_sample(prediction, answers, ds_name,
@@ -554,7 +554,7 @@ def eval_jsonl(jsonl_path, ds_name, backend, verbose=False, ctx_preview_chars=30
             ctx = sample.get("context", "")
             ctx_words = len(ctx.split())
             zero_flag = "  [ZERO]" if score == 0.0 else ""
-            print(f"\n  --- [{i+1}/{len(samples)}] {sid[:24]}  "
+            print(f"\n  --- [{i+1}/{len(samples)}] {str(sid)[:24]}  "
                   f"score={score*100:6.2f}{zero_flag}")
             print(f"    Q:    {q[:200]}")
             print(f"    GOLD: {answers}")
@@ -577,18 +577,53 @@ def eval_jsonl(jsonl_path, ds_name, backend, verbose=False, ctx_preview_chars=30
     }}
 
 
-def eval_folder(data_dir, backend, target_datasets=None, verbose=False):
-    data_dir = Path(data_dir)
+def folder_files(data_dir, target_datasets=None):
+    """{dataset: file} of the tasks to score in a folder."""
     if target_datasets is None:
         target_datasets = [f.stem for f in sorted(data_dir.glob("*.jsonl"))
                            if f.stem in DATASET2PROMPT]
-    results = {}
-    for ds_name in target_datasets:
-        jsonl_path = data_dir / f"{ds_name}.jsonl"
-        if not jsonl_path.exists():
-            continue
-        results.update(eval_jsonl(jsonl_path, ds_name, backend, verbose=verbose))
-    return results
+    files = {ds: data_dir / f"{ds}.jsonl" for ds in target_datasets}
+    return {ds: f for ds, f in files.items() if f.exists()}
+
+
+def _load_scores(path):
+    try:
+        data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _model_path(path, model):
+    """Where the scores of `model` are when `path` has another model's."""
+    name = re.sub(r"[^\w.-]+", "-", model)[-100:]
+    return path.with_name(f"{path.stem}.{name}.json")
+
+
+def stored_scores(path, model):
+    """The scores `model` has from earlier runs, by dataset."""
+    for p in (path, _model_path(path, model)):
+        data = _load_scores(p)
+        if data.get("model") == model:
+            return data.get("results") or {}
+    return {}
+
+
+def save_scores(path, scores):
+    """Write a score file in one step: a run that is stopped leaves the old
+    one or the new one, never half of one. Another model's scores move to a
+    file with its name first, and the file this model had there goes, as
+    `scores` has all of it."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(scores, indent=2, ensure_ascii=False),
+                   encoding="utf-8", errors="replace")
+    other = _load_scores(path).get("model") or scores["model"]
+    if other != scores["model"]:
+        _model_path(path, scores["model"]).unlink(missing_ok=True)
+        os.replace(path, _model_path(path, other))
+        print(f"    The scores of {other} are now in "
+              f"{_model_path(path, other)}")
+    os.replace(tmp, path)
 
 
 def print_comparison(all_results, target_names, file=None):
@@ -662,7 +697,8 @@ def main():
     parser.add_argument("--comparison", type=str, default=None,
                         help="Write the multi-target comparison table to this file.")
     parser.add_argument("--skip-existing", action="store_true",
-                        help="Skip targets whose *_eval.json already exists.")
+                        help="Score only the tasks this model has no scores "
+                             "of yet.")
     parser.add_argument("--verbose", action="store_true",
                         help="Print question/gold/prediction/score per sample.")
     parser.add_argument("--ctx-preview-chars", type=int, default=300,
@@ -691,6 +727,7 @@ def main():
     if not args.data_dir and not args.compressed:
         parser.error("must provide --data-dir or --compressed")
 
+    failed = []
     targets = []
     if args.data_dir:
         for d in args.data_dir:
@@ -714,10 +751,22 @@ def main():
 
     targets_to_eval = []
     for t in targets:
-        if args.skip_existing and _eval_path(t).exists():
+        t["files"] = (folder_files(t["path"], target_datasets)
+                      if t["kind"] == "folder" else {t["ds_name"]: t["path"]})
+        t["scores"] = stored_scores(_eval_path(t), args.model)
+        t["todo"] = [ds for ds in t["files"]
+                     if not (args.skip_existing and ds in t["scores"])]
+        if args.skip_existing and not t["todo"]:
             print(f"  SKIP (exists): {t['key']}")
         else:
             targets_to_eval.append(t)
+
+    for t in list(targets_to_eval):
+        folder = _eval_path(t).parent
+        if not os.access(folder, os.W_OK):   # now, not after all the work
+            print(f"  Cannot write the scores to {folder}", file=sys.stderr)
+            failed.append(t["key"])
+            targets_to_eval.remove(t)
 
     if not targets_to_eval and not args.skip_existing:
         print("No valid targets to evaluate.")
@@ -725,35 +774,41 @@ def main():
 
     backend = make_backend(args) if targets_to_eval else None
 
-    all_results = {}
     for t in targets_to_eval:
         print(f"\n{'='*70}\n  EVALUATING [{args.backend}]: {t['key']}  [{t['kind']}"
               + (f", dataset={t['ds_name']}" if t['kind'] == 'file' else "") + "]"
               f"\n{'='*70}")
-        if t["kind"] == "folder":
-            results = eval_folder(t["path"], backend, target_datasets,
-                                  verbose=args.verbose)
-        else:
-            results = eval_jsonl(t["path"], t["ds_name"], backend,
-                                 verbose=args.verbose,
-                                 ctx_preview_chars=args.ctx_preview_chars)
-        all_results[t["key"]] = results
+        done = [ds for ds in t["files"] if ds not in t["todo"]]
+        if done:
+            print(f"  Scored already: {', '.join(done)}")
         eval_out = _eval_path(t)
-        with open(eval_out, "w") as f:
-            json.dump({"model": args.model, "backend": args.backend,
-                       "target": t["key"], "kind": t["kind"], "results": results},
-                      f, indent=2, ensure_ascii=False)
-        print(f"  Saved: {eval_out}")
+        results = t["scores"] = {ds: r for ds, r in t["scores"].items()
+                                 if ds not in t["todo"]}
+        for ds_name in t["todo"]:
+            try:
+                results.update(eval_jsonl(
+                    t["files"][ds_name], ds_name, backend,
+                    verbose=args.verbose,
+                    ctx_preview_chars=args.ctx_preview_chars))
+            except Exception as exc:
+                print(f"\n    {ds_name} is not scored, "
+                      f"{type(exc).__name__}: {exc}", file=sys.stderr)
+                failed.append(f"{ds_name} in {t['key']}")
+                continue
+            save_scores(eval_out, {
+                "model": args.model, "backend": args.backend,
+                "target": t["key"], "kind": t["kind"],
+                "results": {**stored_scores(eval_out, args.model),
+                            ds_name: results[ds_name]}})
+        if any(ds in results for ds in t["todo"]):
+            print(f"  Saved: {eval_out}")
 
-    # Pull in any previously-computed results for skipped targets (for the table).
+    # Skipped targets are in the tables too, with the scores they had.
+    all_results = {}
     for t in targets:
-        if t["key"] in all_results:
-            continue
-        eval_out = _eval_path(t)
-        if eval_out.exists():
-            with open(eval_out) as f:
-                data = json.load(f)
-            all_results[t["key"]] = data.get("results", {})
+        asked = [t["ds_name"]] if t["kind"] == "file" else target_datasets
+        all_results[t["key"]] = {ds: r for ds, r in t["scores"].items()
+                                 if asked is None or ds in asked}
 
     for key, results in all_results.items():
         print(f"\n{'='*70}\n  {Path(key).name}\n{'='*70}")
@@ -772,6 +827,10 @@ def main():
             with open(args.comparison, "w") as f:
                 print_comparison(all_results, target_names, file=f)
             print(f"\n  Comparison saved: {args.comparison}")
+
+    if failed:
+        print(f"\n  Not scored: {', '.join(failed)}", file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

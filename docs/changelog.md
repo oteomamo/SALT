@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.110
+## 3.0.0 - 3.0.111
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -369,6 +369,10 @@ the details, and the 2.11 section below lists each step.
   it is named with its line, the others are written and the exit status
   is 1. A run that is stopped leaves its finished records in
   `<output>.partial`.
+- **3.0.111** `eval.py` saves the scores of a task as soon as it has
+  them and keeps those of different models apart. A task that fails no
+  longer costs the others, and `--skip-existing` scores only what a
+  model has no scores of yet.
 
 ## 2.11.0 - 2.11.123
 

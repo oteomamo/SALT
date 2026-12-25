@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Regression harness for the `salt` command (salt/compress.py and the
-runner it builds on, salt/engine/compressor.py).
+runner it builds on, salt/engine/compressor.py) and for eval.py, which
+scores what it writes.
 
 Asserts:
 
@@ -37,6 +38,14 @@ Asserts:
      a question mark. A run that is stopped leaves its finished records in
      <output>.partial. An earlier output stays when a file holds no record
      at all or when every record fails.
+ 11. eval.py writes the scores of a task when it has them. A task that
+     fails is named and costs no other, and the exit status is 1. A folder
+     it cannot write to is refused before a model is loaded.
+ 12. Scores belong to the model that made them. A second model is scored
+     itself, the first one's file stays under its name, an earlier score
+     stays until its task is scored again, --skip-existing
+     finds both again and scores what is missing, and a file of an
+     earlier version is read as it always was.
 
 Needs the BGE encoder (downloaded to the HF cache on first use). CPU is
 the default device.
@@ -47,6 +56,7 @@ Usage:
 
 import argparse
 import contextlib
+import importlib.util
 import io
 import json
 import os
@@ -282,6 +292,7 @@ def check_batch_script(tmp):
     said, ran = batch(NO_MODEL="1", code=1)
     assert len(ran) == 2 and "are kept" in said, (ran, said)
     assert f"eval.py --backend vllm --data-dir {tmp / 'batch_out'} " in said
+    assert "--skip-existing\n" in said and "--skip-existing" not in ran[1]
     said, ran = batch(BAD_DATA="1", code=1)
     assert len(ran) == 1 and "stopped at hotpotqa" in said, (ran, said)
     print("4. the batch script finds its python in the conda environment or "
@@ -561,6 +572,138 @@ def check_failures(tmp, device):
           f"other {len(good)} records, and a run that stops keeps the finished")
 
 
+def score(argv, answer="Rome", watch=None):
+    """eval.py with a model that says `answer` to everything: its exit
+    status, what it said and the {task: first prompt} it was asked. `watch`
+    is called with each task before the answers."""
+    root, asked = Path(__file__).resolve().parents[1], {}
+    spec = importlib.util.spec_from_file_location("ev", root / "eval.py")
+    ev = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ev)
+
+    class Model:
+        def __init__(self, args):
+            pass
+
+        def generate(self, prompts, task):
+            asked[task] = prompts[0]
+            if watch:
+                watch(task)
+            return [answer] * len(prompts)
+
+    ev.make_backend = Model
+    out, status = io.StringIO(), 0
+    with mock.patch.object(sys, "argv", ["eval.py", *map(str, argv)]), \
+            contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        try:
+            ev.main()
+        except SystemExit as exc:
+            status = exc.code
+    return status, out.getvalue(), asked
+
+
+def write_tasks(folder, *tasks, **record):
+    folder.mkdir()
+    for task in tasks:
+        (folder / f"{task}.jsonl").write_text(json.dumps({
+            "_id": 17, "context": "Rome is old.", "input": "Which city?",
+            "answers": ["Rome"], **record}), encoding="utf-8")
+
+
+def check_scores_saved(tmp):
+    folder = tmp / "scores"
+    write_tasks(folder, "2wikimqa", "hotpotqa", "musique", "qasper")
+    (folder / "2wikimqa_metadata.jsonl").write_text("{}")
+    broken = json.loads((folder / "musique.jsonl").read_text())
+    broken["_id"] = "half a sign: \ud83d"
+    (folder / "musique.jsonl").write_text(json.dumps(broken))
+    written = folder / "eval_all.json"
+    before = {}
+
+    def watch(task):
+        before[task] = (list(json.loads(written.read_text())["results"])
+                        if written.exists() else [])
+        if task == "hotpotqa":
+            raise RuntimeError("no room")
+
+    status, said, asked = score(["--data-dir", folder, "--verbose"],
+                                watch=watch)
+    assert status == 1, said
+    assert before == {"2wikimqa": [], "hotpotqa": ["2wikimqa"],
+                      "musique": ["2wikimqa"],
+                      "qasper": ["2wikimqa", "musique"]}, before
+    got = json.loads(written.read_text())["results"]
+    assert {t: r["score"] for t, r in got.items()} == {
+        "2wikimqa": 100, "musique": 100, "qasper": 100}, got
+    assert "hotpotqa is not scored, RuntimeError: no room\n" in said, said
+    assert f"Not scored: hotpotqa in {folder}\n" in said, said
+    assert sorted(p.name for p in folder.glob("*.json*")) == [
+        "2wikimqa.jsonl", "2wikimqa_metadata.jsonl", "eval_all.json",
+        "hotpotqa.jsonl", "musique.jsonl", "qasper.jsonl"]
+    with mock.patch("os.access", return_value=False):
+        status, said, asked = score(["--data-dir", folder])
+    assert (status, asked) == (1, {}), said
+    assert f"Cannot write the scores to {folder}\n" in said, said
+    print(f"11. eval.py wrote the scores of {len(got)} tasks one by one, "
+          f"with one in the middle that failed")
+
+
+def check_scores_by_model(tmp):
+    folder, written = tmp / "models", tmp / "models" / "eval_all.json"
+    write_tasks(folder, "hotpotqa", "musique")
+    argv = ("--data-dir", folder, "--skip-existing", "--model")
+    old = {"model": "lab/first", "backend": "vllm", "target": str(folder),
+           "kind": "folder", "results": {"hotpotqa": {
+               "metric": "qa_f1", "score": 55.5, "n_samples": 1, "n_zero": 0,
+               "time_seconds": 1.0, "per_sample": []}}}
+    written.write_text(json.dumps(old, indent=2), encoding="utf-8")
+
+    def model_and_scores(path):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data["model"], {t: r["score"]
+                               for t, r in data["results"].items()}
+
+    status, said, asked = score([*argv, "lab/first"])
+    assert (status, list(asked)) == (0, ["musique"]), said
+    assert "Scored already: hotpotqa\n" in said and " 55.50 " in said, said
+    first = ("lab/first", {"hotpotqa": 55.5, "musique": 100})
+    assert model_and_scores(written) == first
+
+    status, said, asked = score([*argv, "/models/second"], answer="Oslo")
+    assert (status, list(asked)) == (0, ["hotpotqa", "musique"]), said
+    second = ("/models/second", {"hotpotqa": 0, "musique": 0})
+    assert model_and_scores(written) == second
+    aside = folder / "eval_all.lab-first.json"
+    assert f"The scores of lab/first are now in {aside}\n" in said, said
+    assert model_and_scores(aside) == first
+    for model, score_shown in (("lab/first", " 55.50 "),
+                               ("/models/second", " 0.00 ")):
+        status, said, asked = score([*argv, model])
+        assert (status, asked) == (0, {}) and score_shown in said, said
+        assert "SKIP (exists)" in said, said
+
+    status, said, asked = score(["--data-dir", folder, "--datasets",
+                                 "musique", "--model", "lab/first"], "Rome, I")
+    assert list(asked) == ["musique"] and "hotpotqa" not in said, said
+    assert model_and_scores(written)[1] == {"hotpotqa": 55.5, "musique": 66.67}
+    assert model_and_scores(folder / "eval_all.-models-second.json") == second
+    assert not aside.exists()   # its scores are in the main file again
+
+    def fail(task):
+        if task == "musique":
+            raise RuntimeError("no room")
+
+    status, said, asked = score(["--data-dir", folder, "--model",
+                                 "lab/first"], watch=fail)
+    assert status == 1 and " 66.67 " not in said, said
+    assert model_and_scores(written)[1] == {"hotpotqa": 100, "musique": 66.67}
+    far = "/a/long/way" * 30
+    for model, n in ((far, 2), ("next", 2), (far, 0)):
+        assert len(score([*argv, model])[2]) == n, model
+    print("12. two models scored one folder, each keeps its own scores, and "
+          "only what was missing was scored again")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--device", default="cpu")
@@ -577,6 +720,8 @@ def main():
         check_whole_text(tmp, args.device)
         check_paragraphs(tmp, args.device)
         check_failures(tmp, args.device)
+        check_scores_saved(tmp)
+        check_scores_by_model(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("PASS")
