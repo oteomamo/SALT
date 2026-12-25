@@ -25,7 +25,8 @@ from huggingface_hub import try_to_load_from_cache
 from transformers import AutoTokenizer, AutoModel
 
 from salt.engine.embedder import split_sentences as embed_split_sentences
-from salt.engine.sentence_filter import filter_texts, clean_text_for_embedding
+from salt.engine.sentence_filter import (
+    _url_placeholder, clean_text_for_embedding, filter_texts)
 from salt.engine.fewshot import detect as detect_fewshot, select_blocks
 from salt.engine.trie_core import (
     is_content_word, run_dense_attention, get_bge_sentence_embeddings,
@@ -229,6 +230,34 @@ def prep_prose_sentences(context, dataset_name, tokenizer, token_budget_pct):
     orig_words = sum(len(s.split()) for s in all_texts)
     word_budget = int(orig_words * token_budget_pct)
     return sentences, all_texts, orig_words, word_budget, is_code
+
+
+def prep_doc_sentences(text, tokenizer, token_budget_pct):
+    """--doc counterpart of `prep_prose_sentences`, with the units the chat
+    makes of a file: tables and headings whole, floats re-joined. A script
+    that ends a sentence without a space is cut there too. Every unit with
+    a letter or a digit in it stays, and what is there twice is picked
+    once."""
+    from salt.chat.pdfio import split_document_sentences
+    from salt.engine.session_trie import _chunk_by_tokens
+    from salt.mcp.text import _DATA_RE, _LINK_RE, _STOP_RE
+
+    all_texts = []
+    for unit in split_document_sentences(text):
+        unit = _DATA_RE.sub("<data>", " ".join(unit.split()))
+        unit = _LINK_RE.sub(_url_placeholder, unit)
+        for part in _STOP_RE.sub(r"\g<0>\n", unit).splitlines():
+            if any(c.isalnum() for c in part.replace("<url>", "")):
+                all_texts += _chunk_by_tokens(part.strip(), tokenizer)
+    orig_words = sum(len(s.split()) for s in all_texts)
+    word_budget = int(orig_words * token_budget_pct)
+    sentences = all_texts
+    if word_budget < orig_words:
+        first = {}
+        for s in all_texts:
+            first.setdefault(s.lower(), s)
+        sentences = list(first.values())
+    return sentences, all_texts, orig_words, word_budget
 
 
 def build_prose_sent_data(sentences, tokenizer, model, device,

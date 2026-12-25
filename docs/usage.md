@@ -26,7 +26,8 @@ its `context` field. The statistics of the run go beside it, here in
 goes through the same PDF pipeline the chatbot uses (tables and pseudocode
 grouped under their captions, sentences re-joined across figure interruptions,
 headings, equations and short lines preserved), then through the same selector.
-`--query` biases the selection:
+Every sentence takes part, whatever its alphabet, and Chinese, Japanese, Hindi
+and Urdu are cut at their own full stops. `--query` biases the selection:
 
 ```bash
 salt --doc paper.pdf --query "average accuracy on LongBench?" --output out/paper.jsonl

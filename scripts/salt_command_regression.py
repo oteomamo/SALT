@@ -17,6 +17,10 @@ Asserts:
      vLLM. What it cannot do it says before compressing.
   5. Without a GPU the command runs on the CPU and says so in a line. A
      device that was named is the one that is used.
+  6. Every sentence of a document reaches the output in every alphabet,
+     and so does one in brackets or with a long link in it. A picture
+     written into the text leaves only a mark. Under a
+     budget each paragraph is cut between two of its sentences.
 
 Needs the BGE encoder (downloaded to the HF cache on first use). CPU is
 the default device.
@@ -63,6 +67,36 @@ NOTES = ("Door code: 4471", "Wifi password: salt-and-pepper",
          "Bin day: Thursday", "Spare key: Marina, 2nd floor",
          "The boiler is reset with the button under the left cover.",
          "Rent: 740 euro", "Due on the 1st")
+
+
+# two sentences differ in a sign alone, and an answer comes twice
+LANGUAGES = {
+    "Russian": ("Аренда составляет 740 евро в месяц.",
+                "Залог возвращается в течение двух недель после выезда.",
+                "Ключ от подвала лежит у соседки на втором этаже."),
+    "Greek": ("Το ενοίκιο είναι 740 ευρώ τον μήνα.",
+              "Η εγγύηση επιστρέφεται μέσα σε δύο εβδομάδες.",
+              "Το κλειδί του υπογείου το έχει η γειτόνισσα."),
+    "Arabic": ("الإيجار الشهري هو 740 يورو.",
+               "يعاد التأمين خلال أسبوعين من تاريخ المغادرة.",
+               "مفتاح القبو موجود عند الجارة في الطابق الثاني."),
+    "Korean": ("월세는 한 달에 740유로입니다.",
+               "보증금은 이사 후 두 주 안에 돌려받습니다.",
+               "지하실 열쇠는 이층에 사는 이웃이 가지고 있습니다."),
+    "Hindi": ("मासिक किराया 740 यूरो है।", "जमा राशि दो सप्ताह में लौटाई जाती है।",
+              "तहखाने की चाबी दूसरी मंज़िल पर पड़ोसी के पास है।"),
+    "Chinese": ("每月租金是740欧元。", "押金在搬出后两周内退还。",
+                "地下室的钥匙在二楼的邻居那里。"),
+    "Japanese": ("家賃は月に740ユーロです。", "敷金は退去後二週間以内に返金されます。",
+                 "地下室の鍵は二階の隣人が持っています。"),
+    "English": ("(The deposit comes back within two weeks of moving out.)",
+                "For more information about the refund, call the office.",
+                "Write to [the landlord](https://example.org/tenants/forms) "
+                "about it.",
+                "The heating starts when the water is < 45 degrees.",
+                "The heating starts when the water is > 45 degrees."),
+    "a list": ("Is the gate locked at night?", "Yes, at ten.",
+               "Is the cellar locked at night?", "Yes, at ten.")}
 
 
 def run(*argv):
@@ -270,6 +304,33 @@ def check_no_gpu(tmp):
           "named device is kept or refused in a sentence")
 
 
+def check_languages(tmp, device):
+    doc, out = tmp / "lease.txt", tmp / "lease.jsonl"
+    doc.write_text("\n\n".join(
+        ("" if name in ("Chinese", "Japanese") else " ").join(said)
+        for name, said in LANGUAGES.items()), encoding="utf-8")
+    texts = {}
+    for pct in ("1.0", "0.5"):
+        run("--doc", str(doc), "--output", str(out), "--device", device,
+            "--token-budget-pct", pct)
+        texts[pct] = rows(out)[0]["context"]
+    said = [(name, s.replace("https://example.org/tenants/forms", "<url>"))
+            for name, sentences in LANGUAGES.items() for s in sentences]
+    lost = [pair for pair in said if pair[1] not in texts["1.0"]]
+    assert not lost, lost
+    kept = [s for s in dict.fromkeys(s for _, s in said) if s in texts["0.5"]]
+    assert 0 < len(kept) < len(said), texts["0.5"]
+    assert texts["1.0"] == " ".join(s for _, s in said), texts["1.0"]
+    assert texts["0.5"] == " ".join(kept), texts["0.5"]
+    doc.write_text(f"{STORY}\n\n![boiler](data:image/png;base64,"
+                   f"{'iVBORw0K' * 99}=)\n", encoding="utf-8")
+    run("--doc", str(doc), "--output", str(out), "--device", device,
+        "--token-budget-pct", "1.0")
+    assert rows(out)[0]["context"].endswith("![boiler](<data>)")
+    print(f"6. all {len(said)} sentences of a document in eight languages are "
+          f"in its output, {len(kept)} whole ones at half the budget")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--device", default="cpu")
@@ -281,6 +342,7 @@ def main():
         check_lines(tmp, args.device)
         check_batch_script(tmp)
         check_no_gpu(tmp)
+        check_languages(tmp, args.device)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("PASS")

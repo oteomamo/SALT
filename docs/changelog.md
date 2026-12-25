@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.106
+## 3.0.0 - 3.0.107
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -356,6 +356,8 @@ the details, and the 2.11 section below lists each step.
 - **3.0.106** `salt` runs on the CPU where there is no GPU and says so,
   instead of ending in an error. A device you name that the machine does
   not have is refused in a sentence.
+- **3.0.107** `salt --doc` keeps every sentence of a document in any
+  alphabet, and sentences in brackets or with a long link.
 
 ## 2.11.0 - 2.11.123
 

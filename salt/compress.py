@@ -31,7 +31,7 @@ Usage (installed as the `salt` console command, also runnable as
 Single-document mode: `--doc paper.pdf` (or .txt/.md) replaces --data,
 routing the file through the chat-grade PDF pipeline (salt.chat.pdfio:
 float re-joins, caption-grouped tables/algorithms, protected headings and
-equations, URL-keeping filter) before the same trie selection; `--query`
+equations, every sentence kept) before the same trie selection; `--query`
 biases it. The --data dataset path is untouched by this mode.
     salt --doc paper.pdf --query "average accuracy?" --output OUT.jsonl
 """
@@ -137,27 +137,6 @@ def build_parser():
     p.set_defaults(bge_prefix=True, extended_stopwords=True)
     p.add_argument("--verbose", action="store_true")
     return p
-
-
-def prep_doc_sentences(text, tokenizer, token_budget_pct):
-    """--doc counterpart of compressor.prep_prose_sentences: pre-segmented
-    chat-grade units (grouped tables/algorithms, re-joined floats) with the
-    structural keep-filter, instead of the eval clean+split+filter pass."""
-    from salt.chat.pdfio import is_protected_unit, split_document_sentences
-    from salt.engine.sentence_filter import filter_texts
-    from salt.engine.session_trie import _chunk_by_tokens
-
-    all_texts = []
-    for u in split_document_sentences(text):
-        u = " ".join(u.split())
-        if u:
-            all_texts.extend(_chunk_by_tokens(u, tokenizer))
-    sentences, *_ = filter_texts(all_texts, aggressive=True, remove_urls=True,
-                                 deduplicate=True, strip_urls=True,
-                                 lenient=True, keep=is_protected_unit)
-    orig_words = sum(len(s.split()) for s in all_texts)
-    word_budget = int(orig_words * token_budget_pct)
-    return sentences, all_texts, orig_words, word_budget
 
 
 def main(argv=None):
@@ -324,7 +303,8 @@ def main(argv=None):
         # --- Standard path: doc, prose or code sentence building ---
         if args.doc:
             sentences, all_texts, orig_words, word_budget = \
-                prep_doc_sentences(context, tokenizer, args.token_budget_pct)
+                compressor.prep_doc_sentences(context, tokenizer,
+                                              args.token_budget_pct)
         elif args.mode == "code":
             sentences, all_texts, orig_words, word_budget = \
                 dataset_modes.prep_code_sentences(context, args.token_budget_pct)
