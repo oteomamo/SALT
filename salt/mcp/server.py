@@ -50,10 +50,14 @@ TOOLS_CONTRACT = 1
 # here rather than left to whatever the registry happens to hold, so a
 # rename or a removal is a failure at startup instead of a silence a
 # client discovers in the field
-TOOL_NAMES = ("salt_compress", "roster_list", "salt_contract",
-              "salt_switches", "salt_delegate", "session_create",
-              "session_resume", "session_list", "session_add_turn",
-              "session_memory", "salt_ingest_document", "session_stats")
+TOOL_NAMES = ("salt_recall", "salt_compress", "roster_list",
+              "salt_contract", "salt_switches", "salt_delegate",
+              "session_create", "session_resume", "session_list",
+              "session_add_turn", "session_memory", "salt_ingest_document",
+              "session_stats")
+# what a server that keeps no conversations can offer
+NO_MEMORY = ("salt_compress", "roster_list", "salt_contract",
+             "salt_switches", "salt_delegate")
 DEFAULT_BUDGET_PCT = 0.20
 # every refusal a read-only server makes starts with this, so a client
 # can tell "this server will not" apart from "this call was wrong"
@@ -416,6 +420,13 @@ def read_ceiling(memory_cap):
         tokens_per_word=TOKENS_PER_WORD_SEED))
 
 
+def token_ceiling(memory_cap):
+    """--memory-cap for a reply that is counted in tokens."""
+    from salt.chat.cli import MEMORY_CAP_AUTO_TOKENS
+    return {"auto": MEMORY_CAP_AUTO_TOKENS, "off": None}.get(
+        memory_cap, memory_cap)
+
+
 def session_memory(engine, pool, conversation_id, query,
                    budget_pct=None, max_chars=DEFAULT_MAX_CHARS,
                    memory_cap="auto"):
@@ -670,6 +681,34 @@ def build_server(engine, pool=None, roster=None,
     for name in ("httpx", "httpcore"):
         logging.getLogger(name).setLevel(logging.WARNING)
 
+    def on_memory(work, *args):
+        """A tool that works on every conversation at once."""
+        def call():
+            from salt.mcp import memory
+            if server.library is None:
+                server.library = memory.Library(pool)
+            return getattr(memory, work)(engine, server.library, *args)
+        return guarded(call)
+
+    server.library = None
+
+    @server.tool(name="salt_recall",
+                 description="Look up what the user said, decided or asked to "
+                             "remember in any earlier chat. Searches every "
+                             "conversation at once, no id needed. Call it "
+                             "before answering a question about the user, "
+                             "their work, their people or plans. Without a "
+                             "question it gives an overview of what is known.",
+                 structured_output=False)
+    def salt_recall(
+            question: says(str, "The user's question, in full.") = "",
+            conversation_id: says(str, "Only to search one conversation, by "
+                                  "the id in brackets.") = "",
+            max_tokens: says(int, "The most the answer may take.") = 1500
+            ) -> str:
+        return on_memory("recall", question, conversation_id, max_tokens,
+                         token_ceiling(memory_cap))
+
     @server.tool(name="salt_compress",
                  description="Compress a text to a fraction of its words, "
                              "keeping what covers its themes and, when a "
@@ -761,10 +800,8 @@ def build_server(engine, pool=None, roster=None,
                        budget_pct=budget_pct, ingest=ingest,
                        max_chars=max_chars)
 
-    if pool is None:
-        # a server with no conversations offers the tools that need none
-        return stamped(server, TOOL_NAMES[:5])
-    pool.engine = engine
+    if pool is not None:
+        pool.engine = engine
 
     @server.tool(name="session_create",
                  description="Start a conversation whose memory this "
@@ -852,7 +889,10 @@ def build_server(engine, pool=None, roster=None,
     def session_stats(conversation_id: conversation) -> dict[str, Any]:
         return guarded(session_stats_payload, pool, conversation_id)
 
-    return stamped(server, TOOL_NAMES)
+    offered = TOOL_NAMES if pool is not None else NO_MEMORY
+    for name in set(TOOL_NAMES).difference(offered):
+        server.remove_tool(name)
+    return stamped(server, offered)
 
 
 def load_roster(path):

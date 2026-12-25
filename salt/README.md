@@ -25,7 +25,7 @@ page.
 | Floor and hold (the least and the most a turn reads) | `salt/chat/hold.py`, `salt/engine/session_trie.py` |
 | Chat REPL + model registry | `salt/chat/`, `salt/models/` |
 | Persistent serving (`saltServe`, serve client) | `salt/chat/serve.py`, `salt/chat/runner_serve.py` |
-| MCP server (`salt-mcp`) | `salt/mcp/server.py`, `salt/mcp/text.py`, `salt/mcp/pool.py`, `salt/mcp/agents.py` |
+| MCP server (`salt-mcp`) | `salt/mcp/server.py`, `salt/mcp/memory.py`, `salt/mcp/text.py`, `salt/mcp/pool.py`, `salt/mcp/agents.py` |
 | Agents (roster, personas, delegation, orchestrator, switch policy) | `salt/agents/` |
 | Multi-GPU placement (`--gpu` list) | `salt/chat/runner.py`, `salt/chat/serve.py` |
 | CLI entry points | `salt` (`salt/compress.py`), `eval.py`, `saltChat`, `saltServe`, `salt-mcp` |

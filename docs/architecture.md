@@ -278,14 +278,21 @@ holding a conversation, an editor or an agent runtime, had no way in.
 
 `salt-mcp` puts the memory behind the Model Context Protocol. A client
 starts it, speaks JSON-RPC over stdio, and discovers the tools at
-runtime: compress one text, or open a conversation and add turns to it,
-read what it remembers about a question, put a document into it, and
-ask what it holds. They are the same conversations the REPL keeps, in
-the same folder, so one started in an editor can be resumed at the
-prompt and the other way round. Both may hold one open at the same
-time. Rows are only ever added, so a program that finds the files newer
-than its own copy reads them again, and one that has rows of its own to
-save puts them after the rows already there.
+runtime. Some of them open one conversation, add turns to it, read what
+it remembers about a question and put a document into it. They are the
+same conversations the REPL keeps, in the same folder, so one started in
+an editor can be resumed at the prompt and the other way round. Both may
+hold one open at the same time. Rows are only ever added, so a program
+that finds the files newer than its own copy reads them again, and one
+that has rows of its own to save puts them after the rows already there.
+
+A chat has no conversation to name, so `salt_recall` needs none. It looks
+through every conversation at once. It ranks each line twice, by how
+close its vector is to the question and by the rare words its message
+shares with it, joins the two rankings by place, and fills its answer
+from the top, the best lines with the ones around them. The theme
+selection a memory block is built with is made to cover a conversation,
+and this one is made to find a sentence.
 
 The process is the design. The encoder is loaded once, on the first
 call that needs it, and stays resident, because a client that connects
@@ -630,7 +637,7 @@ Where each stage lives:
 | Floor and hold (the least and the most a turn reads) | `salt/chat/hold.py`, `salt/engine/session_trie.py` |
 | Chat REPL + model registry | `salt/chat/`, `salt/models/` |
 | Persistent serving (`saltServe`, serve client) | `salt/chat/serve.py`, `salt/chat/runner_serve.py` |
-| MCP server (`salt-mcp`) | `salt/mcp/server.py`, `salt/mcp/text.py`, `salt/mcp/pool.py`, `salt/mcp/agents.py` |
+| MCP server (`salt-mcp`) | `salt/mcp/server.py`, `salt/mcp/memory.py`, `salt/mcp/text.py`, `salt/mcp/pool.py`, `salt/mcp/agents.py` |
 | Agents (roster, personas, delegation, orchestrator, switch policy) | `salt/agents/` |
 | Multi-GPU placement (`--gpu` list) | `salt/chat/runner.py`, `salt/chat/serve.py` |
 | CLI entry points | `salt` (`salt/compress.py`), `eval.py`, `saltChat`, `saltServe`, `salt-mcp` |

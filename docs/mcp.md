@@ -108,7 +108,7 @@ document takes up to two gigabytes there, which are given back after it.
 | `--max-open-sessions` | how many conversations stay open at once (default: 8) |
 | `--max-ingest-chars` | longest text one call may carry (default: 400000) |
 | `--doc-root` | read documents by path only from under this folder (default: any PDF or text file the server can read) |
-| `--memory-cap` | ceiling on the block a memory read returns, in tokens counted at 1.6 a word (default: `auto`, which is 4096) |
+| `--memory-cap` | ceiling on what a memory read or a lookup returns, in tokens (default: `auto`, which is 4096) |
 | `--roster` | roster of helper models this server may delegate to |
 | `--read-only` | answer reads and refuse every write |
 
@@ -116,6 +116,7 @@ document takes up to two gigabytes there, which are given back after it.
 
 | Tool | What it does |
 |---|---|
+| `salt_recall` | look something up in every conversation at once |
 | `salt_compress` | compress one text to a fraction of its words |
 | `session_create` | start a conversation whose memory this server keeps |
 | `session_resume` | open one that already exists, with the memory it had |
@@ -131,9 +132,10 @@ document takes up to two gigabytes there, which are given back after it.
 
 Every argument carries its meaning in the tool list, so a client reads
 there what to send. One sent as `null` counts as left out. One that the
-tool does not have is ignored, and the reply names it in `warnings`, or
-in the reason when the call is refused. A tool without arguments says
-nothing about one, because some clients always send it something.
+tool does not have is ignored, and the reply names it, in `warnings`, at
+the end of a reply in plain text, or in the reason when the call is
+refused. A tool without arguments says nothing about one, because some
+clients always send it something.
 
 `salt_contract` answers the question a client asks first: which surface
 am I talking to. It returns the contract number, the SALT version, and
@@ -148,7 +150,41 @@ that reads a `1` knows every tool it learned still means what it meant.
 The version in the handshake is the SALT version, so a client log
 records which build it spoke to.
 
-### salt_compress
+## One memory for every chat
+
+One tool works on every conversation in the sessions folder at once, so a
+client never has to name one. It answers in plain text, for the model to
+read.
+
+### salt_recall
+
+| Argument | Meaning |
+|---|---|
+| `question` | what to look up, as a whole question. Left out, the answer is an overview |
+| `conversation_id` | only to search one conversation |
+| `max_tokens` | the most the answer may take, `1500` by default. A clear answer takes less |
+
+A lookup reads every conversation in the folder: what was said in saltChat
+and through other clients, and the files that were put into them. A line is found by its meaning and by the words it shares with the
+question, so a name or a part number alone is enough. It comes back with
+who said it, which conversation it is from and the day, so that of two
+lines that disagree the later one holds. The best ones come with the lines
+around them. Lookups work best in English. In a language that the built-in
+encoder does not know, such as Thai, they find little.
+
+A question that names a time, such as "what did we talk about last week",
+is answered from that time. "What do I have on January 10" looks for what
+was said about that day. Without a question, or with one like "what do you
+know about me", the answer is an overview: what you said about yourself,
+and what each conversation was about. When nothing in memory is
+clearly about the question, the answer says so and holds only the closest
+lines.
+
+A lookup changes nothing. To give a client a memory of its own, apart from
+your saltChat conversations, start its server with another
+`--sessions-dir`.
+
+## salt_compress
 
 | Argument | Meaning |
 |---|---|
@@ -170,7 +206,8 @@ and selected with the defaults of the `salt` command. Headings, table
 rows and short lines such as "Door code: 4471" stay, and so does what
 stands between `<` and `>`. Only a web page loses its tags, and a text
 with five or more closing tags is read as one. A link comes back as
-`<url>`, and a picture written into the text as `<data>`.
+`<url>`, and a picture written into the text as `<data>`. In the answer to
+a question about a file a link stays as it is.
 
 A budget too small for any whole sentence is raised to one, so a short
 text comes back as its best sentence. The `word_budget` of the reply is
@@ -239,6 +276,10 @@ A read is a turn. The selection is committed the way a chat turn
 commits it, so what the conversation has already surfaced shapes what
 the next read surfaces. Anything submitted but not yet encoded is
 finished first, so a turn added a moment earlier is never missed.
+
+For one question about a long conversation, `salt_recall` with its
+`conversation_id` is the shorter way. It answers within `max_tokens` and
+changes nothing.
 
 Open sessions are held warm, up to `--max-open-sessions` of them. Past
 that the one used longest ago is closed, and closing writes it first,
@@ -410,7 +451,7 @@ last kind with its type named, never as a traceback.
 ## A server that only reads
 
 `--read-only` starts a server that answers questions about
-conversations and changes none of them. Reads all work:
+conversations and changes none of them. Reads all work: `salt_recall`,
 `salt_compress`, `session_list`, `session_resume`, `session_stats`,
 `session_memory`, `roster_list` and `salt_delegate` itself. Writes
 refuse: `session_create`, `session_add_turn`, `salt_ingest_document`
@@ -462,5 +503,6 @@ and is compressed with everything else, the way `salt@` works at the
 prompt, rather than riding whole in every prompt like `attach@`. The
 searches a saltChat turn narrows itself to, the attached files a
 question is about and the time it names, are the REPL's own reading of
-the user's line and do not apply here: a conversation's memory is
-selected from everything it holds.
+the user's line and do not apply to `session_memory`: a conversation's
+memory is selected from everything it holds. `salt_recall` does read the
+time a question names.

@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.94
+## 3.0.0 - 3.0.96
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -327,6 +327,9 @@ the details, and the 2.11 section below lists each step.
 - **3.0.94** Once the encoder is on this machine, SALT starts without
   asking the network about it. On a network that lets nothing through,
   every start ended in an error after minutes.
+- **3.0.96** `salt_recall` is a new tool of `salt-mcp`. One question
+  searches every conversation on disk and comes back with the lines that
+  answer it, their day and their conversation.
 
 ## 2.11.0 - 2.11.123
 

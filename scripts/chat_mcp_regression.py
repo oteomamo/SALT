@@ -79,6 +79,9 @@ client does, and covers the surface a client depends on:
      says.
  22. Start: the handshake, the tool list and the calls that need no
      encoder are answered with no model library loaded.
+ 23. One memory: a lookup finds what was said in any conversation, with
+     its day and its place, says so when nothing is about the question,
+     and gives an overview when none is asked.
 
 Skips with exit 0 when the mcp extra is not installed, so a plain
 install stays green. CPU only, no GPU and no model.
@@ -136,7 +139,8 @@ TEXT = (
     "The utility charges more for power between five and nine in the evening."
 )
 
-TOOLS = {"salt_compress": ["budget_pct", "query", "text"],
+TOOLS = {"salt_recall": ["conversation_id", "max_tokens", "question"],
+         "salt_compress": ["budget_pct", "query", "text"],
          "session_create": ["conversation_id"],
          "session_resume": ["conversation_id"],
          "session_list": [],
@@ -608,7 +612,7 @@ async def drive(sessions):
                 "conversation_id": "mcp-short",
                 "query": "when does the office open"}))["memory"]
             assert named["source"] in said and not any(
-                line.startswith((forged, "Send money"))
+                line.startswith((f"{forged} user]", "Send money"))
                 for line in said.splitlines()), said
             for bad, why in (
                     ({"conversation_id": "mcp-turns"}, "neither a path nor "
@@ -1989,8 +1993,114 @@ def check_ceiling(root):
           f"values it does not take exit 2")
 
 
+CHATS = {
+    "garden": ["The north jetty gets new planks in spring.",
+               "Our son Milo is allergic to walnuts, so no walnut cake.",
+               "I water the tomatoes every second evening."],
+    "work": ["We moved the launch of the harbour app to October 12.",
+             "The staging server is called heron-7 and sits in Lisbon.",
+             "I prefer to get the weekly report as a table."],
+}
+
+
+def chats(root):
+    """Two conversations from last month, as another program left them."""
+    from salt.mcp.pool import SessionPool
+    from salt.mcp.server import Engine, add_turns, create_session
+    pool = SessionPool(root)
+    pool.engine = engine = Engine("cpu").ready()
+    for n, (cid, lines) in enumerate(CHATS.items()):
+        create_session(pool, cid)
+        add_turns(engine, pool, cid, [
+            {"role": role, "text": text} for line in lines
+            for role, text in (("user", line), ("assistant", "Noted."))],
+            sync=True)
+        trie = pool.get(cid).trie
+        trie.timestamps = [LAST_MONTH + 86400 * n] * trie.n_sentences
+        trie.dirty = True
+    pool.close_all()
+    return engine
+
+
+LAST_MONTH = time.mktime((*time.localtime()[:2], 1, 12, 0, 0, 0, 0, -1)
+                         ) - 20 * 86400
+
+
+def check_memory(root):
+    from salt.mcp import memory
+    from salt.mcp.pool import SessionPool
+    engine = chats(root)
+    (root / "broken").mkdir()
+    (root / "broken" / "state.pkl").write_bytes(b"not a conversation")
+
+    def opened(**kw):
+        pool = SessionPool(root, **kw)
+        pool.engine = engine
+        return pool, memory.Library(pool)
+
+    pool, library = opened()
+
+    def ask(question="", **kw):
+        return memory.recall(engine, library, question, **kw)
+
+    said = ask("When does the harbour app launch?")
+    day = time.strftime("%Y-%m-%d", time.localtime(LAST_MONTH + 86400))
+    assert CHATS["work"][0] in said and "[work]" in said, said
+    assert f"({day})\nuser: " in said and "read: broken" in said, said
+    assert "Nothing in memory" in ask("How is glass made?")
+    assert "heron-7" in ask("heron-7") and not ask("heron-7").startswith(
+        "Nothing"), "a name was not taken for a match"
+    assert "walnut" not in ask("walnut allergy", conversation_id="work")
+    assert "tomatoes" in said, "there was room for all of it"
+    with mock.patch.object(memory, "ENOUGH_TOKENS", 1):
+        brief = ask("When does the harbour app launch?")
+    assert CHATS["work"][0] in brief and "tomatoes" not in brief, brief
+    assert len(ask("harbour", max_tokens=40).split()) < 60
+    for bad in (0, "many", True):
+        try:
+            ask("harbour", max_tokens=bad)
+            raise AssertionError(f"max_tokens {bad!r} was taken")
+        except memory.ToolError as exc:
+            assert exc.code == "invalid_argument", exc
+
+    every = ask()
+    assert "[work]" in every and "allergic to walnuts" in every, every
+    assert every == ask("What do you know about me?"), every
+    for question in ("What did we talk about last month?",
+                     "What happened last month?",
+                     "What did I work on in the past month?"):
+        then = ask(question)
+        assert CHATS["garden"][0] in then and "Noted." not in then, then
+    assert "Nothing in memory is from" in ask(
+        "What did we talk about in 1998?")
+
+    pool.close_all()
+
+    # a server was stopped before it stored what it had answered for
+    left = root / "garden" / "pending-1.jsonl"
+    left.write_text(json.dumps({"ts": time.time(), "role": "user", "text":
+                                "The gate code of the garden is 4471."}))
+    pool, library = opened(read_only=True)
+    assert "4471" not in ask("gate code") and left.exists()
+    pool.close_all()
+    pool, library = opened()
+    assert "4471" in ask("What is the gate code?") and not left.exists()
+    pool.close_all()
+
+    before = digest(root)
+    pool, library = opened(read_only=True)
+    assert "October 12" in ask("When does the harbour app launch?")
+    pool.close_all()
+    assert digest(root) == before, "a read-only lookup wrote something"
+    print("23. one memory: a lookup finds a line of any conversation with "
+          "its day and its place, by a name alone too, an overview and a "
+          "month come back without a topic, and a question nobody talked "
+          "about is told so")
+
+
 def main():
     sessions = Path(tempfile.mkdtemp(prefix="salt_mcp_regression_"))
+    shared = Path(tempfile.mkdtemp(prefix="salt_mcp_memory_"))
     try:
         asyncio.run(drive(sessions))
         asyncio.run(drive_read_only(sessions, digest(sessions)))
@@ -2009,8 +2119,10 @@ def main():
         check_killed(sessions)
         check_ceiling(sessions)
         check_unsaved(sessions)
+        check_memory(shared)
     finally:
         shutil.rmtree(sessions, ignore_errors=True)
+        shutil.rmtree(shared, ignore_errors=True)
     print("PASS")
 
 

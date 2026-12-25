@@ -93,7 +93,9 @@ def guarded(fn, *args, **kwargs):
     try:
         with alone():
             out = fn(*args, **kwargs)
-        if MISNAMED.get():
+        if MISNAMED.get() and isinstance(out, str):
+            out += "\n\n" + MISNAMED.get()
+        elif MISNAMED.get():
             out["warnings"] = [*out.get("warnings", []), MISNAMED.get()]
         return out
     except ToolError as exc:
@@ -141,3 +143,12 @@ def need_budget(value, default=None):
                         f"budget_pct must be over 0 and at most 1, got "
                         f"{value!r}")
     return budget
+
+
+def need_tokens(value):
+    """How long an answer may get, in tokens."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ToolError("invalid_argument",
+                        f"max_tokens must be a whole number over 0, got "
+                        f"{value!r}")
+    return value
