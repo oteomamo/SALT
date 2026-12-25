@@ -76,6 +76,7 @@ class VLLMServeChatRunner:
             print(f"Context window: {self.max_input_len} tokens")
         self.last_prompt_tokens = None
         self.last_engine_stats = None
+        self.response = None
 
     def no_answer(self, exc):
         """One line on a server that cannot be reached and how to start one."""
@@ -167,6 +168,7 @@ class VLLMServeChatRunner:
                                   timeout=(5, self.read_timeout))
         except requests.ConnectionError as exc:
             raise type(exc)(self.no_answer(exc)) from exc
+        self.response = resp
         try:
             if resp.status_code != 200:
                 detail = resp.text[:300]
@@ -216,6 +218,14 @@ class VLLMServeChatRunner:
                 details = usage.get("prompt_tokens_details") or {}
                 stats["apc_cached_tokens"] = details.get("cached_tokens")
             self.last_engine_stats = stats
+
+    def sever(self):
+        """End the reply another thread is reading, which would otherwise
+        wait there until the server says something."""
+        try:
+            self.response.raw.shutdown()
+        except Exception:
+            pass  # no reply is open, or this urllib3 has no shutdown yet
 
     def unload(self):
         """The server keeps the model and its cache; only the client lets go."""

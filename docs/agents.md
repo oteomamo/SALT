@@ -245,10 +245,11 @@ the whole of it on the working, and what comes back never reaches the
 answer.
 
 An entry that names no `max_tokens` at all is sized from the window the
-endpoint is actually serving, up to a quarter of it. That is the same
-allowance a planning call gets, and it is used rather than the reply
-length the model was registered with, which is a length for a chat reply
-to a person and not for a model that has two things to write.
+endpoint is actually serving. A helper's answer may take a quarter of
+it, and so may the answer of a persona on the chat model. A plan gets
+2048 tokens of that at most. The reply length the model was registered
+with is not used here, because it is a length for a chat reply to a
+person and not for a model that has two things to write.
 
 ## Attach or spawn
 
@@ -508,15 +509,15 @@ Three calls, in that order. The chat model is shown what an ordinary
 turn shows it, the latest messages, the files attached in full and this
 conversation's memory with the question under it, and answers with
 either the answer itself or a list of pieces and the helper each piece
-goes to. Each piece then goes to its helper, one at a time, with the
-conversation's memory selected for that piece alone, so a helper never
-sees the plan or the other pieces and every task has to stand on its
-own. What comes back goes to the chat model once more, with the same
-messages, files and memory around it and the original question under it,
-and what it writes is the reply. When a call has too little room for all
-of it, the memory block is cut to whole sections first, and after it the
-oldest of the messages stay out. A file with no room is left out too,
-and a note on the screen names it.
+goes to. Each piece then goes to its helper with the conversation's
+memory selected for that piece alone, so a helper never sees the plan or
+the other pieces and every task has to stand on its own. What comes back
+goes to the chat model once more, with the same messages, files and
+memory around it and the original question under it, and what it writes
+is the reply. When a call has too little room for all of it, the memory
+block is cut to whole sections first, and after it the oldest of the
+messages stay out. A file with no room is left out too, and a note on
+the screen names it.
 
 The turn is an ordinary turn. The same memory is selected for it, the
 same pair enters the verbatim tail, the same record is kept, and the
@@ -525,11 +526,10 @@ only if the session was launched with `--offload-ingest`, exactly as
 with `/offload`.
 
 A piece that does not come back is shown as a gap rather than left out.
-A helper the roster does not name, one that is down, one that goes
-quiet partway through and one a limit stopped before its turn each come
-back as a result with a reason on it, and the write-up is told about
-all of them, so it can say what is missing instead of writing as though
-nothing were.
+A helper the roster does not name, one that is down, one that does not
+finish and one a limit stopped before its turn each come back as a
+result with a reason on it, and the write-up is told about all of them,
+so it can say what is missing instead of writing as though nothing were.
 
 A helper's words are quoted line by line on their way into that last
 call, and the instructions say plainly that quoted text is material to
@@ -568,7 +568,8 @@ instead, which is a fact about how it is reached rather than a guess.
 
 Pieces bound for different helpers go out together and the round waits
 for all of them. Two pieces for the same helper still go in turn, since
-that helper takes one call at a time either way.
+that helper takes one call at a time either way, and so does a whole
+plan that hands a piece to a persona on the chat model.
 
 The order never changes. Results come back in the order the plan put
 them however they arrived, so a round that fanned out and one that did
@@ -576,6 +577,11 @@ not are the same round to everything downstream. The session's own
 thread selects every piece's memory, hands out every id and files
 everything afterwards. The threads do HTTP and nothing else, and none of
 them touches the conversation.
+
+Ctrl-C ends the whole planned turn, not only the piece being waited for.
+The calls still open are cut off, no model is asked for anything more,
+and the prompt is back within about a second, even when a helper has not
+said a word yet.
 
 ### Planning every turn
 
@@ -727,12 +733,13 @@ never an answer however long it is allowed to run.
 
 `--agent-max-delegations` sets how many pieces one turn may hand out,
 four by default. `--agent-max-wall` sets how long it may spend doing it,
-ten minutes by default. Either limit stops the round rather than the
-piece that crossed it, so what has already been answered is kept and the
-rest report themselves as not attempted. With pieces running together
-the wall limit is the wait itself: whatever is still going when it
-expires is told to stop, keeps what arrived and comes back as a timeout,
-and the worker is left usable.
+ten minutes by default. When a limit is reached, what has already been
+answered is kept and the pieces that have not begun report themselves as
+not attempted. The time limit also ends every piece that is still going,
+whether it runs by itself or beside others, even when its worker has not
+said a word yet. It keeps what arrived and comes back as a timeout, and
+the worker is left usable. A piece on the chat model itself ends with
+the next word it writes.
 
 `--offload-ingest-cap` bounds what one helper's answer may add to memory
 when `--offload-ingest` is on, 2000 characters by default and 0 for all

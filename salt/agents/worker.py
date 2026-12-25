@@ -287,6 +287,9 @@ class WorkerHandle:
         self.url = entry.server_url
         self.log_path = None
         self.record_path = None
+        # whether this session ended the call in flight, which then says
+        # nothing about the worker
+        self.severed = False
         self._lock = threading.Lock()
 
     @property
@@ -638,6 +641,21 @@ class WorkerHandle:
                 self.state = (PROBED if self.probe_result.state == PROBED
                               else DECLARED)
 
+    def sever(self):
+        """End the call in flight from another thread. The read it waits
+        in returns, and the server sees that nobody wants the rest."""
+        self.severed = True
+        sever = getattr(self.runner, "sever", None)
+        if sever is not None:
+            sever()
+
+    def let_go(self):
+        """Leave a severed call behind when it still does not end, which
+        is a server that has not begun to answer. The next call opens a
+        client and takes a lock of its own."""
+        self._lock, self.runner = threading.Lock(), None
+        self.close()
+
     def _note_failure(self, reason):
         """Record a failed call. Two in a row and the worker is DEAD:
         one can be anything, a second says stop sending work there until
@@ -704,7 +722,9 @@ class WorkerHandle:
                 f"worker {self.name!r} was called from "
                 f"{threading.current_thread().name!r}, and a delegation "
                 f"runs on the session's own thread")
-        with self._lock:
+        lock = self._lock
+        with lock:
+            self.severed = False
             runner = self._open()
             prior_timeout = getattr(runner, "read_timeout", None)
             if read_timeout_s is not None:
@@ -718,9 +738,14 @@ class WorkerHandle:
                     yield first
                     for piece in stream:
                         yield piece
+                if self.severed:
+                    raise WorkerError(f"the call to worker {self.name!r} "
+                                      f"was ended before its reply was")
                 self.failures = 0
                 self.last_error = ""
             except Exception as exc:
+                if self.severed or lock is not self._lock:
+                    raise
                 if is_read_timeout(exc):
                     # the server is alive, this reply is not coming. The
                     # finally below severs it, which frees the worker to
@@ -752,7 +777,7 @@ class WorkerHandle:
                         "apc_cached_tokens")
                 self.calls += 1
                 self.busy_s += time.monotonic() - t0
-                if self.state == BUSY:
+                if self.state == BUSY and lock is self._lock:
                     self.state = READY
 
     def _open(self, note=True):

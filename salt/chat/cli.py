@@ -1765,6 +1765,8 @@ class AgentRound:
                 switches=turn_switch_values(state))
             file_round(state, self.results)
             self.take_another(state, endpoint, started)
+            if any(r.status == "aborted" for r in self.results):
+                raise KeyboardInterrupt  # it ends the turn, not one piece
             if not orchestrator.usable(self.results):
                 # nothing came back, so there is nothing to write up. The
                 # turn is answered the way it would have been if nobody

@@ -2388,14 +2388,14 @@ def check_delegation_budgets(tmp, tok, mdl):
                            server_url="http://127.0.0.1:1", model=None,
                            max_tokens=128)
     small = _WindowRunner(tok, 400)
-    assert D.window_max_tokens(small) == 200, (
-        "the window backstop is not half the window")
+    assert D.window_max_tokens(small) == 100, (
+        "the window backstop is not a quarter of the window")
     assert D.window_max_tokens(_WindowRunner(tok, None)) is None, (
         "an unknown window invented a cap")
     req = D.DelegationRequest(task="t", target="w")
     assert D.call_overrides(entry, req) == {}, (
         "a call with nothing to say about length said something")
-    assert D.call_overrides(entry, req, small)["max_new_tokens"] == 200, (
+    assert D.call_overrides(entry, req, small)["max_new_tokens"] == 100, (
         "the worker's window did not act as the backstop")
     assert D.call_overrides(capped, req, small)["max_new_tokens"] == 128, (
         "the window overrode the roster entry")
@@ -2785,14 +2785,16 @@ def functions_containing(path, needle):
 
 
 def check_delegation_identity(tmp, tok, mdl):
-    # the barrier story, as source facts rather than as a comment: the
-    # agent layer runs no thread of its own, one function reads the trie
-    # and it is the one that drains first, and one function sends
+    # the barrier story, as source facts rather than as a comment: one
+    # function starts threads and nothing waits for them on the way out,
+    # one function reads the trie and it is the one that drains first,
+    # and one function sends
     agents = REPO / "salt" / "agents"
-    for mod in sorted(agents.glob("*.py")):
-        assert "Thread(" not in mod.read_text(encoding="utf-8"), (
-            f"{mod.name} starts a thread, so the delegation path is no "
-            f"longer the session's own thread")
+    threads = {(mod.name, name) for mod in agents.glob("*.py")
+               for needle in ("Thread(", "Executor(")
+               for name in functions_containing(mod, needle)}
+    assert threads == {("orchestrator.py", "hand_out")}, (
+        f"a thread is started outside a round's hand-out: {sorted(threads)}")
     touching = functions_containing(agents / "delegate.py", "state.trie")
     assert touching == {"build_context"}, (
         f"the trie is read outside build_context: {sorted(touching)}")
@@ -2860,8 +2862,8 @@ def check_delegation_identity(tmp, tok, mdl):
     assert (len(state.trie.texts) == len(state.trie.origins) ==
             len(state.trie.roles) == len(state.trie.embeddings)), (
         "the corpus and its parallel lists disagree after the drain")
-    print(f"26. delegation identity: the agent layer runs on the session's "
-          f"own thread and reads the trie in one place, a scripted run "
+    print(f"26. delegation identity: the agent layer starts threads in one "
+          f"place and reads the trie in one, a scripted run "
           f"with delegated answers "
           f"builds the same {inline.n_sentences} sentence memory inline and "
           f"on the ingest thread, and a delegation raised mid-encode waited "
@@ -3983,9 +3985,9 @@ def watched_delegate(scripted=None):
     from salt.agents import orchestrator as O
     sent, real = [], O.delegate
 
-    def fake(state, req, context=None):
+    def fake(state, req, **kw):
         sent.append(req)
-        return real(state, req, context) if scripted is None else scripted.pop(0)
+        return real(state, req, **kw) if scripted is None else scripted.pop(0)
 
     O.delegate = fake
     try:
@@ -4159,7 +4161,7 @@ def check_synthesis_call(tmp, tok, mdl):
     for wanted in ("PIECE 1 of 4", "PIECE 4 of 4", "task: check the inverter",
                    "helper: nope", "outcome: answered",
                    "outcome: was not attempted",
-                   "outcome: went quiet partway through",
+                   "outcome: did not finish",
                    "reason: 'nope' is not a worker here"):
         assert wanted in lines, f"the pieces do not say {wanted!r}:\n{block}"
     for line in hostile.splitlines():
@@ -5242,10 +5244,9 @@ def check_switch_agent(tmp, tok, mdl):
     # a decision belongs to the whole turn, pieces included: a round's
     # subtasks select under what that turn decided, not under what the
     # session was launched with
-    from salt.agents import delegate as DG
     from salt.agents import orchestrator as O
     seen = {}
-    real_build = DG.build_context
+    real_build = O.build_context
 
     def spy(state, req):
         seen[req.task] = req.switches
@@ -5263,14 +5264,14 @@ def check_switch_agent(tmp, tok, mdl):
                 state.last_overrides)
             assert state.turn_switches["per_source_themes"] is True, (
                 "the turn did not record what it selected under")
-            DG.build_context = spy
+            O.build_context = spy
             try:
                 with redirect_stdout(io.StringIO()):
                     O.execute(state, plan_of(("size the bank", "w")),
                               O.AgentLimits(),
                               switches=cli.turn_switch_values(state))
             finally:
-                DG.build_context = real_build
+                O.build_context = real_build
             assert seen["size the bank"]["per_source_themes"] is True, (
                 f"a piece of a decided turn selected under the session's "
                 f"own settings: {seen}")
@@ -5961,9 +5962,8 @@ def check_parallel_fanout(tmp, tok, mdl):
             with redirect_stdout(io.StringIO()):
                 cli.close_ingest(state)
 
-    # a program told to leave joins these threads first, so they are told
-    # to stop rather than waited for, and one whose helper has said nothing
-    # yet hears of it by the end of its server
+    # a program told to leave does not wait for these replies, whether a
+    # helper has begun its own or has said nothing yet
     with Stub(cards=CARDS, pieces=("a ",) * 60, delay=0.25) as slow, \
             Stub(cards=CARDS, pieces=("b ",) * 60, delay=0.25) as other:
         speaking = three_worker_roster((("w", slow.url), ("y", other.url)), tmp)
@@ -8391,8 +8391,8 @@ def check_roster_fit(tmp):
     seen = set()
     for raw in doc["models"]:
         # every entry has to carry max_tokens: without one, a call falls
-        # back on the endpoint's window_max_tokens and leaves half the
-        # window for the prompt
+        # back on the endpoint's window_max_tokens, a quarter of the
+        # window
         assert raw["max_tokens"], raw
         assert raw["role"] == "worker", raw
         spawn = raw["spawn"]
@@ -8808,7 +8808,7 @@ def check_chat_handle():
     # the delegation's overrides derive from the live entry: no roster
     # numbers, so the runner's own window is the backstop
     over = call_overrides(h.entry, DelegationRequest(task="t"), h.opened())
-    assert over["max_new_tokens"] == 2048, over
+    assert over["max_new_tokens"] == 1024, over
 
     # fan-out is refused, in both spellings a round could try
     try:
@@ -9346,8 +9346,9 @@ def check_retarget(tmp):
         return DelegationResult(id=9, target=req.target, task=req.task,
                                 status="ok", text="answered")
 
-    real = O.delegate
-    O.delegate = fake_delegate
+    real, select = O.delegate, O.build_context
+    O.delegate, O.build_context = fake_delegate, lambda state, req: None
+    st.delegation_seq = 0
     try:
         got = O.retarget(st, Sub("t", "w"), dead, limits, [dead], 0,
                          time.time())
@@ -9388,7 +9389,7 @@ def check_retarget(tmp):
         assert "re-run here after w" in results[0].error, results[0]
         assert results[1].ok, results[1]
     finally:
-        O.delegate = real
+        O.delegate, O.build_context = real, select
     print("84. re-targeting: a piece that went quiet, found its worker "
           "dead or could not connect at all is re-run once on different "
           "weights with the first attempt's fate written on the answer, "
@@ -10662,6 +10663,188 @@ def check_round_context(tmp, tok, mdl):
           "it, and each call is measured by the model that answers it")
 
 
+def check_silent_helper(tmp, tok, mdl):
+    """A round that was stopped goes on without a helper that says
+    nothing."""
+    from salt.agents import orchestrator as O
+    from salt.agents import protocol as P
+
+    pairs = (("size it", "w"), ("check it", "x"), ("write it", "x"))
+    plan_json = json.dumps(
+        {"version": P.SCHEMA, "action": "delegate",
+         "subtasks": [{"id": str(i), "task": task, "target": target}
+                      for i, (task, target) in enumerate(pairs, 1)]})
+
+    # a reply that stops in the middle can be cut off, and one whose
+    # server never even sent headers has to be left behind
+    for cid, silence in (
+            ("hush_words", {"pieces": ("word " * 200,), "stall": 25}),
+            ("hush_mute", {"mute": 25})):
+        with Stub(cards=CARDS, pieces=("done",)) as quick, \
+                Stub(cards=CARDS, **silence) as hush:
+            state = canned_state(
+                tmp, cid, tok, mdl, [plan_json, "The write-up."],
+                three_worker_roster((("w", quick.url), ("x", hush.url)), tmp))
+            handle = state.worker("x")
+            done, struck = threading.Event(), []
+
+            def strike():
+                while hush.posts < 2 and not done.wait(0.02):
+                    pass
+                if not done.wait(0.3):
+                    struck.append(time.monotonic())
+                    _thread.interrupt_main()
+
+            try:
+                with redirect_stdout(io.StringIO()):
+                    for name in ("w", "x"):
+                        assert state.worker(name).opened() is not None, name
+                before = set(threading.enumerate())
+                t0 = time.monotonic()
+                out = O.execute(state, plan_of(*pairs),
+                                O.AgentLimits(max_wall_s=1.5))
+                took = time.monotonic() - t0
+                assert [r.status for r in out] == ["ok", "timeout",
+                                                   "stopped"], out
+                assert all("time limit" in r.error for r in out[1:]), out
+                assert took < 5, (
+                    f"a limit of 1.5s waited {took:.1f}s for a silent helper")
+                assert hush.posts == 1, (
+                    "the piece queued behind it was sent after the stop")
+                assert handle.state != DEAD and handle.failures == 0, (
+                    "the round's own stop was held against the worker")
+
+                # Ctrl-C ends the turn: no other piece, no write-up and no
+                # answer of the chat model's own
+                state.runner.prompts.clear()
+                threading.Thread(target=strike, daemon=True).start()
+                shown = agent_line(state, "/agent compare the two banks")
+                took = time.monotonic() - struck[0]
+                assert took < 5, f"back at the prompt after {took:.1f}s"
+                assert "2. x: was interrupted" in shown, shown
+                assert shown.rstrip().endswith("[interrupted]"), shown
+                assert len(state.runner.prompts) == 1 and hush.posts == 2, (
+                    f"an interrupted turn went on: "
+                    f"{len(state.runner.prompts)} calls to the chat model, "
+                    f"{hush.posts} to the helper")
+                assert [r.status for r in state.last_round.results] == [
+                    "ok", "aborted", "stopped"], state.last_round.results
+                held = [t for t in threading.enumerate()
+                        if t not in before and not t.daemon]
+                assert not held, f"these keep the program from ending: {held}"
+
+                # and the helper takes the next task as if nothing was
+                hush.httpd.mute = hush.httpd.stall = 0.0
+                hush.httpd.pieces = ["here again"]
+                shown = offload_line(state, "@x are you there")
+                assert "here again" in shown and "[x] ok," in shown, shown
+            finally:
+                done.set()
+                with redirect_stdout(io.StringIO()):
+                    cli.close_ingest(state)
+
+    # a kill gets out as fast when the silent servers are not ours to stop
+    with Stub(cards=CARDS, mute=25) as one, Stub(cards=CARDS, mute=25) as two:
+        killed_round(O, tmp, "hush_kill", tok, mdl, three_worker_roster(
+            (("w", one.url), ("y", two.url)), tmp))
+    print("97. a silent helper: the time limit and Ctrl-C end a round within "
+          "a moment whether it stopped in the middle or never began, nothing "
+          "queued is sent afterwards, Ctrl-C ends the whole turn, no thread "
+          "holds the way out and the helper takes the next task")
+
+
+def check_lone_piece(tmp, tok, mdl):
+    """The time limit ends a piece that runs by itself too, whatever it
+    is doing and whoever it runs on."""
+    from salt.agents import orchestrator as O
+    from salt.agents import personas as PS
+
+    limits = O.AgentLimits(max_wall_s=1.5)
+    two = plan_of(("size it", "w"), ("check it", "w"))
+    with Stub(cards=CARDS) as one, Stub(cards=CARDS, mute=25) as other:
+        entries = (delegation_roster(one.url, tmp).entries
+                   + delegation_roster(other.url, tmp, name="x").entries)
+        state = replayed_state(tmp, "lone_piece", tok, mdl,
+                               roster=R.Roster(path="r", entries=entries))
+        handle = state.worker("w")
+
+        def strike(posts):
+            while one.posts < posts:
+                time.sleep(0.02)
+            _thread.interrupt_main()
+
+        def endless(messages, **over):
+            try:
+                for _ in range(2500):
+                    yield "word "
+                    time.sleep(0.01)
+            finally:
+                closed.append(time.monotonic())
+
+        # what is timed here is the call, not selecting its memory
+        select = D.build_context
+        O.build_context = D.build_context = (
+            lambda state, req: D.DelegationContext())
+        try:
+            with redirect_stdout(io.StringIO()):
+                for name in ("w", "x"):
+                    assert state.worker(name).opened() is not None, name
+            # one that keeps writing, one that went silent and one that
+            # never began to answer
+            for shape in ({"pieces": ["word " * 150] * 100, "delay": 0.25},
+                          {"pieces": ["word " * 200], "stall": 25},
+                          {"mute": 25}):
+                for key, value in {"delay": 0, "stall": 0, **shape}.items():
+                    setattr(one.httpd, key, value)
+                posts, t0 = one.posts, time.monotonic()
+                out = O.execute(state, two, limits)
+                took = time.monotonic() - t0
+                assert [r.status for r in out] == ["timeout", "stopped"], out
+                assert all("limit of" in r.error for r in out), out
+                assert took < 5, (
+                    f"a limit of 1.5s waited {took:.1f}s for one piece")
+                assert (one.posts, other.posts) == (posts + 1, 0), (
+                    "a piece was sent after the stop")
+                assert handle.state != DEAD and handle.failures == 0, (
+                    "the round's own stop was held against the worker")
+
+            threading.Thread(target=strike, args=(one.posts + 1,),
+                             daemon=True).start()
+            out = O.execute(state, two)
+            assert [r.status for r in out] == ["aborted", "stopped"], out
+
+            # a second try gets the time that is left, and no more
+            handle.ready().read_timeout = 0.3
+            t0 = time.monotonic()
+            out = O.execute(state, plan_of(("size it", "w")),
+                            O.AgentLimits(max_wall_s=2))
+            took = time.monotonic() - t0
+            assert other.posts == 1 and took < 5, (out, took)
+            assert "limit of 2s" in out[0].error, out[0]
+
+            # a persona keeps the session's own model on this thread, and
+            # what that wrote until the limit is kept
+            state.personas = PS.bind(PS.load_personas([str(PS.sample_dir())]),
+                                     state.roster)
+            state.runner.stream_chat, closed = endless, []
+            t0 = time.monotonic()
+            out = O.execute(state, plan_of(("size it", "explainer"),
+                                           ("check it", "coder")), limits)
+            assert [r.status for r in out] == ["timeout", "stopped"], out
+            assert "limit of 1.5s" in out[0].error and out[0].text, out[0]
+            assert len(closed) == 1 and closed[0] - t0 < 5, (
+                f"the chat model went on writing: {closed}")
+        finally:
+            O.build_context = D.build_context = select
+            with redirect_stdout(io.StringIO()):
+                cli.close_ingest(state)
+    print("102. a piece by itself: the time limit ends one that keeps "
+          "writing, one that went silent and one that never began, on a "
+          "worker and on the session's own model, the next piece is not "
+          "sent, Ctrl-C ends it as well and a second try gets the time "
+          "that is left")
+
+
 def local_tokenizer():
     """The encoder's tokenizer files on disk, so a stub worker opens its
     tokenizer the way a registered model does, without the network."""
@@ -10782,6 +10965,8 @@ def main():
         check_server_restart(tmp, tok_path)
         check_server_and_terminal(tmp, tok_path)
         check_round_context(tmp, tok, mdl)
+        check_silent_helper(tmp, tok, mdl)
+        check_lone_piece(tmp, tok, mdl)
         check_add_config(tmp)
         print("PASS")
     finally:

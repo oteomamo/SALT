@@ -33,8 +33,8 @@ threads do HTTP and nothing else.
 """
 
 import json
+import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -67,7 +67,7 @@ QUOTE = "> "
 # around it. Plain words rather than the status name: the model is being
 # told what happened, not shown this session's taxonomy
 OUTCOMES = {"ok": "answered",
-            "timeout": "went quiet partway through",
+            "timeout": "did not finish",
             "dead": "never answered",
             "aborted": "was interrupted",
             "error": "failed",
@@ -89,9 +89,10 @@ class OrchestratorError(Exception):
 class AgentLimits:
     """What one round of delegating is allowed to cost.
 
-    Three ceilings, each of which stops the round rather than the
-    subtask that crossed it: what has been answered already is worth
-    keeping, and the pieces that never ran say so in their own results.
+    Three ceilings, each of which stops the round: what has been
+    answered already is worth keeping, and the pieces that never ran say
+    so in their own results. The time limit ends a piece that is still
+    running too, whether it runs alone or beside others.
 
     Tokens are counted as what the helpers generated. A prompt is mostly
     context this session would have selected anyway, and counting it
@@ -551,19 +552,24 @@ def underlying(state, target):
     return target if persona is None else persona.worker
 
 
+def rides_chat(state, target):
+    """Whether a target runs on the session's own chat model. Only loaded
+    personas make `chat` mean that: without them a roster entry that
+    happens to carry the name is a worker."""
+    from salt.agents.personas import CHAT_WORKER
+    return (bool(getattr(state, "personas", None))
+            and underlying(state, target) == CHAT_WORKER)
+
+
 def spread(state, subtasks):
     """Whether this plan is worth running at once, judged by weights
     rather than by names. Two personas on one worker are two names for
     one queue, so threading them buys nothing, and any piece riding the
     session's own chat model runs on the session's thread, which puts
     the whole plan back in its simple order."""
-    from salt.agents.personas import CHAT_WORKER
-    where = {underlying(state, sub.target) for sub in subtasks}
-    # only loaded personas make `chat` mean the chat model; without
-    # them a roster entry that happens to carry the name is a worker
-    if (getattr(state, "personas", None) or {}) and CHAT_WORKER in where:
+    if any(rides_chat(state, sub.target) for sub in subtasks):
         return False
-    return len(where) > 1
+    return len({underlying(state, sub.target) for sub in subtasks}) > 1
 
 
 # the two ways a piece fails that say nothing about the piece: the
@@ -618,7 +624,7 @@ def retarget(state, subtask, failed, limits, results, spent, started,
         return None
     request = replace(subtask_request(state, subtask, entry, switches),
                       target=name)
-    second = delegate(state, request)
+    second = hand_over(state, request, RoundStop(started, limits.max_wall_s))
     note = (f"re-run here after {failed.target} "
             f"{OUTCOMES.get(failed.status, failed.status)}")
     if failed.error:
@@ -654,10 +660,11 @@ def execute(state, directive, limits=None, on_result=None, parallel=None,
 
 
 def execute_in_turn(state, subtasks, limits, on_result=None, switches=None):
-    """One at a time, on this thread, because the trie is read on it:
-    every subtask's context is selected, sent and answered before the
-    next one is looked at."""
+    """One at a time: every subtask's context is selected, sent and
+    answered before the next one is looked at, and the time limit ends
+    the one that is running."""
     results, spent, started = [], 0, time.time()
+    stop = RoundStop(started, limits.max_wall_s)
     for subtask in subtasks:
         reason = stop_reason(limits, results, spent, started)
         if reason:
@@ -668,8 +675,9 @@ def execute_in_turn(state, subtasks, limits, on_result=None, switches=None):
             except RosterError as exc:
                 result = not_run(subtask, REFUSED, str(exc))
             else:
-                result = delegate(state, subtask_request(state, subtask,
-                                                         entry, switches))
+                result = hand_over(state, subtask_request(state, subtask,
+                                                          entry, switches),
+                                   stop)
                 spent += delegated_tokens(result)
                 second = retarget(state, subtask, result, limits, results,
                                   spent, started, switches)
@@ -680,6 +688,89 @@ def execute_in_turn(state, subtasks, limits, on_result=None, switches=None):
         if on_result is not None:
             on_result(result)
     return results
+
+
+# how long a round that was stopped waits for its workers to end their
+# calls before it goes on without them
+LET_GO_S = 1.0
+
+
+def hand_out(state, jobs, stop, meter):
+    """Every worker's pieces on a thread of its own, one after the other,
+    and what became of each by its place in the plan.
+
+    This thread waits for as long as the round goes on. Once it is
+    stopped, the calls still open are severed, and a worker that does
+    not end even then is left behind a moment later: its piece reports
+    why the round stopped, and the thread that waits for it is a daemon,
+    which holds neither the prompt nor the way out of the program.
+    """
+    lanes, begun, back = {}, {}, {}
+    for job in jobs:
+        lanes.setdefault(underlying(state, job[1].target), []).append(job)
+
+    def lane(work):
+        for index, request, context, seq in work:
+            try:
+                if stop.is_set():
+                    back[index] = not_run(request, STOPPED, stop.why)
+                    continue
+                begun[index] = time.time()
+                back[index] = delegate(state, request, context=context,
+                                       seq=seq, off_thread=True, stop=stop,
+                                       meter=meter)
+            except Exception as exc:
+                back[index] = not_run(request, "error",
+                                      f"{type(exc).__name__}: {exc}")
+
+    def owed():
+        return {name: late for name, work in lanes.items()
+                if (late := [job for job in work if job[0] not in back])}
+
+    def leave():
+        for name, late in owed().items():
+            state.worker(name).let_go()
+            for index, request, context, seq in late:
+                cut = not_run(request, STOPPED, stop.why)
+                back[index] = cut if index not in begun else replace(
+                    cut, id=seq, status=stop.status, context=context,
+                    t_start=begun[index])
+
+    until = None
+    try:
+        for work in lanes.values():
+            threading.Thread(target=lane, args=(work,), daemon=True).start()
+        while owed():
+            try:
+                while late := owed():
+                    if stop.is_set():
+                        until = until or time.monotonic() + LET_GO_S
+                        if time.monotonic() >= until:
+                            leave()
+                            break
+                        for name in late:
+                            state.worker(name).sever()
+                    time.sleep(0.05)
+            except KeyboardInterrupt:
+                stop.set("the round was interrupted", status="aborted")
+    except BaseException:
+        stop.set("the session ended", status="aborted")
+        leave()
+        raise
+    return dict(back)
+
+
+def hand_over(state, request, stop):
+    """One piece, sent and waited for by itself. A worker is called the
+    way several are, so the clock ends a call that has gone silent too.
+    The session's own chat model answers on this thread, where the clock
+    is looked at between two bits of its reply."""
+    if rides_chat(state, request.target):
+        return delegate(state, request, stop=stop)
+    context = build_context(state, request)
+    state.delegation_seq += 1
+    job = (0, request, context, state.delegation_seq)
+    return hand_out(state, [job], stop, None)[0]
 
 
 def execute_together(state, subtasks, limits, on_result=None, switches=None):
@@ -696,14 +787,13 @@ def execute_together(state, subtasks, limits, on_result=None, switches=None):
     everything downstream, which is what lets the caps, the write-up and
     the trace stay one implementation.
 
-    The wall limit is the join here rather than a question asked between
-    pieces, and the token budget is a meter the calls feed as they
-    stream. Either one running out raises the same stop flag: what is
-    still in flight severs at its next piece, keeps whatever arrived and
-    comes back as a timeout with the reason on it. A turn that arrives
-    here with nothing left - a second round after a first that spent the
-    allowance - hands out no work at all, exactly as the one-at-a-time
-    path would.
+    The wall limit and the token budget raise the same stop flag, the
+    one by the clock and the other by a meter the calls feed as they
+    stream. What is still in flight then is severed, keeps whatever
+    arrived and comes back as a timeout with the reason on it. A turn
+    that arrives here with nothing left - a second round after a first
+    that spent the allowance - hands out no work at all, exactly as the
+    one-at-a-time path would.
 
     Ctrl-C raises that flag too instead of escaping: the pieces come
     back as aborted with what they had, the same record a one-at-a-time
@@ -742,44 +832,10 @@ def execute_together(state, subtasks, limits, on_result=None, switches=None):
         state.delegation_seq += 1
         jobs.append((index, request, context, state.delegation_seq))
     if jobs:
-        stop = RoundStop()
+        stop = RoundStop(started, limits.max_wall_s)
         meter = TokenMeter(limits.max_total_delegated_tokens, stop)
-        with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
-            futures = {
-                pool.submit(delegate, state, request, context=context,
-                            seq=seq, off_thread=True, stop=stop,
-                            meter=meter): index
-                for index, request, context, seq in jobs}
-            try:
-                left = limits.max_wall_s - (time.time() - started)
-                _, running = wait(futures, timeout=max(0.0, left))
-                if running:
-                    stop.set(f"the round's time limit of "
-                             f"{limits.max_wall_s:g}s ended this call "
-                             f"before the worker finished")
-            except KeyboardInterrupt:
-                stop.set("the round was interrupted", status="aborted")
-            except BaseException:
-                # the program is ending: the pool joins its threads first,
-                # and one that waits for a silent worker is freed by the
-                # end of its server
-                stop.set("the session ended", status="aborted")
-                for handle in state.worker_handles():
-                    if not handle.entry.attach:
-                        handle.stop()
-                raise
-            # bounded however it is reached: every call sees the flag at
-            # its next piece, and a worker sending nothing gives up at
-            # its own read timeout. A second Ctrl-C lands here and must
-            # not escape mid-join, or the round loses its results
-            while True:
-                try:
-                    wait(futures)
-                    break
-                except KeyboardInterrupt:
-                    stop.set("the round was interrupted", status="aborted")
-            for future, index in futures.items():
-                results[index] = future.result()
+        for index, result in hand_out(state, jobs, stop, meter).items():
+            results[index] = result
         # the join is over and the round is sequential again, so a piece
         # whose worker went quiet or died gets its one re-run here, on
         # the session's thread - which is also why even a persona riding

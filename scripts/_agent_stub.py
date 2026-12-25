@@ -253,6 +253,8 @@ class _StubHandler(BaseHTTPRequestHandler):
             if self.server.last_payload.get("stream") is False:
                 self._completion(pieces)
                 return
+            if self.server.mute:
+                time.sleep(self.server.mute)
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
@@ -297,13 +299,16 @@ class Stub:
     Each schema spelling is honored, ignored or refused. `guided` and
     `structured` set guided_json and structured_outputs (True ignores,
     False refuses, or a mode by name) and `spellings` sets any of them.
+
+    `mute` seconds pass before a stream is answered at all, headers
+    included, and `stall` seconds once its pieces are out.
     """
 
     def __init__(self, cards=(), pieces=("he", "llo"), delay=0.0,
                  status=200, raw=None, port=0, stall=0.0, drop=False,
                  serving=True, post_status=200, usage=False, guided=True,
                  canned=None, unknown_model=False, structured=False,
-                 spellings=None, logprobs=None):
+                 spellings=None, logprobs=None, mute=0.0):
         modes = dict.fromkeys(SPELLINGS, IGNORE)
         modes.update(guided_json=_mode(guided),
                      structured_outputs=_mode(structured))
@@ -315,7 +320,7 @@ class Stub:
                         status=status, raw=raw, stall=stall, drop=drop,
                         post_status=post_status, usage=usage, modes=modes,
                         canned=canned, unknown_model=unknown_model,
-                        logprobs=logprobs)
+                        logprobs=logprobs, mute=mute)
         self.port = port
         self.httpd = None
         self.aborted = threading.Event()

@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.153
+## 3.0.0 - 3.0.154
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -499,6 +499,11 @@ the details, and the 2.11 section below lists each step.
   from the files alone, and --no-tail-exclude brings the old block back.
   A question that names a day, a week or a month is told today's date
   all the same.
+- **3.0.154** Ctrl-C and the time limit of a planned turn now work while
+  a helper is silent, and `--agent-max-wall` also ends a piece that runs
+  by itself. The prompt is back within about a second instead of after
+  up to five minutes. An answer nobody capped may use a quarter of the
+  model's window instead of half.
 
 ## 2.11.0 - 2.11.123
 

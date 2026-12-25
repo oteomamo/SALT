@@ -211,11 +211,10 @@ def build_messages(context, req):
 
 def window_max_tokens(runner):
     """A reply cap taken from the worker's own window, for a roster entry
-    that names none. input_budget_for never lets reply headroom exceed
-    half the window, so half is the most the window can be asked for
-    without squeezing the prompt out of it."""
+    that names none: a quarter of it, which leaves the rest to the
+    prompt."""
     limit = getattr(runner, "max_input_len", None)
-    return int(limit) // 2 if limit else None
+    return int(limit) // 4 if limit else None
 
 
 def call_overrides(entry, req, runner=None):
@@ -365,8 +364,10 @@ def delegate(state, req, context=None, seq=None, off_thread=False,
     a worker refuses to be unless told. Everything that reads the trie
     has to have happened already then: `context` arrives built and `seq`
     arrives handed out, both by the thread that owns the session. `stop`
-    is how the round says it has run out of time or of tokens, and a
-    call that notices it severs its response and keeps what arrived.
+    is how the round says it has run out of time or of tokens, or was
+    interrupted. A call that notices it severs its response and keeps
+    what arrived, and one whose response was severed for it ends the
+    same way.
     `meter` counts what this call's worker generates into the round's
     shared allowance as it streams, and it is the meter that trips
     `stop` when the round as a whole has generated enough.
@@ -401,8 +402,14 @@ def delegate(state, req, context=None, seq=None, off_thread=False,
                          read_timeout_s=req.timeout_s,
                          usage_out=engine_usage, **overrides)
     guard = ThinkGuard(overrides.get("max_new_tokens"))
+
+    def stopped():
+        return stop is not None and stop.is_set()
+
+    # opening the worker took a while, and nothing is sent after the stop
+    cut = stopped()
     try:
-        for piece in stream:
+        for piece in () if cut else stream:
             pieces.append(piece)
             if meter is not None:
                 meter.add(piece)
@@ -411,18 +418,15 @@ def delegate(state, req, context=None, seq=None, off_thread=False,
                 # answering fine and what arrived here is kept
                 status, error = "error", guard.why
                 break
-            if stop is not None and stop.is_set():
+            if stopped():
                 # the round ran out of something - time, the helpers'
                 # shared token allowance, or the person asking. Breaking
                 # here closes the stream below, which severs the response
                 # and frees the worker, and what arrived so far is kept
-                status = getattr(stop, "status", "timeout")
-                error = (getattr(stop, "why", "") or
-                         "the round's time limit ended this call before "
-                         "the worker finished")
+                cut = True
                 break
     except WorkerError as exc:
-        status, error = failure_status(handle, exc), str(exc)
+        status, error, cut = failure_status(handle, exc), str(exc), stopped()
     except KeyboardInterrupt:
         # not re-raised: the interrupt has already done what it was for.
         # Closing the stream below severs the response and aborts the
@@ -432,10 +436,12 @@ def delegate(state, req, context=None, seq=None, off_thread=False,
         status = "aborted"
         error = "the delegation was interrupted"
     except Exception as exc:
-        status = failure_status(handle, exc)
+        status, cut = failure_status(handle, exc), stopped()
         error = f"{type(exc).__name__}: {exc}"
     finally:
         close_quietly(stream)
+    if cut:
+        status, error = stop.status, stop.why
     text = "".join(pieces)
     return DelegationResult(id=seq, target=handle.name,
                             task=req.task, status=status, text=text,
@@ -448,15 +454,23 @@ class RoundStop(threading.Event):
     """The one flag a parallel round's calls all watch, carrying the
     reason it was raised and the status a call cut short by it should
     report. First reason wins: a round stops once, and every call that
-    notices reports the same why."""
+    notices reports the same why. Given the round's start and its time
+    limit, the flag is up once that time has passed."""
 
-    def __init__(self):
+    def __init__(self, started=0.0, limit_s=None):
         super().__init__()
         self.why = ""
         self.status = "timeout"
+        self.started, self.limit_s = started, limit_s
+
+    def is_set(self):
+        if (not super().is_set() and self.limit_s is not None
+                and time.time() - self.started >= self.limit_s):
+            self.set(f"the round's time limit of {self.limit_s:g}s ran out")
+        return super().is_set()
 
     def set(self, why="", status="timeout"):
-        if not self.is_set():
+        if not super().is_set():
             if why:
                 self.why = why
             self.status = status
