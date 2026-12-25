@@ -752,12 +752,13 @@ page lists them all with when to reach for each. In concept:
   memory directly. The letters only keyword gate drops them by
   default, even though memory indexes them, so a question that hinges
   on a version number can miss the turn that named it.
-- **Question weight.** The memory block is chosen to cover the main
-  themes of the conversation, and the question counts as much as all of
-  them together. `--query-mass 16` lets it count sixteen times as much,
-  so the block holds more of what was asked about. The name of somebody
-  who speaks all the time, as in a group chat, is then left out of the
-  search, because the lines closest to a name are greetings.
+- **Question weight.** The memory block is chosen for what the question
+  is about and for the main themes of the conversation, and the question
+  counts sixteen times as much as all the themes together. The name of
+  somebody who speaks all the time, as in a group chat, is left out of
+  the search, because the lines closest to a name are greetings.
+  `--query-mass` sets another weight, and `--query-mass off` lets the
+  question count as much as the themes do.
 - **Episodes.** `--episode-gap 6` splits conversation memory where
   exchanges sit more than six hours apart and gives each episode its
   own branch of the memory tree, so selection spreads across time the

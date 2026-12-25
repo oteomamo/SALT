@@ -62,9 +62,10 @@ floor raises the first and the hold cuts the second. Groups:
      the same; a question that weighs more gets a block with more about
      it in as many words; a name that stands in more than a tenth of 200
      lines or more is left out of such a question, a rarer one and one
-     that is all it asks about are not. `--query-mass` refuses a weight
-     that is not above zero, reaches a turn's selection, vector and
-     /stats, and a decision sets it for one turn.
+     that is all it asks about are not. A question weighs 16 by default,
+     `--query-mass` refuses a weight that is not above zero, reaches a
+     turn's selection, vector and /stats, and a decision sets it for
+     one turn.
 
 Groups A to C and E to H need the BGE encoder (downloaded to the HF cache
 on first use). CPU is the default device; the run takes about a minute.
@@ -719,11 +720,11 @@ def check_query_mass(tmp, tok, mdl, device, budget):
         assert all(policy.value_error(name, v) is None for v in good)
         assert all(policy.value_error(name, v) for v in bad)
 
-    off = chat_session(tmp / "off", tok, mdl, device, [])
+    off = chat_session(tmp / "off", tok, mdl, device,
+                       ["--query-mass", "off"])
     assert off.last_stats["query_mass_used"] == 1.0, off.last_stats
     assert not any(ln.startswith("query mass") for ln in stats_text(off))
-    on = chat_session(tmp / "on", tok, mdl, device, ["--query-mass", "16"],
-                      last=())
+    on = chat_session(tmp / "on", tok, mdl, device, [], last=())
     seen, compress = [], on.trie.compress
     on.trie.compress = lambda **kw: seen.append(kw) or compress(**kw)
     on.trie.plain_query = lambda query: "the inverter of the array"
@@ -735,7 +736,7 @@ def check_query_mass(tmp, tok, mdl, device, budget):
     assert any(ln.startswith("query mass: the question weighs 16 times")
                for ln in stats_text(on)), stats_text(on)
     off.switch_policy = policy.SwitchPolicy()
-    for then, used in (({"query_mass": 16}, 16.0), ({}, 1.0)):
+    for then, used in (({"query_mass": 8}, 8.0), ({}, 1.0)):
         off.switch_policy.decide = lambda snap: then
         with redirect_stdout(io.StringIO()):
             cli.chat_turn(off, QUERY)

@@ -520,6 +520,7 @@ def session_memory(engine, pool, conversation_id, query,
     """
     from salt.chat.cli import format_memory_block
     from salt.engine.trie_core import embed_query
+    from salt.mcp.agents import chat_defaults
     query = need_text("session_memory's query", query, max_chars)
     budget_pct = need_budget(budget_pct)
     known(pool, conversation_id)
@@ -547,8 +548,8 @@ def session_memory(engine, pool, conversation_id, query,
                           "query": query}}
     with engine.lock:
         trie.restore_vectors(engine.tokenizer, engine.model, engine.device)
-        vector = embed_query(query, engine.tokenizer, engine.model,
-                             engine.device)
+        vector = embed_query(trie.plain_query(query), engine.tokenizer,
+                             engine.model, engine.device)
         comp = trie.compress(query=query, budget_pct=budget_pct,
                              tokenizer=engine.tokenizer, model=engine.model,
                              device=engine.device, query_embedding=vector,
@@ -556,6 +557,7 @@ def session_memory(engine, pool, conversation_id, query,
                              memory_floor=max(
                                  trie.closest_words(vector),
                                  LEAST_WORDS if budget_pct is None else 0),
+                             query_mass=chat_defaults().query_mass,
                              defer_commit=True)
     selected = comp["selected_sent_idx"]
     block = format_memory_block(trie, selected)

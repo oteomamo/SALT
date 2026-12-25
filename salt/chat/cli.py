@@ -101,6 +101,7 @@ MEMORY_CAP_AUTO_TOKENS = 4096
 MEMORY_CAP_RESERVE = 256
 MEMORY_CAP_FLOOR_WORDS = 64
 MEMORY_FLOOR_WORDS = 400
+QUERY_MASS = 16.0
 TOKENS_PER_WORD_SEED = 1.6
 TPW_EMA_ALPHA = 0.3
 MEMORY_BLOCK = (
@@ -5104,16 +5105,15 @@ def build_parser():
                         "the conversation's own keywords below the theme "
                         "cutoff (default: off; /stats shows how many "
                         "conversation themes the split recovers)")
-    p.add_argument("--query-mass", type=parse_query_mass, default=None,
+    p.add_argument("--query-mass", type=parse_query_mass, default=QUERY_MASS,
                    metavar="N|off",
                    help="how much the question weighs against all the "
                         "themes of the memory together when a block is "
-                        "chosen. The usual even split leaves much of the "
-                        "block to the themes, at 16 it goes to what the "
-                        "question is about. A name that stands in more "
-                        "than a tenth of the lines, as a speaker's does "
-                        "in a group chat, is then left out of the search "
-                        "(default: off, an even split)")
+                        "chosen. A name that stands in more than a tenth "
+                        "of the lines, as a speaker's does in a group "
+                        "chat, is left out of the search. 'off' is an "
+                        "even split, which leaves much of the block to "
+                        f"the themes (default: {QUERY_MASS:g})")
     p.add_argument("--query-identifiers", action="store_true",
                    help="let the question's identifier-shaped tokens - "
                         "dates, versions, numbers, code-like names - "

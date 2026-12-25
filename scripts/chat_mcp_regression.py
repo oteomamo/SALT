@@ -958,6 +958,7 @@ def check_planted(root):
 def check_hardening(root):
     """Closing under load, opening after damage, and dying on a signal."""
     import select
+    from salt.mcp.agents import chat_defaults
     from salt.mcp.pool import SessionPool
     from salt.mcp.server import (Engine, add_turns, create_session, known,
                                  list_payload, resume_session,
@@ -996,6 +997,9 @@ def check_hardening(root):
     for p in (reader, pool):
         got = session_memory(engine, p, cid, asked, 1.0)
         assert "Lindita" in got["memory"], got
+    assert (pool.open[cid].last_stats["query_mass_used"]
+            == chat_defaults().query_mass), (
+        "a read does not weigh its question the way a chat turn does")
     chat.refresh()
     chat.add_turn("The boat itself is due for a new coat of paint in the "
                   "spring.", "user", save=False, **kw)

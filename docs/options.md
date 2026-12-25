@@ -22,7 +22,6 @@ real session before it is trusted.
 | `--shift-damping 0.25` | on a detected topic pivot, lifts stale discounts for that turn only | pivots back to an old topic are fought by its accumulated discount |
 | `--per-source-themes` | profiles the conversation and each attached file separately | a large attachment crowds the conversation out of memory |
 | `--query-identifiers` | lets the question's dates, versions and numbers match memory directly | questions that hinge on an identifier keep missing the turn that named it |
-| `--query-mass 16` | gives the memory block to what the question is about before the conversation's main themes | a long conversation misses things it was told, or a group chat answers from greetings |
 | `--episode-gap 6` | groups memory into time episodes, splitting where exchanges sit more than this many hours apart, and gives each its own branch | a session spanning days blurs its epochs together and answers from the wrong one |
 | `--assistant-weight 0.5` | counts model authored rows as a fraction of a row in the theme profile | the model's longer restatements crowd the user's own topics out of the themes |
 | `--row-coverage` | remembers what was already shown per sentence instead of per tree branch | long sessions repeat material because the tree reorganized and dropped its discounts |
@@ -102,7 +101,7 @@ Memory sizing:
 | `--memory-cap N\|auto\|window\|off` | `auto` | absolute ceiling on the block, fitted to the model's window and never above 4096 tokens |
 | `--memory-floor N\|auto\|off` | `off` | the least a memory block holds, in words: a short one is raised to that many, or to all of memory while the session holds less, `auto` is 400 |
 | `--memory-hold N\|auto\|off` | `off` | the most a turn reads when memory holds nothing for it, in words: a turn the remembered rows do not bear on reads a block of that size in place of the full one, on a memory of 5000 words or more and never on a turn about the memory itself, `auto` is 400 |
-| `--query-mass N\|off` | `off` | how much the question weighs against all the themes together when the block is chosen, 1 is the even split of `off`. With a number, a name that stands in more than a tenth of the lines is left out of the search |
+| `--query-mass N\|off` | `16` | how much the question weighs against all the themes together when the block is chosen. A name that stands in more than a tenth of the lines is left out of the search. `off` is an even split, with every name |
 | `--branch-stats` | off | show in `/stats` how each branch of the memory trie, every attached file and the conversation, relates to the last question |
 | `--scope off\|auto` | `auto` | `auto` searches only the attached files a question is about, plus the conversation and any file of one or two sentences, and sizes the block from the words in that scope, `off` searches every file |
 | `--scope-margin M` | `0.02` | under `--scope auto`, how far below the best file's whole-file similarity a file may sit and stay in scope |

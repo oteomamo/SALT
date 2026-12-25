@@ -95,7 +95,7 @@ SWITCHES = (
     Switch("memory_hold", "--memory-hold", None, "word_budget_held",
            "read at most this many words when memory holds nothing for "
            "the turn"),
-    Switch("query_mass", "--query-mass", None, "query_mass_used",
+    Switch("query_mass", "--query-mass", 16.0, "query_mass_used",
            "how much the question weighs against all the themes together"),
 )
 
