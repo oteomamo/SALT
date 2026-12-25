@@ -124,6 +124,12 @@ there is one.
 | `salt_switches` | the memory switches and what each one is set to |
 | `salt_delegate` | hand one task to a helper model |
 
+Every argument carries its meaning in the tool list, so a client reads
+there what to send. One sent as `null` counts as left out. One that the
+tool does not have is ignored, and the reply names it in `warnings`, or
+in the reason when the call is refused. A tool without arguments says
+nothing about one, because some clients always send it something.
+
 `salt_contract` answers the question a client asks first: which surface
 am I talking to. It returns the contract number, the SALT version, and
 every tool this server offers, in order.
@@ -188,9 +194,13 @@ with them is on the [Chatbot mode](chatbot.md) page.
 `session_add_turn` puts something said into the conversation's memory.
 It takes one `text` with a `role` of `user` or `assistant`, or an
 `exchange` list of both sides in one call, which is the usual shape and
-saves a round trip. The work happens on the session's own worker, in
-the order it arrived. Pass `sync` to wait for it, which is worth doing
-when the next thing you do is read.
+saves a round trip. Each entry of the list has a `role` and a `text`,
+and `content` is understood as `text` too. A call with both a `text` and
+an `exchange` is refused. The work happens on the session's own worker,
+in the order it arrived. A client that sends its next call before it has
+the answer to this one can see the two change places. Pass `sync` to
+wait for the work, which is worth doing when the next thing you do is
+read.
 
 A short message such as "Door code: 4471" is remembered like any other.
 In the reply `added` counts the messages the call took in, and
@@ -358,12 +368,13 @@ back in full, so nothing is hidden from the client.
 
 ## When a call is refused
 
-Every refusal opens with a fixed phrase saying what kind it is, so a
-client can branch on the kind and a person can still read the sentence.
+A refusal reads `Error executing tool`, the name of the tool, a colon and
+the reason. The reason opens with a fixed phrase saying what kind it is, so
+a client can branch on the kind and a person can still read the sentence.
 
 | Kind | The reason begins | When |
 |---|---|---|
-| invalid argument | `invalid argument:` | an argument is missing, empty or out of range |
+| invalid argument | `invalid argument:` | an argument is missing, empty, out of range or of the wrong type |
 | invalid session id | `invalid session id:` | the id is not one a conversation may be called |
 | not found | `no such conversation:` | the conversation, or a file, is not there |
 | too large | `too large:` | a text is past `--max-ingest-chars` |

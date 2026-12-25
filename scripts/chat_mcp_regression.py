@@ -8,7 +8,7 @@ client does, and covers the surface a client depends on:
      checkout carries.
   2. Tool list: an EXACT pin on the tool names and on each one's
      arguments, since a renamed tool or a renamed argument breaks every
-     client silently.
+     client silently. Every argument says what it is for.
   3. salt_compress: a round trip on a real text, with the reply
      schema-validated against what the tool declares. Text in angle
      brackets, short and repeated lines and other alphabets come back, a
@@ -26,7 +26,9 @@ client does, and covers the surface a client depends on:
      exchange goes in as one call, a turn submitted a moment earlier is
      in the memory the next call reads, the block carries the same
      labels a chat turn is given, and a few short messages are enough for
-     a read to hold the one it asks for.
+     a read to hold the one it asks for. A call may send null for what it
+     leaves out and `content` for `text`, and an argument the tool does
+     not have is named in its reply.
   7. Documents: a file and a bare text each land under their own
      source name, a name that looks like a path keeps only its last
      part, and an unreadable file is refused rather than half read.
@@ -324,15 +326,28 @@ async def drive(sessions):
             required = {t.name: set(t.input_schema.get("required", []))
                         for t in listed.tools}
             assert required["salt_compress"] == {"text"}, required
+            takes = {t.name: t.input_schema["properties"]
+                     for t in listed.tools}
+            mute = [(tool, arg) for tool, args in takes.items()
+                    for arg, schema in args.items()
+                    if not schema.get("description")]
+            assert not mute, f"arguments nobody explains: {mute}"
+            one = takes["session_add_turn"]["exchange"]["anyOf"]
+            assert set(one[0]["items"]["properties"]) == {"role", "text"}, one
+            for tool, arg in (("session_add_turn", "exchange"),
+                              ("session_memory", "budget_pct"),
+                              ("salt_delegate", "budget_pct")):
+                assert {"type": "null"} in takes[tool][arg]["anyOf"], (
+                    f"{tool} announces no null for {arg}")
             contract = payload(await session.call_tool("salt_contract", {}))
             assert contract["salt_mcp_tools"] == TOOLS_CONTRACT, contract
             assert contract["tools"] == list(TOOL_NAMES), contract
             assert contract["salt_version"] == info.version, contract
             assert contract["read_only"] is False, contract
             print(f"2. tool list: {len(names)} tools pinned by name, order "
-                  f"and arguments, with only the text required of a "
-                  f"compression, and the server stamping tool contract "
-                  f"{contract['salt_mcp_tools']}")
+                  f"and arguments, every argument described, with only the "
+                  f"text required of a compression, and the server stamping "
+                  f"tool contract {contract['salt_mcp_tools']}")
 
             res = await session.call_tool(
                 "salt_compress",
@@ -529,11 +544,31 @@ async def drive(sessions):
                 "conversation_id": "mcp-short",
                 "query": "what is the door code"}))
             assert "4471" in code["memory"], code
+            # a client that fills in everything, under the names it knows
+            filled = payload(await session.call_tool("session_add_turn", {
+                "conversation_id": "mcp-short", "text": None, "role": None,
+                "sync": True, "exchange": [{"role": "user", "content":
+                "The spare key hangs behind the blue lifebuoy."}]}))
+            assert filled["new_sentences"] == 1 and (
+                "warnings" not in filled), filled
+            asked = {"conversation_id": "mcp-short", "budget_pct": None,
+                     "query": "where does the spare key hang"}
+            key = payload(await session.call_tool("session_memory", asked))
+            assert "lifebuoy" in key["memory"] and not key["warnings"], key
+            slip = payload(await session.call_tool(
+                "session_memory", dict(asked, budget=0.9)))
+            assert len(slip["warnings"]) == 1 and all(
+                name in slip["warnings"][0] for name in
+                ("session_memory", "'budget'", "budget_pct")), slip
+            listing = payload(await session.call_tool(
+                "session_list", {"random_string": ""}))
+            assert "warnings" not in listing, listing["warnings"]
             print(f"6. turns and memory: 1 message, a 3 turn exchange and "
                   f"a message of three words, also as one of four, "
-                  f"remembered, 3 malformed rows refused, and a read after "
+                  f"remembered, 3 malformed rows refused, a read after "
                   f"an unsynced write saw all {mem['stats']['n_sentences']} "
-                  f"sentences in a labeled block")
+                  f"sentences in a labeled block, and null, `content` and a "
+                  f"misspelt argument did what a client expects of them")
 
             doc = sessions / "notes.txt"
             doc.write_text(DOC, encoding="utf-8")
@@ -600,9 +635,22 @@ BAD_CALLS = (
      "not_found", "a conversation nobody made"),
     ("session_stats", {"conversation_id": "no/such/thing"},
      "invalid_session", "an id the REPL would refuse"),
+    ("session_stats", {"id": "mcp-turns"}, "invalid_argument",
+     "no argument 'id'"),
+    ("session_memory", {"conversation_id": "mcp-turns", "query": "  ",
+                        "limit": 3}, "invalid_argument",
+     "no argument 'limit'"),
+    ("session_stats", {"conversation_id": 17}, "invalid_argument",
+     "a number as an id"),
     ("session_add_turn", {"conversation_id": "mcp-turns",
                           "exchange": [{"role": "nobody", "text": "hi"}]},
      "invalid_argument", "a role nobody speaks"),
+    ("session_add_turn", {"conversation_id": "mcp-turns", "text": "hi",
+                          "exchange": [{"role": "user", "text": "ho"}]},
+     "invalid_argument", "a text beside an exchange"),
+    ("session_add_turn", {"conversation_id": "mcp-turns", "exchange":
+                          [{"role": "user", "text": "hi", "content": "ho"}]},
+     "invalid_argument", "a message with two texts"),
     ("session_add_turn", {"conversation_id": "mcp-turns",
                           "text": "x" * 4001}, "too_large",
      "a message past the character bound"),
@@ -627,11 +675,10 @@ async def check_bad_calls(session, sessions):
             f"{why} came back as {said!r}, which is not a {code} refusal")
         assert "Traceback" not in said and "File \"" not in said, (
             f"{tool} sent a traceback over the wire: {said}")
+        assert "pydantic" not in said and said.count("Error") == 1, said
+        assert not why.startswith("no argument") or why in said, said
     unknown = await session.call_tool("no_such_tool", {})
     assert unknown.is_error, "an unknown tool was accepted"
-    wrong_type = await session.call_tool("session_stats",
-                                         {"conversation_id": 17})
-    assert wrong_type.is_error, "session_stats accepted a number as an id"
 
     # the whole point: after all of that, the next call works
     alive = payload(await session.call_tool(
@@ -639,9 +686,9 @@ async def check_bad_calls(session, sessions):
     assert alive["n_sentences"] > 0, alive
     check_pipe_garbage(sessions)
     print(f"8. bad calls: {len(BAD_CALLS)} refusals each typed by kind, an "
-          f"unknown tool and a wrongly typed argument refused, no traceback "
-          f"on the wire, a server that answered the next call, and another "
-          f"that survived garbage on its pipe")
+          f"unknown tool refused, no traceback on the wire, a server that "
+          f"answered the next call, and another that survived garbage on its "
+          f"pipe")
 
 
 SCENARIO = [

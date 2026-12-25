@@ -13,7 +13,11 @@ protocol is an internal detail escaping into somebody else's editor.
 """
 
 import threading
+from contextvars import ContextVar
 
+# what to tell a client about the names in its call, set before the tool
+# is run and read by the thread that runs it
+MISNAMED = ContextVar("misnamed", default="")
 # one tool call at a time, however many the SDK dispatches at once. The
 # whole layer is built on the session pool, the ingest workers and the
 # stdout redirect being touched by one call at a time, and the SDK runs
@@ -64,8 +68,14 @@ def guarded(fn, *args, **kwargs):
     from salt.mcp.pool import SessionError
     try:
         with SERIAL:
-            return fn(*args, **kwargs)
-    except ToolError:
+            out = fn(*args, **kwargs)
+        if MISNAMED.get():
+            out["warnings"] = [*out.get("warnings", []), MISNAMED.get()]
+        return out
+    except ToolError as exc:
+        if MISNAMED.get():
+            raise ToolError(exc.code,
+                            f"{exc.message}. {MISNAMED.get()}") from exc
         raise
     except RosterError as exc:
         raise ToolError("no_roster", exc) from exc

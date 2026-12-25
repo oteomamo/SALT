@@ -35,9 +35,9 @@ import signal
 import sys
 import threading
 import time
-from typing import Any
+from typing import Annotated, Any
 
-from salt.mcp.errors import (DEFAULT_MAX_CHARS, ToolError, guarded,
+from salt.mcp.errors import (DEFAULT_MAX_CHARS, MISNAMED, ToolError, guarded,
                              need_budget, need_text)
 
 SERVER_NAME = "salt"
@@ -333,6 +333,15 @@ def session_stats_payload(pool, conversation_id):
 TURN_ROLES = ("user", "assistant")
 
 
+def call_rows(text, role, exchange):
+    """The messages of one call, whichever way it gives them."""
+    if text and exchange:
+        raise ToolError("invalid_argument",
+                        "session_add_turn takes either a text or an "
+                        "exchange, and this call has both")
+    return exchange or ([{"role": role, "text": text}] if text else [])
+
+
 def add_turns(engine, pool, conversation_id, exchange, sync=False,
               max_chars=DEFAULT_MAX_CHARS):
     """Add one side of a conversation, or a whole exchange at once.
@@ -362,9 +371,13 @@ def add_turns(engine, pool, conversation_id, exchange, sync=False,
                             f"turn {i}: role must be one of "
                             f"{list(TURN_ROLES)}, got {role!r}")
         # a time of its own for each, a moment apart
+        text, content = item.get("text"), item.get("content")
+        if text and content and text != content:
+            raise ToolError("invalid_argument",
+                            f"turn {i} has a text and a content, and they "
+                            f"differ")
         rows.append((time.time() + i / 1e6, role,
-                     need_text(f"turn {i}", item.get("text", ""),
-                               max_chars)))
+                     need_text(f"turn {i}", text or content, max_chars)))
     if not rows:
         raise ToolError("invalid_argument",
                         "session_add_turn needs a text or an exchange")
@@ -586,17 +599,57 @@ def build_server(engine, pool=None, roster=None,
                  memory_cap="auto"):
     """The MCP server and its tools, with the engine they compress on."""
     from mcp.server import MCPServer
+    from pydantic import Field, ValidationError, WithJsonSchema
     from salt.mcp.agents import AgentRuntime, roster_payload, run_delegation
+
+    class Server(MCPServer):
+        async def call_tool(self, name, arguments, context=None):
+            """An argument that is null counts as left out, one the tool
+            does not have is named in the reply, and one that is missing or
+            of the wrong type is refused like any other."""
+            tool = self._tool_manager._tools.get(name)
+            takes = list(tool.parameters["properties"]) if tool else []
+            other = [repr(arg) for arg in arguments if arg not in takes]
+            MISNAMED.set(f"{name} has no argument {', '.join(other)} and "
+                         f"went on without it. It takes {', '.join(takes)}."
+                         if other and takes else "")
+            try:
+                return await super().call_tool(
+                    name, {arg: value for arg, value in arguments.items()
+                           if value is not None}, context)
+            except Exception as exc:
+                if not isinstance(exc.__cause__, ValidationError):
+                    raise
+                why = "; ".join(f"{e['loc'][0]}: {e['msg']}"
+                                for e in exc.__cause__.errors())
+                raise type(exc)(f"Error executing tool {name}: " + str(
+                    ToolError("invalid_argument", ". ".join(filter(None, (
+                        why, MISNAMED.get())))))) from None
+
+    def says(kind, what, **schema):
+        return Annotated[kind, Field(description=what,
+                                     json_schema_extra=schema or None)]
+
+    conversation = says(str, "The conversation, by the id session_create or "
+                             "session_list gave.")
+    share = says(float | None, "The largest share of the conversation's "
+                               "words to use, over 0 and at most 1. Left "
+                               "out, it is the conversation's own budget.")
+    message = Annotated[dict[str, Any], WithJsonSchema({
+        "type": "object",
+        "properties": {"role": {"type": "string", "enum": list(TURN_ROLES)},
+                       "text": {"type": "string"}},
+        "required": ["role", "text"]})]
 
     read_only = bool(pool is not None and pool.read_only)
     runtime = AgentRuntime(engine, pool=pool, roster=roster)
-    server = MCPServer(name=SERVER_NAME, version=salt_version(),
-                       instructions="SALT compresses long text down to the "
-                                    "part that answers a question."
-                                    + (" This server is read-only: it "
-                                       "answers about conversations and "
-                                       "changes none of them."
-                                       if read_only else ""))
+    server = Server(name=SERVER_NAME, version=salt_version(),
+                    instructions="SALT compresses long text down to the "
+                                 "part that answers a question."
+                                 + (" This server is read-only: it "
+                                    "answers about conversations and "
+                                    "changes none of them."
+                                    if read_only else ""))
     for name in ("httpx", "httpcore"):
         logging.getLogger(name).setLevel(logging.WARNING)
 
@@ -605,8 +658,13 @@ def build_server(engine, pool=None, roster=None,
                              "keeping what covers its themes and, when a "
                              "query is given, what answers it.",
                  structured_output=True)
-    def salt_compress(text: str, budget_pct: float = DEFAULT_BUDGET_PCT,
-                      query: str = "") -> dict[str, Any]:
+    def salt_compress(
+            text: says(str, "The text to make shorter."),
+            budget_pct: says(float, "The share of its words to keep, over 0 "
+                             "and at most 1.") = DEFAULT_BUDGET_PCT,
+            query: says(str, "What the result is for, such as a question it "
+                        "has to answer. Left out, the result covers the "
+                        "text as a whole.") = "") -> dict[str, Any]:
         # a call takes its turn first and the encoder inside it: the
         # other way round, two calls wait for each other for good
         def alone():
@@ -624,7 +682,10 @@ def build_server(engine, pool=None, roster=None,
                              "with what each one is and where it lives. "
                              "Probe to find out which are answering.",
                  structured_output=True)
-    def roster_list(probe: bool = False) -> dict[str, Any]:
+    def roster_list(
+            probe: says(bool, "Ask each helper which model it is running, "
+                        "rather than only read the list.") = False
+            ) -> dict[str, Any]:
         return guarded(roster_payload, runtime, probe=probe)
 
     @server.tool(name="salt_contract",
@@ -661,10 +722,21 @@ def build_server(engine, pool=None, roster=None,
                              "conversation, that conversation's memory "
                              "is selected for the task and sent with it.",
                  structured_output=True)
-    def salt_delegate(task: str, conversation_id: str = "",
-                      target: str = "", context_query: str = "",
-                      budget_pct: float = None,
-                      ingest: bool = False) -> dict[str, Any]:
+    def salt_delegate(
+            task: says(str, "What the helper is asked to do. It is sent this "
+                       "text and, with a conversation, what that one "
+                       "remembers about it."),
+            conversation_id: says(str, "The conversation whose memory goes "
+                                  "with the task. Left out, the task goes "
+                                  "alone.") = "",
+            target: says(str, "The helper, by the name roster_list gives. "
+                         "Needed only when there are several.") = "",
+            context_query: says(str, "What to look for in the conversation, "
+                                "when the task itself does not say it "
+                                "well.") = "",
+            budget_pct: share = None,
+            ingest: says(bool, "Remember the answer as a turn of the "
+                         "conversation.") = False) -> dict[str, Any]:
         return guarded(run_delegation, runtime, task,
                        conversation_id=conversation_id,
                        target=target or None,
@@ -682,7 +754,10 @@ def build_server(engine, pool=None, roster=None,
                              "server keeps. Without an id, one is made "
                              "from the date and time.",
                  structured_output=True)
-    def session_create(conversation_id: str = "") -> dict[str, Any]:
+    def session_create(
+            conversation_id: says(str, "A name for it, made of letters, "
+                                  "digits, '.', '_' and '-'. Left out, it "
+                                  "is given one.") = "") -> dict[str, Any]:
         return guarded(create_session, pool, conversation_id)
 
     @server.tool(name="session_resume",
@@ -690,7 +765,7 @@ def build_server(engine, pool=None, roster=None,
                              "with the memory it had when it was last "
                              "written.",
                  structured_output=True)
-    def session_resume(conversation_id: str) -> dict[str, Any]:
+    def session_resume(conversation_id: conversation) -> dict[str, Any]:
         return guarded(resume_session, pool, conversation_id)
 
     @server.tool(name="session_list",
@@ -704,22 +779,32 @@ def build_server(engine, pool=None, roster=None,
                  description="Remember something said in a conversation: "
                              "one message, or a whole exchange at once.",
                  structured_output=True)
-    def session_add_turn(conversation_id: str, text: str = "",
-                         role: str = "user",
-                         exchange: list[dict[str, str]] = None,
-                         sync: bool = False) -> dict[str, Any]:
-        rows = list(exchange) if exchange else (
-            [{"role": role, "text": text}] if text else [])
-        return guarded(add_turns, engine, pool, conversation_id, rows,
-                       sync=sync, max_chars=max_chars)
+    def session_add_turn(
+            conversation_id: conversation,
+            text: says(str, "One message, word for word. Give this or "
+                       "exchange, not both.") = "",
+            role: says(str, "Who said the text.",
+                       enum=list(TURN_ROLES)) = "user",
+            exchange: says(list[message] | None, "Several messages in the "
+                           "order they were said, each with its role and "
+                           "its text.") = None,
+            sync: says(bool, "Answer only when the messages are stored, and "
+                       "name one that could not be.") = False
+            ) -> dict[str, Any]:
+        return guarded(lambda: add_turns(
+            engine, pool, conversation_id, call_rows(text, role, exchange),
+            sync=sync, max_chars=max_chars))
 
     @server.tool(name="session_memory",
                  description="What this conversation remembers about a "
                              "question, as the labeled memory block a "
                              "chat turn would be given.",
                  structured_output=True)
-    def session_memory_tool(conversation_id: str, query: str,
-                            budget_pct: float = None) -> dict[str, Any]:
+    def session_memory_tool(
+            conversation_id: conversation,
+            query: says(str, "What to look for, usually the question that "
+                        "has to be answered."),
+            budget_pct: share = None) -> dict[str, Any]:
         return guarded(session_memory, engine, pool, conversation_id,
                        query, budget_pct, max_chars=max_chars,
                        memory_cap=memory_cap)
@@ -729,9 +814,14 @@ def build_server(engine, pool=None, roster=None,
                              "memory, from a path or from text, filed "
                              "under its own source name.",
                  structured_output=True)
-    def salt_ingest_document(conversation_id: str, path: str = "",
-                             text: str = "",
-                             source_name: str = "") -> dict[str, Any]:
+    def salt_ingest_document(
+            conversation_id: conversation,
+            path: says(str, "A PDF or plain text file for the server to "
+                       "read. Give this or text, not both.") = "",
+            text: says(str, "The text of the document.") = "",
+            source_name: says(str, "The name its excerpts are shown under. "
+                              "Left out, it is the name of the file.") = ""
+            ) -> dict[str, Any]:
         return guarded(ingest_document, engine, pool, conversation_id,
                        path=path or None, text=text or None,
                        source_name=source_name, max_chars=max_chars,
@@ -741,7 +831,7 @@ def build_server(engine, pool=None, roster=None,
                  description="What one conversation holds: turns, "
                              "sentences, attachments and its budget.",
                  structured_output=True)
-    def session_stats(conversation_id: str) -> dict[str, Any]:
+    def session_stats(conversation_id: conversation) -> dict[str, Any]:
         return guarded(session_stats_payload, pool, conversation_id)
 
     return stamped(server, TOOL_NAMES)

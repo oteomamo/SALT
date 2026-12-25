@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.86
+## 3.0.0 - 3.0.87
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -305,6 +305,9 @@ the details, and the 2.11 section below lists each step.
 - **3.0.86** `salt-mcp` keeps every message it answered for. A client
   that ended the server a few seconds later, as many do, lost the
   message before.
+- **3.0.87** Every argument of the `salt-mcp` tools says what it takes.
+  Null and `content` are understood, and a name that a tool does not
+  have comes back in `warnings`.
 
 ## 2.11.0 - 2.11.123
 
