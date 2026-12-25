@@ -55,8 +55,8 @@ from salt.agents.personas import (CHAT_WORKER, PersonaError, bind,
                                   load_personas, sample_dir)
 from salt.agents.worker import (BUSY, ChatHandle, DEAD, PersonaHandle,
                                 WorkerError, WorkerHandle, capability_line,
-                                check_records, is_connection_error,
-                                schema_smoke)
+                                check_records, has_starter,
+                                is_connection_error, schema_smoke)
 from salt.chat.folder import (BGE_MODEL, SESSIONS_DIR, fresh_conversation_id,
                               parse_memory_cap, valid_session_id)
 from salt.chat.ingest import IngestWorker, failure_note, left_behind
@@ -171,7 +171,8 @@ attach@<file>      attach IN FULL: the whole text rides in every prompt,
 /worker probe <name>  reconnect one worker and report what it is serving
 /worker start <name>  launch a spawn entry's server and wait for it
                    (start --all does every spawn entry in the roster)
-/worker stop <name>  stop a server this session started
+/worker stop <name>  stop a server this session started, or one an
+                   earlier run of it left up
 /offload <task>    hand one task to a worker with this conversation's
                    memory as its context (/offload @NAME <task> picks one)
 /offload! @NAME    put the last delegated task to another worker too
@@ -293,9 +294,23 @@ def resume_workers(state):
     for rec in archived:
         print(f"worker {rec['name']!r} from an earlier run is gone "
               f"(pid {rec.get('pid')}), so its record was archived.")
+    # /new comes through here too, with this run's own workers up
+    mine = {h.process.pid for h in state.worker_handles() if h.process}
+    startable = [e.name for e in state.roster.entries if not e.attach]
     for rec in live:
-        print(f"worker {rec['name']!r} from an earlier run is still up on "
-              f"{rec.get('url')} - /worker probe {rec['name']} to use it.")
+        name = rec["name"]
+        if rec["pid"] in mine:
+            continue
+        whose, way = "an earlier run", f"/worker probe {name} to use it"
+        if name not in startable:
+            way = (f"this roster does not start it, so ending process "
+                   f"{rec['pid']} is up to you")
+        elif has_starter(rec):
+            whose = "another saltChat"
+        else:
+            way += f", /worker stop {name} to stop it"
+        print(f"worker {name!r} from {whose} is still up on "
+              f"{rec.get('url')} - {way}.")
 
 
 class ChatState:
@@ -1191,11 +1206,14 @@ def stop_worker(state, handle):
         print(f"  {handle.name}: is answering a call right now. Let it "
               f"finish, or Ctrl-C the call first.")
         return False
+    refusal = handle.adopt(state.workers_dir())
     if handle.process is None:
-        print(f"  {handle.name}: nothing running for this session")
+        print(f"  {handle.name}: "
+              f"{refusal or 'nothing running for this session'}")
         return False
     code = handle.stop()
-    print(f"  {handle.name}: stopped, exit code {code}")
+    print(f"  {handle.name}: stopped"
+          + ("" if code is None else f", exit code {code}"))
     return True
 
 
@@ -1239,6 +1257,7 @@ def worker_command(state, rest):
         print(exc)
         return
     if verb == "probe":
+        handle.adopt(state.workers_dir())
         print(f"Probing worker {handle.name!r} at {handle.endpoint} ...")
         handle.probe()
     elif verb == "start":

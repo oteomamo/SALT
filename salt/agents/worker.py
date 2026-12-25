@@ -27,6 +27,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -173,6 +174,63 @@ def pid_alive(pid):
     return True
 
 
+def still_serving(rec):
+    """Whether the process a worker's record names is still that server.
+    A pid is handed out again once its process is gone, so where the
+    system shows command lines, this one has to name the record's port."""
+    if not pid_alive(rec.get("pid")):
+        return False
+    try:
+        line = Path(f"/proc/{int(rec['pid'])}/cmdline").read_text(
+            encoding="utf-8", errors="replace")
+    except OSError:
+        return True
+    return bool(re.search(rf"\b{re.escape(str(rec.get('port')))}\b", line))
+
+
+def has_starter(rec):
+    """Whether the saltChat that started this server is still running: a
+    process that loses its parent gets another one."""
+    try:
+        stat = Path(f"/proc/{int(rec['pid'])}/stat").read_text()
+    except (OSError, ValueError):
+        return False
+    return int(stat.rpartition(")")[2].split()[1]) == rec.get("started_by")
+
+
+class Leftover:
+    """A server an earlier run left up, answering what `stop` and the
+    rest of a handle ask of a child process."""
+
+    returncode = None
+
+    def __init__(self, rec):
+        self.rec = rec
+        self.pid = int(rec["pid"])
+
+    def poll(self):
+        return None if still_serving(self.rec) else "unknown"
+
+    def send(self, sig):
+        try:
+            os.kill(self.pid, sig)
+        except ProcessLookupError:
+            pass
+
+    def terminate(self):
+        self.send(signal.SIGTERM)
+
+    def kill(self):
+        self.send(signal.SIGKILL)
+
+    def wait(self, timeout):
+        deadline = time.monotonic() + timeout
+        while self.poll() is None:
+            if time.monotonic() >= deadline:
+                raise subprocess.TimeoutExpired(str(self.pid), timeout)
+            time.sleep(0.1)
+
+
 def check_records(workers_dir):
     """Sort a previous run's worker records into the still-running and
     the gone, archiving the gone as `<name>.json.stale`.
@@ -198,7 +256,7 @@ def check_records(workers_dir):
         if not isinstance(rec, dict):
             rec = {}
         rec.setdefault("name", path.stem)
-        if pid_alive(rec.get("pid")):
+        if still_serving(rec):
             live.append(rec)
             continue
         try:
@@ -346,9 +404,9 @@ class WorkerHandle:
             if stale:
                 raise WorkerError(
                     f"worker {self.name!r} looks alive from a previous "
-                    f"run ({stale}). Probe it with /worker probe "
-                    f"{self.name} and attach the entry to it with "
-                    f"server_url, or stop that process first.")
+                    f"run ({stale}). /worker probe {self.name} uses it, and "
+                    f"/worker stop {self.name} stops it unless the saltChat "
+                    f"that started it is still running.")
             port = self.entry.spawn.get("port", "auto")
             if port == "auto":
                 port = free_port()
@@ -404,17 +462,54 @@ class WorkerHandle:
         record file names from an earlier session, or empty."""
         if self.record_path is not None:
             return ""  # this session's own record; start() already checked
-        path = d / f"{self.name}.json"
-        if not path.is_file():
-            return ""
-        try:
-            rec = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return ""
-        if not isinstance(rec, dict) or not pid_alive(rec.get("pid")):
+        rec = self._left_record(d)
+        if rec is None:
             return ""
         where = rec.get("url") or f"port {rec.get('port')}"
         return f"pid {rec.get('pid')} at {where}"
+
+    def _left_record(self, d):
+        try:
+            rec = json.loads((d / f"{self.name}.json").read_text(
+                encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return rec if isinstance(rec, dict) and still_serving(rec) else None
+
+    def adopt(self, workers_dir):
+        """Reach the server an earlier run of this session left up, if
+        there is one. `stop` may end it only when its record and its
+        process are both this account's and the saltChat that started it
+        is gone. Returns why it may not, or empty."""
+        if self.entry.attach or (self.process is not None
+                                 and self.process.poll() is None):
+            return ""
+        d = Path(workers_dir)
+        rec = self._left_record(d)
+        if rec is None or not rec.get("url"):
+            return ""
+        path = d / f"{self.name}.json"
+        with self._lock:
+            if self.url != rec["url"]:
+                self._drop_client()
+            # nothing this run started, so leaving does not stop it
+            atexit.unregister(self.stop)
+            self.process = self.record_path = None
+            self.url, self.port = rec["url"], rec.get("port")
+            self.log_path, self.log_start = rec.get("log"), 0
+        if has_starter(rec):
+            return (f"the saltChat that started the server at {self.url} is "
+                    f"still running, so stop it there")
+        try:
+            owners = {os.stat(path).st_uid,
+                      os.stat(f"/proc/{int(rec['pid'])}").st_uid}
+        except OSError:
+            owners = set()
+        if owners != {os.getuid()}:
+            return (f"nothing shows that saltChat started the server at "
+                    f"{self.url} for you, so it is left alone")
+        self.process, self.record_path = Leftover(rec), path
+        return ""
 
     @property
     def ready_timeout(self):
@@ -581,8 +676,8 @@ class WorkerHandle:
         path = d / f"{self.name}.json"
         record = {"name": self.name, "alias": self.entry.alias,
                   "pid": self.process.pid, "port": self.port, "url": self.url,
-                  "started_at": time.time(), "argv": list(argv),
-                  "log": str(self.log_path)}
+                  "started_at": time.time(), "started_by": os.getpid(),
+                  "argv": list(argv), "log": str(self.log_path)}
         tmp = path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(record, indent=2))
         os.replace(tmp, path)

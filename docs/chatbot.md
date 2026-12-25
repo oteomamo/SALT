@@ -129,7 +129,7 @@ conversation for both. The [MCP server](mcp.md) page has the setup.
 | `/worker` | show each worker's connection, calls and mean latency |
 | `/worker probe <name>` | reconnect one worker and report what it serves |
 | `/worker start <name>` | launch a spawn entry's server, `start --all` does them all |
-| `/worker stop <name>` | stop a server this session started |
+| `/worker stop <name>` | stop a server this session started, or one an earlier run of it left up |
 | `/offload <task>` | hand a task to a worker, `/offload @NAME <task>` picks one |
 | `/offload! @NAME` | put the last delegated task to another worker as well |
 | `@NAME <question>` | let that worker answer this turn instead |

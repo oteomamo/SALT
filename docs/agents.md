@@ -997,6 +997,12 @@ is archived rather than believed, because trusting it would point the
 session at a port nothing is serving. The worker's log is kept either
 way, so the reason it went is still on disk.
 
+A server that is still up was left behind by a session that was killed.
+`/worker probe NAME` puts it to use again and `/worker stop NAME` stops
+it. Until then it keeps running, also after you leave. A server whose
+own saltChat is still running, or that another account started, can be
+used but not stopped from here.
+
 ## Seeing what is there
 
 ```

@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.166
+## 3.0.0 - 3.0.167
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -551,6 +551,10 @@ the details, and the 2.11 section below lists each step.
 - **3.0.166** When a worker's server fails to start, the reason from its
   log comes first, for example that the card has no memory left, and the
   end of the log follows once.
+- **3.0.167** A worker's server that a killed session left running can
+  be used again with `/worker probe NAME` and stopped with `/worker stop
+  NAME`, as the message about it says. A server that another running
+  saltChat or another account started can be used but not stopped.
 
 ## 2.11.0 - 2.11.123
 

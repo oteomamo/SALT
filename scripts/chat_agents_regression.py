@@ -658,8 +658,10 @@ def check_worker_files(tmp):
 
     record = json.loads((d / "rec.json").read_text())
     assert set(record) == {"name", "alias", "pid", "port", "url",
-                           "started_at", "argv", "log"}, sorted(record)
+                           "started_at", "started_by", "argv",
+                           "log"}, sorted(record)
     assert record["pid"] == proc.pid, record
+    assert record["started_by"] == os.getpid(), record
     assert record["port"] == h.port and record["url"] == h.url, record
     assert record["name"] == "rec" and record["alias"] == "stub", record
     assert isinstance(record["started_at"], float), record
@@ -685,7 +687,7 @@ def check_worker_files(tmp):
     assert (d / "rec.log").read_text().count("loading weights") == 2, (
         "the log was truncated on restart, losing the run that came before")
     h.stop()
-    print("8. worker files: <name>.json carries 8 pinned fields and is "
+    print("8. worker files: <name>.json carries 9 pinned fields and is "
           "removed on a clean stop, <name>.log survives and is appended to")
 
 
@@ -1210,6 +1212,90 @@ def worker_line(state, line):
     return buf.getvalue()
 
 
+def check_leftover_worker(tmp):
+    """A server whose saltChat was killed: what the next run says about
+    it has to work when typed. While that saltChat runs, the server is
+    not another one's to stop."""
+    d = _FakeState(tmp, []).workers_dir()
+    left = textwrap.dedent(f"""
+        import os, signal, sys
+        sys.path.insert(0, {str(REPO)!r})
+        from salt.agents import roster as R
+        from salt.agents.worker import WorkerHandle
+        h = WorkerHandle(R.RosterEntry(
+            name="left", alias="stub", role="worker", model={STUB_CFG!r},
+            spawn={{"port": "auto",
+                    "command": [sys.executable, {stub_server(tmp)!r}]}}))
+        h.start({str(d)!r})
+        h.wait_ready(timeout=60, poll=0.2)
+        print("up", flush=True)
+        sys.stdin.read()
+        os.kill(os.getpid(), signal.SIGKILL)
+    """)
+
+    def said(state):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            cli.resume_workers(state)
+        return buf.getvalue()
+
+    st = _FakeState(tmp, [spawn_entry(tmp, "left"), spawn_entry(tmp, "own")])
+    rec = {}
+    other = subprocess.Popen([sys.executable, "-c", left], text=True,
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    try:
+        assert other.stdout.readline() == "up\n", "the other run did not start"
+        rec = json.loads((d / "left.json").read_text())
+        out = said(st)
+        assert "from another saltChat is still up" in out, out
+        assert "/worker stop left" not in out, out
+        assert "so stop it there" in worker_line(st, "stop left")
+        assert "unless the saltChat" in worker_line(st, "start left")
+        assert W.still_serving(rec), "a running saltChat lost its server"
+
+        other.communicate("", timeout=60)
+        assert W.still_serving(rec), "the crash took its server along"
+        for out in (said(st), worker_line(st, "start left")):
+            assert ("/worker probe left" in out
+                    and "/worker stop left" in out), out
+        assert "this roster does not start it" in said(
+            _FakeState(tmp, [attach_entry("left")]))
+        # a record that is not this account's reaches the server, no more
+        uid, os.getuid = os.getuid, lambda: -1
+        try:
+            assert "PROBED" in worker_line(st, "probe left")
+            assert "it is left alone" in worker_line(st, "stop left")
+        finally:
+            os.getuid = uid
+        assert W.still_serving(rec), "somebody else's server was stopped"
+
+        out = worker_line(st, "probe left")
+        assert ["left", "worker", "PROBED", "0", "-", rec["url"]] in [
+            line.split() for line in out.splitlines()], out
+        h = st.worker("left")
+        assert h.probe_result.served_model == "some/model", h.probe_result
+        assert "already running" in worker_line(st, "start left")
+        assert [n for n, *_ in st.running_workers()] == ["left"], (
+            "a new worker would be placed on top of it")
+        assert "left: stopped\n" in worker_line(st, "stop left")
+        assert not W.still_serving(rec), "it is still up"
+        assert not (d / "left.json").exists(), "its record is still there"
+
+        # this run's own worker is no leftover, whichever session asks
+        assert "ready, serving" in worker_line(st, "start own")
+        assert not said(st), said(st)
+        worker_line(st, "stop own")
+    finally:
+        other.kill()
+        other.communicate()
+        if W.still_serving(rec):
+            os.kill(rec["pid"], signal.SIGKILL)
+
+    # its pid can be anybody's by now
+    write_record(d, "left", os.getpid(), port=9998)
+    assert "is gone" in said(_FakeState(tmp, [spawn_entry(tmp, "left")]))
+
+
 def check_worker_commands(tmp):
     st = _FakeState(tmp, [spawn_entry(tmp, "w")])
     out = worker_line(st, "")
@@ -1285,9 +1371,12 @@ def check_worker_commands(tmp):
     assert 'self.trie.cache_dir / "workers"' in src, (
         "the workers dir is not anchored on this session's own cache dir, "
         "so two conversations would fight over one worker name")
+    check_leftover_worker(tmp)
     print("14. /worker commands: 7 malformed lines refused, start and stop "
-          "over a real child, a BUSY worker protected, and start --all "
-          "reporting 1 of 2 up")
+          "over a real child, a BUSY worker protected, start --all "
+          "reporting 1 of 2 up, and a server left by a killed run used by "
+          "probe and stopped by stop, unless it is another account's or "
+          "still has its saltChat")
 
 
 def replayed_state(tmp, cid, tok, mdl, turns=TRANSCRIPT, roster=None,
@@ -2669,6 +2758,14 @@ def dead_pid():
     return proc.pid
 
 
+def port_holder(port):
+    """A process that names a port the way a worker's server does. It
+    ends with the suite, when its input does."""
+    return subprocess.Popen(
+        [sys.executable, "-c", "import sys; sys.stdin.read()", "--port",
+         str(port)], stdin=subprocess.PIPE)
+
+
 def write_record(d, name, pid, port=9999):
     d.mkdir(parents=True, exist_ok=True)
     (d / f"{name}.json").write_text(json.dumps({
@@ -2727,7 +2824,8 @@ def check_resume(tmp, tok, mdl):
 
     # pid records: the gone are retired, the living are left alone
     workers = Path(tmp) / "resume_pids" / "workers"
-    gone, mine = dead_pid(), os.getpid()
+    holder = port_holder(9998)
+    gone, mine = dead_pid(), holder.pid
     write_record(workers, "ghost", gone)
     write_record(workers, "alive", mine, port=9998)
     live, archived = W.check_records(workers)
@@ -2763,6 +2861,8 @@ def check_resume(tmp, tok, mdl):
         assert all(h.state == DECLARED for h in state.worker_handles()), (
             "a resumed handle claims a state nobody established")
     finally:
+        holder.kill()
+        holder.communicate()
         with redirect_stdout(io.StringIO()):
             cli.close_ingest(state)
     print("25. resuming a session: ids, totals and origins all continue "
@@ -7134,7 +7234,6 @@ def check_hardening_fixes(tmp, tok, mdl):
     worker's failure arithmetic, a previous run's live server protected
     from a spawn over its record, degenerate reasoning output, and a
     decision that would combine badly with the session's own switches."""
-    import os as _os
     from salt.agents import orchestrator as O
     from salt.agents import protocol as P
     from salt.agents import rules as RU
@@ -7230,7 +7329,8 @@ def check_hardening_fixes(tmp, tok, mdl):
     # reads as nothing
     prev = Path(tmp) / "workers_prev"
     prev.mkdir(exist_ok=True)
-    record = {"name": "s", "pid": _os.getpid(), "port": 1234,
+    holder = port_holder(1234)
+    record = {"name": "s", "pid": holder.pid, "port": 1234,
               "url": "http://127.0.0.1:1234"}
     (prev / "s.json").write_text(json.dumps(record))
     spawn = R.RosterEntry(name="s", alias="stub", role="worker",
@@ -7240,7 +7340,9 @@ def check_hardening_fixes(tmp, tok, mdl):
         keeper.start(prev)
         raise AssertionError("started over a previous run's live server")
     except W.WorkerError as exc:
-        assert "previous run" in str(exc) and str(_os.getpid()) in str(exc)
+        assert "previous run" in str(exc) and str(holder.pid) in str(exc)
+    holder.kill()
+    holder.communicate()
     record["pid"] = 2 ** 30
     (prev / "s.json").write_text(json.dumps(record))
     assert keeper._previous_run(prev) == "", (
