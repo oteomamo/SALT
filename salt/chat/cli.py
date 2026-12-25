@@ -2210,7 +2210,8 @@ def build_stats(state):
                          state.coverage_gc or state.coverage_max_keys
                          or state.coverage_half_life
                          or state.stable_coverage_keys)},
-        "memory": {"n_near_dups": t.n_near_dups, "n_masked": t.n_masked},
+        "memory": {"n_near_dups": t.n_near_dups, "n_masked": t.n_masked,
+                   "n_renewed": t.n_renewed},
         "delegations": state.delegation_stats,
         "rounds": state.agent_stats,
         "signals": signals_report(state),
@@ -2366,7 +2367,11 @@ def print_stats(state, payload=None):
               f"sentences suppressed earlier in this session")
     # same reason as the near-dup counter: masking happens at ingest,
     # so a resumed session reports its state even with the flag off
-    n_masked = d["memory"]["n_masked"]
+    n_renewed = d["memory"]["n_renewed"]
+    n_masked = d["memory"]["n_masked"] - n_renewed
+    if n_renewed:
+        print(f"said again: {n_renewed} sentences moved to where they were "
+              f"said last")
     if sw["max_sentences"]:
         note = ("" if sw["coverage_bounded"] else
                 " - no coverage bound is on, so the theme keys those "
@@ -2505,7 +2510,7 @@ def add_to_trie(state, text, role, source=None, origin=None, sentences=None,
                                sentences=sentences, keep=keep,
                                dedup_cos=dedup_cos,
                                max_sentences=state.max_sentences, save=save,
-                               filed_at=filed_at)
+                               filed_at=filed_at, renew=True)
 
 
 def submit_ingest(state, text, role, save=True, context=None, origin=None,

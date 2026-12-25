@@ -314,6 +314,7 @@ class SessionTrie:
         self.load_repair = None         # last load's reconcile record (None = clean)
         self._disk = None               # the write of the files last read or made here
         self._synced = 0, 0             # rows and turns that write already holds
+        self._renewed = set()           # rows since then that were said before
 
         # --- counters ---
         self.dim = None
@@ -342,6 +343,15 @@ class SessionTrie:
     @property
     def n_masked(self):
         return len(self.alive) - self.n_alive
+
+    @property
+    def n_renewed(self):
+        """How many masked rows were said again later by the same speaker."""
+        if all(self.alive):
+            return 0
+        said = self._said_at()
+        return sum(self._said(i) in said for i in range(self.n_sentences)
+                   if not self.alive[i])
 
     @property
     def live_words(self):
@@ -449,6 +459,27 @@ class SessionTrie:
     def _norm_hash(text):
         return hashlib.sha1(" ".join(text.lower().split()).encode("utf-8")).hexdigest()
 
+    def _said(self, row):
+        """Who said a row, and what."""
+        return (self.roles[row], self.origins[row],
+                self._norm_hash(self.texts[row]))
+
+    def _said_at(self):
+        """The living rows of the conversation by who said what."""
+        rows = {}
+        for i in range(self.n_sentences):
+            if self.alive[i] and self.sources[i] is None:
+                rows.setdefault(self._said(i), []).append(i)
+        return rows
+
+    def _retire(self, row):
+        """Mask one row. What is derived from it goes with it: two rows can
+        hold the same text, which costs the living one a re-derivation and
+        never a wrong answer."""
+        self.alive[row] = False
+        self._kw_df_drop(self.keyword_weights[row])
+        self._lex.pop(self.texts[row], None)
+
     def _lines_of(self, source):
         """The hashes of what a file's branch holds."""
         return {self._norm_hash(t) for t, s, on
@@ -458,7 +489,7 @@ class SessionTrie:
     def add_turn(self, text, role="user", *, tokenizer, model, device="cpu",
                  source=None, origin=None, sentences=None, keep=None,
                  dedup_cos=None, max_sentences=None, save=True,
-                 filed_at=None):
+                 filed_at=None, renew=False):
         """Split/filter/encode NEW text and append it to the growing corpus.
 
         Runs the dense-attention keyword pass and the BGE [CLS] embedding pass on
@@ -530,6 +561,12 @@ class SessionTrie:
         on this call's rows. Default None stamps the moment of ingest,
         as always; a replay of an old conversation can pass the time
         the exchange really happened so the stored gaps stay true.
+
+        `renew` (opt-in) keeps a sentence of the conversation where its
+        speaker said it last: said again, it is stored anew and the earlier
+        row is masked, so of A, B and A again the last one stands. What the
+        user says is stored too when somebody else said it before. By
+        default, and under `dedup_cos`, a repeat adds nothing.
         """
         if role not in VALID_ROLES:
             raise ValueError(f"role must be one of {VALID_ROLES}, got {role!r}")
@@ -564,12 +601,21 @@ class SessionTrie:
         # here, a message whose encoding fails could never be sent again
         seen = (self._seen_hashes if source is None
                 else self._lines_of(source))
-        fresh, noted = [], set()
-        for s in sentences:
-            h = self._norm_hash(s)
-            if h not in seen and h not in noted:
-                noted.add(h)
-                fresh.append(s)
+        hashes = [self._norm_hash(s) for s in sentences]
+        renew = (renew and source is None and dedup_cos is None
+                 and not seen.isdisjoint(hashes))
+        said_at = self._said_at() if renew else {}
+        fresh, noted, earlier = [], set(), {}
+        for s, h in zip(sentences, hashes):
+            if h in noted:
+                continue
+            if h in seen:
+                rows = said_at.get((role, origin, h), [])
+                if not rows and not (renew and role == "user"):
+                    continue
+                earlier[h] = rows
+            noted.add(h)
+            fresh.append(s)
         n_filtered = len(all_texts) - len(fresh)
         if not fresh:
             turn = self._next_turn_index
@@ -578,12 +624,19 @@ class SessionTrie:
                     "masked": 0, "n_total": self.n_sentences, "turn": turn}
 
         # --- the two expensive model passes, on NEW sentences only ---
-        attn = run_dense_attention(
-            fresh, tokenizer, model,
-            max_keywords_ratio=self.config["max_keywords_ratio"], overlap_sents=2)
-        bge = np.asarray(
-            get_bge_sentence_embeddings(fresh, tokenizer, model, device),
-            dtype=np.float32)
+        # one said before has its vector and keywords from its earlier row
+        had = [(earlier.get(self._norm_hash(s)) or [None])[-1] for s in fresh]
+        new = [s for s, row in zip(fresh, had) if row is None]
+        attn = iter(run_dense_attention(
+            new, tokenizer, model,
+            max_keywords_ratio=self.config["max_keywords_ratio"],
+            overlap_sents=2) if new else ())
+        bge = iter(np.asarray(
+            get_bge_sentence_embeddings(new, tokenizer, model, device),
+            dtype=np.float32) if new else ())
+        attn = [next(attn) if row is None else None for row in had]
+        bge = np.stack([next(bge) if row is None else self.embeddings[row]
+                        for row in had])
 
         if self.dim is None:
             self.dim = int(bge.shape[1])
@@ -636,8 +689,8 @@ class SessionTrie:
         self._seen_hashes |= noted
         for i, sent in enumerate(fresh):
             ar = attn[i]
-            kw = {}
-            for j, w in enumerate(ar["word_labels"]):
+            kw = {} if ar else dict(self.keyword_weights[had[i]])
+            for j, w in enumerate(ar["word_labels"] if ar else ()):
                 if w in ar["important_words"] and is_content_word(w):
                     if j < len(ar["word_attns"]):
                         kw[w] = max(kw.get(w, 0.0), float(ar["word_attns"][j]))
@@ -653,6 +706,11 @@ class SessionTrie:
             self.alive.append(True)
             self._kw_df_add(kw)
             self._next_sentence_index += 1
+            rows = earlier.get(self._norm_hash(sent))
+            if rows is not None:
+                self._renewed.add(self.n_sentences - 1)
+                for row in rows:
+                    self._retire(row)
 
         self.embeddings = (bge if self.embeddings is None
                            else np.vstack([self.embeddings, bge]))
@@ -741,21 +799,18 @@ class SessionTrie:
         if n_evict <= 0:
             return 0
         for i in live_conv[:n_evict]:
-            self.alive[i] = False
-            self._kw_df_drop(self.keyword_weights[i])
             # Derived state follows the row out of memory, or the cap
             # would bound what selection reads while the tokens of every
-            # sentence ever said stayed resident. Two rows can hold the
-            # same text (a withdrawn near-dup hash, a repaired load), and
-            # dropping a living row's entry with them costs that row one
-            # re-derivation, never a wrong answer.
-            self._lex.pop(self.texts[i], None)
-            # The verbatim-dedupe hash goes with it: a masked sentence
-            # lives in memory nowhere, so an exact re-send must be judged
-            # afresh, not dropped against a dead row (the near-dup path
-            # withdraws for the same reason). Another living row can only
-            # hold the same text in a file, which reads its own lines.
-            self._seen_hashes.discard(self._norm_hash(self.texts[i]))
+            # sentence ever said stayed resident.
+            self._retire(i)
+        # The verbatim-dedupe hash goes with it: a masked sentence that no
+        # living row holds must be judged afresh when it is sent again, not
+        # dropped against a dead row (the near-dup path withdraws for the
+        # same reason).
+        self._seen_hashes -= (
+            {self._norm_hash(self.texts[i]) for i in live_conv[:n_evict]}
+            - {self._norm_hash(t) for t, on in zip(self.texts, self.alive)
+               if on})
         return n_evict
 
     # ── compression ───────────────────────────────────────────────────────
@@ -1796,8 +1851,14 @@ class SessionTrie:
         held = {s: whole._seen_hashes if s is None else whole._lines_of(s)
                 for s in set(self.sources[n:])}
         new = [i for i in range(n, self.n_sentences)
-               if self._norm_hash(self.texts[i]) not in held[self.sources[i]]
+               if (i in self._renewed or self._norm_hash(self.texts[i])
+                   not in held[self.sources[i]])
                and (self.alive[i] or self.texts[i] not in there)]
+        again = self._renewed.intersection(new)
+        said_at = whole._said_at() if again else {}
+        for i in again:
+            for row in said_at.get(self._said(i), []):
+                whole._retire(row)
         for name in ROW_LISTS:
             getattr(whole, name).extend(getattr(self, name)[i] for i in new)
         if new:
@@ -1849,6 +1910,7 @@ class SessionTrie:
         if whole is not self:
             self._disk = False      # no write is the one held here
         self._synced = self.n_sentences, self._next_turn_index
+        self._renewed.clear()
         self.dirty = False
 
     def _write(self):

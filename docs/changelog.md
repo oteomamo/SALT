@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.78
+## 3.0.0 - 3.0.79
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -284,6 +284,9 @@ the details, and the 2.11 section below lists each step.
 - **3.0.78** A line that stands in two attached files is remembered for
   both. The second of two contracts made from one template kept only the
   lines that differ, and a question about the rest of it found nothing.
+- **3.0.79** A statement said again counts as said now. After "we ship
+  on Monday", "on Thursday" and "on Monday" again, memory ended on
+  Thursday. What you say is kept also when a reply said it first.
 
 ## 2.11.0 - 2.11.123
 

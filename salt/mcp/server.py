@@ -342,7 +342,9 @@ def add_turns(engine, pool, conversation_id, exchange, sync=False,
     what keeps the trie single-submitter - and a failure is named in the
     `warnings` of this reply rather than of the next read.
     `new_sentences` counts what this call's own messages have stored by
-    the time it answers.
+    the time it answers. A message or one exchange moves what it says again
+    to where it was said last, a longer list may be a history sent once
+    more and leaves it in place.
     """
     from salt.engine.chat_text import keep_chat_unit
     if pool.read_only:
@@ -373,7 +375,8 @@ def add_turns(engine, pool, conversation_id, exchange, sync=False,
             info = session.trie.add_turn(
                 text, role=role, tokenizer=engine.tokenizer,
                 model=engine.model, device=engine.device, save=False,
-                keep=keep_chat_unit if role == "user" else None)
+                keep=keep_chat_unit if role == "user" else None,
+                renew=len(rows) <= 2)
         stored.append(info["added"])
 
     for role, text in rows:

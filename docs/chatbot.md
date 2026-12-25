@@ -498,8 +498,10 @@ contents under it.
 Conversation excerpts carry their **provenance**: the turn, the
 speaker, and how long ago. The model can tell your words from its own,
 see which of two conflicting statements came later, and answer "what
-did I decide this morning". `--no-turn-labels` restores the plain
-anonymous header.
+did I decide this morning". A sentence said again is kept where it was
+said last, so a decision you return to reads as the newest one. With
+`--dedup-cos` a repeat is skipped and stays where it was said first.
+`--no-turn-labels` restores the plain anonymous header.
 
 A worker's answer kept with `--offload-ingest` is headed `[from
 delegated work - turn 14, qwen05, 2h ago]` instead, naming the worker in

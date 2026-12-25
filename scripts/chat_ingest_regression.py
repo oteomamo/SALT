@@ -55,6 +55,11 @@ worker mirroring chat_turn's order - and asserts:
  20. A line that stands in two attached files is in the branch of each,
      also when two programs attach one file each. The same file attached
      again adds nothing, nor does a reply that repeats a file's line.
+ 21. A sentence said again by the same speaker is kept where it was said
+     last, one living row of it, through a save, a size limit and a second
+     program. The user's own words are stored when a reply said them
+     first, a reply that repeats the user adds nothing, and without the
+     option neither does anybody.
 
 Needs the BGE encoder (fetched to the HF cache on first use). The CPU
 run takes under a minute. Refuses to run under `python -O`.
@@ -73,8 +78,10 @@ import sys
 import tempfile
 import threading
 import time
+from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import numpy as np
 
@@ -393,6 +400,75 @@ def check_same_lines(tmp, tok, mdl, device):
     assert held(whole) == files, held(whole)
     print("same lines: two files that share clauses hold all of theirs, "
           "attached by one program or by two")
+
+
+def check_said_again(tmp, tok, mdl, device):
+    from salt.engine import session_trie
+    kw = dict(tokenizer=tok, model=mdl, device=device)
+    monday, thursday, other = (
+        "We ship the new version on Monday morning.",
+        "We ship the new version on Thursday evening.",
+        "The release notes are written by the support team.")
+
+    def opened(cid):
+        return SessionTrie(cid, cache_dir=tmp, model_name=BGE_MODEL)
+
+    def alive(trie):
+        assert trie._live_kw_df() == Counter(
+            k for kw, on in zip(trie.keyword_weights, trie.alive) if on
+            for k in kw), "the keyword counts lost their rows"
+        return [t for t, on in zip(trie.texts, trie.alive) if on]
+
+    for cid, more, want in (
+            ("again-off", {}, [monday, thursday]),
+            ("again-gate", {"renew": True, "dedup_cos": 0.999},
+             [monday, thursday]),
+            ("again", {"renew": True}, [thursday, monday])):
+        trie = opened(cid)
+        for line in (monday, thursday, monday):
+            trie.add_turn(line, "user", **kw, **more)
+        assert alive(trie) == want, (cid, trie.texts, trie.alive)
+        assert alive(opened(cid)) == want, cid
+    assert trie.turns == [0, 1, 2] and trie.n_renewed == 1
+    assert trie.add_turn(monday.upper(), "assistant", renew=True,
+                         **kw)["added"] == 0, "an echo took the user's place"
+    trie.add_turn(other, "assistant", renew=True, **kw)
+    assert trie.add_turn(other, "user", renew=True, **kw)["added"] == 1
+    assert alive(trie) == [thursday, monday, other, other]
+    # the older of the two goes first, and the text is still known
+    trie.add_turn("The build takes forty minutes on the old machine.", "user",
+                  renew=True, max_sentences=2, **kw)
+    assert alive(trie)[0] == other and trie.n_alive == 2, alive(trie)
+    assert trie.add_turn(other, "assistant", renew=True, **kw)["added"] == 0
+
+    # a reply that gives a long text again costs what is new in it
+    met, encode = [], session_trie.get_bge_sentence_embeddings
+    trie, rope = opened("again-long"), "The tug needs a new rope."
+    trie.add_turn(f"{monday} {thursday}", "assistant", **kw)
+    with mock.patch.object(session_trie, "get_bge_sentence_embeddings",
+                           lambda new, *args: met.extend(new) or encode(
+                               new, *args)):
+        for more in (rope, ""):
+            trie.add_turn(f"{monday} {thursday} {more}", "assistant",
+                          renew=True, **kw)
+    assert met == [rope], met
+    assert alive(trie) == [rope, monday, thursday], alive(trie)
+    first, last = trie.texts.index(monday), len(trie.texts) - 2
+    assert (trie.embeddings[first] == trie.embeddings[last]).all()
+    assert trie.keyword_weights[first] == trie.keyword_weights[last] != {}
+
+    one, two = opened("again-shared"), opened("again-shared")
+    one.add_turn(monday, "user", **kw)
+    two.refresh()
+    one.add_turn(thursday, "user", renew=True, save=False, **kw)
+    one.add_turn(monday, "user", renew=True, save=False, **kw)
+    two.add_turn(other, "assistant", renew=True, **kw)
+    two.add_turn(monday, "user", renew=True, **kw)
+    one.save()
+    assert alive(opened("again-shared")) == [other, thursday, monday], (
+        opened("again-shared").texts)
+    print("said again: a repeated sentence stands where it was said last, "
+          "one row of it, also between two programs")
 
 
 def run_transcript(mode, cache_dir, tok, mdl, device, budget):
@@ -888,6 +964,9 @@ def main():
 
         # assert 20: a line that stands in two files
         check_same_lines(tmp, tok, mdl, args.device)
+
+        # assert 21: a sentence said again
+        check_said_again(tmp, tok, mdl, args.device)
 
         # assert 14: the word-budget cap (W20)
         ckw = dict(tokenizer=tok, model=mdl, device=args.device)

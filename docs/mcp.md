@@ -190,9 +190,14 @@ when the next thing you do is read.
 A short message such as "Door code: 4471" is remembered like any other.
 In the reply `added` counts the messages the call took in, and
 `new_sentences` the sentences of theirs that are stored so far, which is
-the final number when `sync` was set. It is 0 for a message the
-conversation already holds word for word, and for one that has no words
-in it or is mostly a link.
+the final number when `sync` was set. It is 0 for a message that has no
+words in it or is mostly a link.
+
+A sentence its speaker says again moves to where it was said last, so
+after "we deploy on Monday", "on Thursday" and "on Monday" again, Monday
+is the newest word on it. In an `exchange` of more than two messages a
+repeat adds nothing instead, since a long list is often a history that was
+sent before.
 
 `session_memory` is the read. Give it a query and it returns the labeled
 memory block a chat turn would be given: excerpts grouped by where they

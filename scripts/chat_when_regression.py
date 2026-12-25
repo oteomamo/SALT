@@ -548,7 +548,7 @@ def check_command_census(tmp, tok, mdl, device):
                                                "pinned": 1, "plain": 1,
                                                "empty": 1}, c
     assert cli.build_stats(st)["when_census"] == c
-    n_before = st.trie.n_sentences
+    n_before = sum(st.trie.alive)
     turn(st, DATED)
     text = stats_text(st)
     held = st.last_when["rows_out"]
