@@ -41,9 +41,10 @@ the conversation rows a window holds out. Groups:
      what was said weeks earlier; a time with no rows selects as off
      does and says so; under off a dated line selects as before.
   D. THE COMMAND AND THE CENSUS - /when shows, sets and pins; a pinned
-     window holds out under off and clears on a mode; a time that does
-     not read is refused; the census counts every turn looked at; and
-     /stats prints the window and the census.
+     window holds out under off and clears on a mode; a pinned "today"
+     is the day of each turn; a time that does not read, or that no
+     calendar reaches, is refused; the census counts every turn looked
+     at; and /stats prints the window and the census.
   E. THE TURN'S OWN TIME - a scripted run whose items carry timestamps
      tells the model how long ago a row was said counted from the
      item's time and not from the day the run is made.
@@ -317,8 +318,8 @@ def check_rows(tmp):
     assert held is None and rec["note"] == W.EMPTY, rec
     assert W.decide("auto", "Anything else?", trie, ANCHOR) == (None, None)
     assert W.decide("off", "What did we talk about on 8 May 2023?", trie, ANCHOR) == (None, None)
-    pinned = W.parse("25 May 2023", ANCHOR)
-    held, rec = W.decide("off", "Anything else?", trie, ANCHOR, pinned=pinned)
+    held, rec = W.decide("off", "Anything else?", trie, ANCHOR,
+                         pinned="25 May 2023")
     assert held == {0, 1, 2} and rec["mode"] == W.PINNED, rec
     trie.alive[3] = False
     held, rec = W.decide("auto", "on 8 May 2023", trie, ANCHOR)
@@ -377,7 +378,7 @@ def check_rows(tmp):
                               trie, ANCHOR, vector=vec)
         assert near["rows_near"] == 1, ("a word found nowhere", held, near)
         held, near = W.decide("auto", line, trie, ANCHOR, vector=vec,
-                              pinned=W.parse("8 May 2023", ANCHOR))
+                              pinned="8 May 2023")
         assert held == {3, 4} and near["rows_near"] == 0, (held, near)
     finally:
         W.NEAREST = many
@@ -583,7 +584,10 @@ def check_command_census(tmp, tok, mdl, device):
     st = chat_session(tmp / "d", tok, mdl, device, ["--when", "off"])
     assert cli.when_command(st, []) == "time window: off"
     assert cli.build_stats(st)["when_census"] is None
-    assert cli.when_command(st, ["nonsense", "words"]).startswith("Could not read a time")
+    for words in (["nonsense", "words"], ["99999999", "days", "ago"],
+                  ["99999", "months", "ago"], ["December", "9999"]):
+        assert cli.when_command(st, words).startswith("Could not read a time")
+        assert st.when_pinned is None, words
     assert cli.when_command(st, ["25", "May", "2023"]) == (
         "time window: pinned, 25 May 2023 until the next /when")
     assert cli.when_command(st, []) == "time window: pinned, 25 May 2023"
@@ -616,10 +620,23 @@ def check_command_census(tmp, tok, mdl, device):
     assert st.last_when is None and st.when_stats["asked"] == 5
     assert cli.build_stats(st)["when_census"] == st.when_stats
     assert "/when" in cli.COMMANDS and "/when" in cli.HELP
+    for words, label in ((["2023"], "in 2023 (2023)"), (["May"], "in May ("),
+                         (["2022", "to", "2023"], "in 2022 to 2023 (")):
+        assert cli.when_command(st, words).startswith(
+            f"time window: pinned, {label}"), words
+    now = datetime.now()
+    assert cli.when_command(st, ["today"]) == (
+        f"time window: pinned, today ({now.day} {now:%B %Y}) until the next "
+        f"/when")
+    for at, label in ((MAY8, "8 May 2023"), (MAY25, "25 May 2023")):
+        with redirect_stdout(io.StringIO()):
+            cli.chat_turn(st, UNDATED, filed_at=at + 3600)
+        assert st.last_when["label"] == label, st.last_when
     print("D. command and census: /when shows, sets and pins, a pinned window "
-          "holds out under off and clears on a mode, an unreadable time is "
-          "refused, the census counts what was looked at, and /stats prints "
-          "the window and the census")
+          "holds out under off and clears on a mode, a pinned today is the "
+          "day of each turn, a year alone is read and an unreadable time "
+          "refused, the census counts "
+          "what was looked at, and /stats prints the window and the census")
 
 
 def labels_of(prompt):

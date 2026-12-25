@@ -3026,24 +3026,32 @@ def when_command(state, rest):
     every turn until the next /when."""
     if not rest:
         if state.when_pinned is not None:
-            return f"time window: pinned, {pinned_label(state)}"
+            return (f"time window: pinned, "
+                    f"{pinned_label(state, state.when_pinned)}")
         return f"time window: {state.when_mode}"
     arg = " ".join(rest)
     if arg.lower() in when_module.MODES:
         state.when_mode, state.when_pinned = arg.lower(), None
         return f"time window: {state.when_mode}"
-    spec = when_module.parse(arg, time.time())
-    if spec is None:
-        return (f"Could not read a time in {arg!r}: say a day, a month, a "
-                f"year, or a span such as 'last week'. Time window unchanged.")
-    state.when_pinned = spec
-    return f"time window: pinned, {pinned_label(state)} until the next /when"
+    # "2024" and "March to May" are times here, though not in a sentence
+    for words in (arg, f"in {arg}"):
+        try:
+            label = when_module.parse(words) and pinned_label(state, words)
+        except (OverflowError, ValueError):     # "99999999 days ago"
+            label = None
+        if label:
+            state.when_pinned = words
+            return f"time window: pinned, {label} until the next /when"
+    return (f"Could not read a time in {arg!r}: say a day, a month, a "
+            f"year, or a span such as 'last week'. Time window unchanged.")
 
 
-def pinned_label(state):
+def pinned_label(state, words):
+    """A time to pin as it was typed, and what it is right now."""
     years = when_module.years_of(state.trie) or [time.localtime().tm_year]
-    w = when_module.window(state.when_pinned, years[0])
-    return w[2] if w else "a day that year lacks"
+    w = when_module.window(when_module.parse(words), years[0])
+    label = w[2] if w else "a day that year lacks"
+    return label if label.lower() == words.lower() else f"{words} ({label})"
 
 
 def handle_command(line, state):

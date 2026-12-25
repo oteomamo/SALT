@@ -414,11 +414,12 @@ searches every row as before.
 
 `/when auto` and `/when off` set the mode for the session, and `/when
 <time>` pins a window, `/when last week` for instance, for every turn
-until the next `/when`. `/stats` shows the window a turn searched, how
-many rows it held in and out, and a census of how the session's turns
-came out. The ledger carries the window's label and the rows held out
-on such turns. A scripted turn's `timestamp` is the moment of asking
-for its relative spans.
+until the next `/when`. The words are read again on every turn, so
+`/when today` moves on with the days. `/stats` shows the window a turn
+searched, how many rows it held in and out, and a census of how the
+session's turns came out. The ledger carries the window's label and the
+rows held out on such turns. A scripted turn's `timestamp` is the moment
+of asking for its relative spans.
 
 ## A question beside a long text
 

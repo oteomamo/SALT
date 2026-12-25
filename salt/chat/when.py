@@ -445,8 +445,9 @@ def decide(mode, line, trie, anchor=None, pinned=None, vector=None,
            hidden=(), budget=float("inf")):
     """The window for one turn as (held out, record): held out is None
     when the turn is not windowed; the record says what was decided, or
-    None when there was nothing to decide. A pinned spec wins over the
-    mode; under `auto` the line decides; under `off` nothing else does.
+    None when there was nothing to decide. The words of a pinned time win
+    over the mode and are read again each turn, so "today" moves on;
+    under `auto` the line decides; under `off` nothing else does.
     A day or a month without a year tries the conversation's own years,
     latest first, and the anchor's year last. With `vector`, the encoded
     question, up to NEAREST rows from outside stay in when the question's
@@ -456,8 +457,8 @@ def decide(mode, line, trie, anchor=None, pinned=None, vector=None,
     holds nothing out. A pinned window is always strict. Never raises
     into a turn."""
     try:
-        spec = pinned if pinned is not None else (
-            parse(line, anchor) if mode == "auto" else None)
+        spec = (parse(pinned, anchor) if pinned is not None
+                else parse(line, anchor) if mode == "auto" else None)
         if spec is None:
             return None, None
         how = PINNED if pinned is not None else mode
