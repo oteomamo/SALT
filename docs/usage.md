@@ -62,6 +62,10 @@ paragraph label survives compression. `--code` treats physical lines as records
 with identifier keywords and file/function structure, keeping the completion-site
 tail. Both modes are chosen automatically by `scripts/run_datasets.sh`.
 
+A record that is a list of examples, such as pairs of `Question:` and `Type:`
+or lines numbered `Paragraph 12:`, is recognized without a flag. Whole examples
+are kept, evenly spread over the list.
+
 ## Batch runs
 
 Compress all LongBench tasks present at the data path and evaluate the outputs

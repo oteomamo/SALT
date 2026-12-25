@@ -27,6 +27,8 @@ Asserts:
   8. With --whole-text a record is read as a document is. Its short lines,
      its < and > and its alphabet stay, the tags of a web page do not, and
      a text that looks like a list of examples is read like any other.
+  9. A text that mentions a "Paragraph" often is no list of examples, and
+     its question is looked at. Lines numbered "Paragraph 12:" are one.
 
 Needs the BGE encoder (downloaded to the HF cache on first use). CPU is
 the default device.
@@ -57,6 +59,7 @@ import torch
 from salt.compress import main as salt
 from salt.engine import compressor
 from salt.engine.compressor import metadata_path
+from salt.engine.fewshot import detect
 
 STORY = (
     "The harbour library opened in the spring of 1987 after two years of "
@@ -420,6 +423,35 @@ def check_whole_text(tmp, device):
           f"a record comes out as the same document does")
 
 
+def check_paragraphs(tmp, device):
+    data, out = tmp / "answer.jsonl", tmp / "answer_out.jsonl"
+    topics = ("the date", "the speed of the van", "the road", "the lights",
+              "the trailer", "the weather", "the skid marks", "the brakes",
+              "the call to the police", "the report", "the tow truck")
+    answer = ("The defendant offers to settle the whole matter for 18,500 "
+              "dollars. This offer stays open until the first hearing. "
+              + " ".join(f"Answering Paragraph {i} of the complaint, the "
+                         f"defendant denies the statement about {topic}."
+                         for i, topic in enumerate(topics, 1)))
+    data.write_text(json.dumps({
+        "_id": "a", "context": answer,
+        "input": "For what amount does the defendant offer to settle?"}))
+    run("--data", str(data), "--output", str(out), "--device", device)
+    rec, = rows(out)
+    assert "18,500 dollars" in rec["context"], rec["context"]
+    assert rec["compression_stats"]["method"] == "trie_coverage_celf"
+    for text in (answer, answer.replace(". ", ".\n"),
+                 answer.replace("Answering Paragraph", "\nParagraph")):
+        assert not detect(text).detected, text
+    listed = "\n\n".join(f"Paragraph {i}: It tells of {topic}."
+                         for i, topic in enumerate(topics, 1))
+    found = detect(listed)
+    assert found.pattern_name == "numbered_paragraphs", found
+    assert len(found.blocks) == len(topics), found
+    print(f"9. a text with {len(topics)} mentions of a paragraph keeps the "
+          f"answer to its question, and {len(topics)} numbered ones are a list")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--device", default="cpu")
@@ -434,6 +466,7 @@ def main():
         check_languages(tmp, args.device)
         check_left_out(tmp, args.device)
         check_whole_text(tmp, args.device)
+        check_paragraphs(tmp, args.device)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("PASS")

@@ -16,6 +16,7 @@ Supported patterns (extensible via EXEMPLAR_PATTERNS):
   - question_type:     Question + Type pairs       (TREC)
   - dialogue_summary:  Dialogue + Summary pairs     (SAMSum)
   - passage_qa:        Passage + Question + Answer   (TriviaQA)
+  - numbered_paragraphs: lines that open with "Paragraph 12:"
 
 Architecture:
   detect(context) → FewshotResult   (pure classification, no compression)
@@ -43,6 +44,8 @@ class ExemplarPattern:
         delimiter:  String that starts each exemplar block.
         label:      String that marks the supervised label within a block.
         min_pairs:  Minimum delimiter+label co-occurrences to trigger.
+        form:       Regex the delimiter is part of, found min_pairs times
+                    too, for a delimiter that is a word of ordinary text.
         strategy:   'bypass' = select complete blocks within budget.
     """
     name: str
@@ -50,6 +53,7 @@ class ExemplarPattern:
     label: str
     min_pairs: int = 5
     strategy: str = "bypass"
+    form: str = ""
 
 
 # Order matters: more specific patterns first to avoid false positives.
@@ -72,6 +76,7 @@ EXEMPLAR_PATTERNS: list[ExemplarPattern] = [
         delimiter="Paragraph ",
         label="Paragraph ",
         min_pairs=10,
+        form=r"(?m)^[^\S\n]*Paragraph \d+:",
     ),
     ExemplarPattern(
         name="passage_qa",
@@ -128,6 +133,9 @@ def _try_pattern(context: str, pattern: ExemplarPattern) -> FewshotResult:
     n_labels = context.count(pattern.label)
 
     if n_delimiters < pattern.min_pairs or n_labels < pattern.min_pairs:
+        return FewshotResult()
+    if pattern.form and (len(re.findall(pattern.form, context))
+                         < pattern.min_pairs):
         return FewshotResult()
 
     # Require rough balance: the counts should be within a factor of 3.

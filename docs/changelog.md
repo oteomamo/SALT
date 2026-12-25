@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.108
+## 3.0.0 - 3.0.109
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -362,6 +362,9 @@ the details, and the 2.11 section below lists each step.
   its cleaning left out, and which records came out empty and why. The
   new `--whole-text` reads a record the way `--doc` reads a file. Use it
   for notes, lists, chat logs, tables and text in other languages.
+- **3.0.109** A text that mentions a "Paragraph" many times, such as a
+  court filing, is compressed for its question again. Only lines
+  numbered `Paragraph 12:` are taken for a list of examples.
 
 ## 2.11.0 - 2.11.123
 
