@@ -45,6 +45,7 @@ conversation without re-reading the document.
 - [Installation](#-installation)
 - [Quick start](#-quick-start)
 - [Chatbot mode](#-chatbot-mode)
+- [MCP server](#-mcp-server)
 - [Results](#-results)
 - [Contributing](#-contributing)
 - [Reference](#-reference)
@@ -278,6 +279,24 @@ Helper models can take a turn apart and answer the pieces before the
 reply is written. The
 [Agents](https://oteomamo.github.io/SALT/latest/agents/) page covers the
 roster, the round, and the flags that turn it on.
+
+## 🔌 MCP server
+
+`salt-mcp` gives Claude Code, Codex, Cursor and other programs a memory
+that lasts longer than one chat. It also answers questions about a long
+file without the file entering the chat. Install the extra and add it to
+Claude Code:
+
+```bash
+pip install -e ".[mcp]"
+claude mcp add --scope user salt -- salt-mcp --tools memory
+```
+
+Then say "remember that the dentist is on March 3", open a new chat, and
+ask when the dentist is. The
+[MCP server](https://oteomamo.github.io/SALT/latest/mcp/) page has the
+line for each of the other programs, and two hooks that save every
+message without waiting for the model to do it.
 
 ## 🔬 Results
 
