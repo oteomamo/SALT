@@ -12,7 +12,10 @@ reported as a refusal with its type named, because a traceback over a
 protocol is an internal detail escaping into somebody else's editor.
 """
 
+import ctypes
 import threading
+import time
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 
 # what to tell a client about the names in its call, set before the tool
@@ -27,6 +30,8 @@ MISNAMED = ContextVar("misnamed", default="")
 # life of the process. Serial is also what the module docstrings have
 # promised all along; this lock is just that promise made true
 SERIAL = threading.Lock()
+# a call that takes longer than this has worked on a long text
+LONG_CALL_S = 1.0
 
 # code -> the phrase every message under it begins with
 PREFIXES = {
@@ -55,6 +60,25 @@ class ToolError(ValueError):
         super().__init__(f"{PREFIXES[self.code]} {self.message}")
 
 
+def give_back():
+    """Return to the system what a long text took, which the C library of
+    Linux keeps for the next one."""
+    with suppress(OSError, AttributeError):
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+
+
+@contextmanager
+def alone():
+    """One call at a time."""
+    with SERIAL:
+        began = time.monotonic()
+        try:
+            yield
+        finally:
+            if time.monotonic() - began > LONG_CALL_S:
+                give_back()
+
+
 def guarded(fn, *args, **kwargs):
     """Run one tool body, and let nothing out of it untyped.
 
@@ -67,7 +91,7 @@ def guarded(fn, *args, **kwargs):
     from salt.agents.roster import RosterError
     from salt.mcp.pool import SessionError
     try:
-        with SERIAL:
+        with alone():
             out = fn(*args, **kwargs)
         if MISNAMED.get():
             out["warnings"] = [*out.get("warnings", []), MISNAMED.get()]

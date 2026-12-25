@@ -75,6 +75,8 @@ client does, and covers the surface a client depends on:
      it, other conversations go on, and the next call after the trouble
      saves all of it. What a stopped server had left stays in its file
      until then.
+ 21. Threads: on a CPU the encoder takes four, or what OMP_NUM_THREADS
+     says.
 
 Skips with exit 0 when the mcp extra is not installed, so a plain
 install stays green. CPU only, no GPU and no model.
@@ -1301,6 +1303,40 @@ def check_hub_logging():
           "off the server's stderr, its warnings still show")
 
 
+def check_threads():
+    code = ("import torch; torch.set_num_threads(8); "
+            "from salt.engine import compressor; "
+            "compressor.load_bge = lambda *a: (None, torch.nn.Identity()); "
+            "from salt.mcp.server import Engine; "
+            "Engine('cpu').ready(); print(torch.get_num_threads())")
+    env = dict(os.environ)
+    env.pop("MKL_THREADING_LAYER", None)
+    for said, want in ((None, "4"), ("8", "8")):
+        env.pop("OMP_NUM_THREADS", None)
+        if said:
+            env["OMP_NUM_THREADS"] = said
+        out = subprocess.run([sys.executable, "-c", code], text=True,
+                             capture_output=True, cwd=REPO, env=env)
+        assert out.stdout.strip() == want, (
+            f"with OMP_NUM_THREADS {said} the encoder takes "
+            f"{out.stdout.strip()!r} threads: {out.stderr[-400:]}")
+    from salt.mcp.server import main as start
+    with mock.patch.dict(os.environ), mock.patch("builtins.print"):
+        os.environ.pop("OMP_WAIT_POLICY", None)
+        start(["--version"])
+        assert os.environ["OMP_WAIT_POLICY"] == "PASSIVE"
+    from salt.mcp import errors
+    with mock.patch.object(errors, "give_back") as given:
+        errors.guarded(time.sleep, 0)
+        assert not given.called
+        errors.guarded(time.sleep, errors.LONG_CALL_S)
+        assert given.call_count == 1
+    errors.give_back()
+    print("21. threads: the encoder takes four on a CPU, and "
+          "OMP_NUM_THREADS sets another number. What a long call took is "
+          "given back")
+
+
 SHUTDOWN_CHILD = """
 import signal, sys
 from salt.mcp.server import shutdown_once
@@ -1926,6 +1962,7 @@ def main():
         check_serial_and_sync(sessions)
         asyncio.run(drive_doc_root(sessions))
         check_hub_logging()
+        check_threads()
         check_shutdown_signal()
         check_killed(sessions)
         check_ceiling(sessions)

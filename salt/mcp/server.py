@@ -132,7 +132,9 @@ class Engine:
             return self
         from salt.compress import build_parser
         from salt.engine import dataset_modes
-        from salt.engine.compressor import load_bge
+        from salt.engine.compressor import load_bge, spare_the_cpu
+        if self.device == "cpu":
+            spare_the_cpu()
         args = build_parser().parse_args(["--output", "-"])
         dataset_modes.resolve_mode_defaults(args)
         args.device = self.device
@@ -994,6 +996,9 @@ def shutdown_once(pool, runtime):
 
 
 def main(argv=None):
+    # read when torch is loaded: the encoder's threads sleep while they
+    # wait for each other, or a busy machine stops for them
+    os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
     args = build_parser().parse_args(argv)
     if args.version:
         print(salt_version())

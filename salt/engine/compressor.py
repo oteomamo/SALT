@@ -14,6 +14,7 @@ The selector is injected by the connector (`trie_select`), so this module never
 imports a selector directly.
 """
 import json
+import os
 import time
 from pathlib import Path
 
@@ -89,6 +90,14 @@ def load_bge(model_name, device):
     if device != "cpu":
         model = model.to(device)
     return tokenizer, model
+
+
+def spare_the_cpu():
+    """Four threads for the encoder on a CPU, unless OMP_NUM_THREADS says
+    otherwise. More gain it nothing, and on a busy machine they spend
+    their time waiting for each other."""
+    if "OMP_NUM_THREADS" not in os.environ:
+        torch.set_num_threads(min(4, torch.get_num_threads()))
 
 
 def metadata_path(output_path):

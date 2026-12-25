@@ -74,7 +74,7 @@ from salt.chat.asked import (TEXT_SHARE, asked_part, dated_part,
                              search_part)
 from salt.chat.shortturn import acknowledgement_only, fuse_with_question
 from salt.engine.chat_text import count_words, keep_chat_unit
-from salt.engine.compressor import load_bge
+from salt.engine.compressor import load_bge, spare_the_cpu
 from salt.engine.session_trie import (BRANCH_KEYS, HOLD_MIN_WORDS,
                                       VALID_ROLES, SessionTrie,
                                       extract_query_identifiers)
@@ -5148,6 +5148,9 @@ def main(argv=None):
     # (CPU/RAM, resumes from disk), then the chat LLM - all stay resident
     bge_device = args.bge_device or args.device
     print(f"Loading BGE encoder {BGE_MODEL} on {bge_device}")
+    if bge_device == "cpu" and (args.device != "cpu"
+                                or args.backend == "vllm-serve"):
+        spare_the_cpu()
     bge_tok, bge_model = load_bge(BGE_MODEL, bge_device)
 
     conversation_id = args.conversation_id or fresh_conversation_id()

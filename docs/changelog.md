@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.90
+## 3.0.0 - 3.0.92
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -317,6 +317,10 @@ the details, and the 2.11 section below lists each step.
   terminal obeys, which could clear the screen or fill the clipboard.
 - **3.0.90** When a conversation cannot be saved, `salt-mcp` says why in
   every reply about it, keeps what was said and goes on with the others.
+- **3.0.92** The encoder takes four threads on a CPU, and `salt-mcp`
+  gives back the memory a long text needed. On a machine that other
+  programs keep busy, storing a message took 2 seconds instead of 0.05.
+  `OMP_NUM_THREADS` sets another number.
 
 ## 2.11.0 - 2.11.123
 

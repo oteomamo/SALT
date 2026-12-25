@@ -88,8 +88,11 @@ folder closes everything in it to the other accounts of the machine.
 
 No GPU is required. On a machine without one the encoder runs on the
 CPU, which is slower per call and needs nothing installed beyond the
-package. `--gpu`, `--device` and `--bge-device` put it on a card when
-there is one.
+package. It takes four threads there, because more of them only wait for
+each other beside an editor and a build. `OMP_NUM_THREADS` in the
+server's environment sets another number. `--gpu`, `--device` and
+`--bge-device` put the encoder on a card when there is one. Reading a long
+document takes up to two gigabytes there, which are given back after it.
 
 ## Server flags
 
