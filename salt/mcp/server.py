@@ -39,7 +39,7 @@ import time
 from typing import Annotated, Any
 
 from salt.mcp.errors import (DEFAULT_MAX_CHARS, MISNAMED, ToolError, guarded,
-                             need_budget, need_text)
+                             need_budget, need_text, refuse_write)
 
 SERVER_NAME = "salt"
 # the tool contract's own number, bumped only when a tool is renamed or
@@ -50,11 +50,11 @@ TOOLS_CONTRACT = 1
 # here rather than left to whatever the registry happens to hold, so a
 # rename or a removal is a failure at startup instead of a silence a
 # client discovers in the field
-TOOL_NAMES = ("salt_recall", "salt_compress", "roster_list",
-              "salt_contract", "salt_switches", "salt_delegate",
-              "session_create", "session_resume", "session_list",
-              "session_add_turn", "session_memory", "salt_ingest_document",
-              "session_stats")
+TOOL_NAMES = ("salt_recall", "salt_remember", "salt_forget", "salt_compress",
+              "roster_list", "salt_contract", "salt_switches",
+              "salt_delegate", "session_create", "session_resume",
+              "session_list", "session_add_turn", "session_memory",
+              "salt_ingest_document", "session_stats")
 # what a server that keeps no conversations can offer
 NO_MEMORY = ("salt_compress", "roster_list", "salt_contract",
              "salt_switches", "salt_delegate")
@@ -62,13 +62,6 @@ DEFAULT_BUDGET_PCT = 0.20
 # every refusal a read-only server makes starts with this, so a client
 # can tell "this server will not" apart from "this call was wrong"
 READ_ONLY_PREFIX = "read-only server:"
-
-
-def refuse_write(tool, what):
-    """The one shape a read-only refusal takes. Stable wording: clients
-    match on it, so it is part of the contract rather than a message."""
-    raise ToolError("read_only", f"{tool} would {what}, and this server "
-                                 f"was started with --read-only")
 
 
 def salt_version():
@@ -681,13 +674,14 @@ def build_server(engine, pool=None, roster=None,
     for name in ("httpx", "httpcore"):
         logging.getLogger(name).setLevel(logging.WARNING)
 
-    def on_memory(work, *args):
+    def on_memory(work, *args, **more):
         """A tool that works on every conversation at once."""
         def call():
             from salt.mcp import memory
             if server.library is None:
                 server.library = memory.Library(pool)
-            return getattr(memory, work)(engine, server.library, *args)
+            return getattr(memory, work)(engine, server.library, *args,
+                                         **more)
         return guarded(call)
 
     server.library = None
@@ -708,6 +702,29 @@ def build_server(engine, pool=None, roster=None,
             ) -> str:
         return on_memory("recall", question, conversation_id, max_tokens,
                          token_ceiling(memory_cap))
+
+    @server.tool(name="salt_remember",
+                 description="Save one fact, decision, preference, deadline "
+                             "or correction so that every later chat knows "
+                             "it.",
+                 structured_output=False)
+    def salt_remember(
+            text: says(str, "One complete sentence that can be understood "
+                       "alone, with names and dates written out."),
+            replaces: says(str, "The old line this corrects, as salt_recall "
+                           "showed it. The whole line is forgotten, so "
+                           "repeat in text what of it still holds.") = ""
+            ) -> str:
+        return on_memory("remember", text, replaces, max_chars=max_chars)
+
+    @server.tool(name="salt_forget",
+                 description="Take one line out of memory. Only when the user "
+                             "asks for it or the line is wrong.",
+                 structured_output=False)
+    def salt_forget(
+            text: says(str, "The line to forget, as salt_recall showed it.")
+            ) -> str:
+        return on_memory("forget", text, max_chars=max_chars)
 
     @server.tool(name="salt_compress",
                  description="Compress a text to a fraction of its words, "

@@ -117,6 +117,8 @@ document takes up to two gigabytes there, which are given back after it.
 | Tool | What it does |
 |---|---|
 | `salt_recall` | look something up in every conversation at once |
+| `salt_remember` | keep one sentence for every later chat |
+| `salt_forget` | take one line out of memory |
 | `salt_compress` | compress one text to a fraction of its words |
 | `session_create` | start a conversation whose memory this server keeps |
 | `session_resume` | open one that already exists, with the memory it had |
@@ -152,9 +154,10 @@ records which build it spoke to.
 
 ## One memory for every chat
 
-One tool works on every conversation in the sessions folder at once, so a
-client never has to name one. It answers in plain text, for the model to
-read.
+Three tools work on every conversation in the sessions folder at once, so
+a client never has to name one. They answer in plain text, for the model to
+read. What you say in a chat gets there when its model saves it with
+`salt_remember`. saltChat keeps all of it by itself.
 
 ### salt_recall
 
@@ -164,8 +167,9 @@ read.
 | `conversation_id` | only to search one conversation |
 | `max_tokens` | the most the answer may take, `1500` by default. A clear answer takes less |
 
-A lookup reads every conversation in the folder: what was said in saltChat
-and through other clients, and the files that were put into them. A line is found by its meaning and by the words it shares with the
+A lookup reads every conversation in the folder: the notes, what was said
+in saltChat and through other clients, and the files that were put into
+them. A line is found by its meaning and by the words it shares with the
 question, so a name or a part number alone is enough. It comes back with
 who said it, which conversation it is from and the day, so that of two
 lines that disagree the later one holds. The best ones come with the lines
@@ -175,14 +179,47 @@ encoder does not know, such as Thai, they find little.
 A question that names a time, such as "what did we talk about last week",
 is answered from that time. "What do I have on January 10" looks for what
 was said about that day. Without a question, or with one like "what do you
-know about me", the answer is an overview: what you said about yourself,
-and what each conversation was about. When nothing in memory is
+know about me", the answer is an overview: the notes, what you said about
+yourself, and what each conversation was about. When nothing in memory is
 clearly about the question, the answer says so and holds only the closest
 lines.
 
 A lookup changes nothing. To give a client a memory of its own, apart from
 your saltChat conversations, start its server with another
 `--sessions-dir`.
+
+### salt_remember
+
+| Argument | Meaning |
+|---|---|
+| `text` | one complete sentence that can be understood alone (required) |
+| `replaces` | the old line it corrects, optional |
+
+A note is kept word for word. All of them go to one conversation named
+`notes`, whichever client they come from. `saltChat --conversation-id notes`
+opens it like any other.
+
+With `replaces` the old line is forgotten in the same call. The reply also
+names lines that are already in memory about the same thing, so that a
+model can correct what is out of date.
+
+### salt_forget
+
+| Argument | Meaning |
+|---|---|
+| `text` | the line to forget, as `salt_recall` showed it (required) |
+
+The line is taken out wherever it was said, in a note, a chat or a file. One
+that only looks like it stays, and a few vague words forget nothing. The
+reply then lists the closest lines, for a second call with the whole line.
+
+A forgotten line is hidden, not erased. No lookup and no memory block
+shows it again, not in saltChat either, but its text stays in the
+conversation's files on this machine, and the last messages that saltChat
+keeps word for word can still hold it. Saying it again brings it back, and
+so does putting the file that holds it in again. An old list of messages
+that a client sends once more does not. To erase a conversation, delete its
+folder.
 
 ## salt_compress
 
@@ -454,10 +491,11 @@ last kind with its type named, never as a traceback.
 conversations and changes none of them. Reads all work: `salt_recall`,
 `salt_compress`, `session_list`, `session_resume`, `session_stats`,
 `session_memory`, `roster_list` and `salt_delegate` itself. Writes
-refuse: `session_create`, `session_add_turn`, `salt_ingest_document`
-and a delegation asking for `ingest` come back as a refusal whose
-reason begins `read-only server:`, naming the tool and saying why, so a
-client can tell a server that will not from a call that was wrong.
+refuse: `salt_remember`, `salt_forget`, `session_create`,
+`session_add_turn`, `salt_ingest_document` and a delegation asking for
+`ingest` come back as a refusal whose reason begins `read-only server:`,
+naming the tool and saying why, so a client can tell a server that will
+not from a call that was wrong.
 
 The tool list is the same either way. A read-only server offers every
 tool and refuses the writing ones when called, rather than hiding them,

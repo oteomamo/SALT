@@ -848,9 +848,11 @@ def attachment_inventory(trie, full_attachments):
     exists even on turns when none of its sentences were selected."""
     entries = {}
     for src in trie.attached_sources:
-        entries[src] = (f"indexed by SALT ({trie.sources.count(src)} "
-                        f"sentences); sentences from it appear in the "
-                        f"passage before a question")
+        n = sum(a for a, s in zip(trie.alive, trie.sources) if s == src)
+        if n:                           # some of its lines are not forgotten
+            entries[src] = (f"indexed by SALT ({n} "
+                            f"sentences); sentences from it appear in the "
+                            f"passage before a question")
     for name in full_attachments:
         prev = entries.get(name)
         entries[name] = (prev + "; also provided in full below" if prev

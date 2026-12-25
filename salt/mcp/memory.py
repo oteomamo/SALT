@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
 """One memory over every conversation on disk.
 
-This is what salt_recall works on, the tool that takes no conversation id.
-What was said in one chat is asked for in another, so a lookup reads all of
-them. The replies are plain text: a model reads them, and the same lines in
-JSON cost it a third more.
+This is what salt_recall, salt_remember and salt_forget work on, the tools
+that take no conversation id. What was said in one chat is asked for in
+another, so a lookup reads all of them, and every note goes to the same
+conversation, whatever chat it comes from. The replies are plain text: a
+model reads them, and the same lines in JSON cost it a third more.
 """
 
 import re
@@ -22,12 +23,18 @@ from salt.chat import when
 from salt.chat.asked import _SMALL_TALK
 from salt.chat.cli import map_speaker
 from salt.chat.folder import BGE_MODEL, list_sessions
+from salt.engine.chat_text import restates
 from salt.engine.session_trie import SessionTrie
 from salt.engine.trie_core import (QUERY_STOPWORDS, clean_text_words,
                                    embed_query, extract_proper_nouns_in_query,
-                                   get_bge_sentence_embeddings, soft_stem)
-from salt.mcp.errors import ToolError, need_tokens
+                                   get_bge_sentence_embeddings,
+                                   is_content_word, soft_stem)
+from salt.mcp.errors import (ToolError, need_text, need_tokens,
+                             refuse_write)
 
+# the conversation every note is kept in, and what marks one there
+NOTES = "notes"
+NOTE = "note"
 # the most a lookup returns, in tokens. Past the first ENOUGH_TOKENS only
 # lines come along that bear on the question nearly as much as the best one,
 # and when even the closest is not close, which is how a question looks that
@@ -55,6 +62,10 @@ DAY_TOKENS = 12
 FULL_AFTER = 30
 # a line that many chats begin with is shown from this many of them
 COPIES = 2
+# a line this close to a new note is probably about the same thing, and one
+# this close to a forgotten line says it in other words
+ALIKE = 0.74
+SAME = 0.86
 TITLE_WORDS = 12
 GAP = "[...]"
 # a name that stands in more than this share of so many lines, as the name of
@@ -111,9 +122,11 @@ class Book:
         return " ".join(words) or f"file {self.sources[self.rows[0]]}"
 
     def speaker(self, i):
-        """Whose words a row is: a file or a role."""
+        """Whose words a row is: a file, a role, or None for a note."""
         if self.sources[i] is not None:
             return self.sources[i]
+        if self.origins[i] == NOTE:
+            return None
         return map_speaker(self.roles[i], self.origins[i])
 
     def message(self, i, reach=None):
@@ -133,7 +146,7 @@ class Book:
     def around(self, i):
         """What row i is read with, as groups of rows, its own first."""
         yield self.message(i, BESIDE)
-        if self.sources[i] is not None:
+        if self.sources[i] is not None or self.origins[i] == NOTE:
             return
         mine = self.message(i)
         if sum(self.n_words[j] for j in mine) > SHORT_WORDS:
@@ -361,14 +374,14 @@ def written(book, rows, gaps=True):
         if said == who:
             out[-1] += " " + book.texts[i]
         else:
-            out.append(f"{said[0]}: {book.texts[i]}")
+            out.append((f"{said[0]}: " if said[0] else "- ") + book.texts[i])
         who, last = said, i
     return "\n".join(out)
 
 
 def heading(book, again=False):
-    return (f"## [{book.name}]" if again
-            else f'## "{book.title}" [{book.name}]')
+    return "## Notes" if book.name == NOTES else (
+        f"## [{book.name}]" if again else f'## "{book.title}" [{book.name}]')
 
 
 _FROM_DAY = re.compile(rf"\b(?:from|of) (?=(?:{when._W})\b"
@@ -462,9 +475,9 @@ _SELF_RE = re.compile(r"\b(?:i|me|my|our|the user)\b", re.IGNORECASE)
 
 
 def about_user(engine, books, limit=8):
-    """The lines that speak of the user."""
+    """The lines and the notes that speak of the user."""
     own = [(b, i) for b in books for i in b.rows
-           if b.speaker(i) == "user" and b.n_words[i] >= 4
+           if b.speaker(i) in ("user", None) and b.n_words[i] >= 4
            and "?" not in b.texts[i] and _SELF_RE.search(b.texts[i])]
     if not own:
         return []
@@ -481,12 +494,13 @@ def about_user(engine, books, limit=8):
 
 
 def brought_up(engine, books, room, span):
-    """What the user said in a time, spread over all of it when there is
-    not room for everything. {book: rows}, None when there is no
+    """What the user said and noted in a time, spread over all of it when
+    there is not room for everything. {book: rows}, None when there is no
     room for a few lines of each conversation."""
     start, end = span[0] or 0, span[1] or float("inf")
-    lines = {b: [i for i in b.rows if b.speaker(i) == "user"
-                 and b.n_words[i] >= 4 and start <= (b.times[i] or 0) < end]
+    lines = {b: [i for i in b.rows if (b.origins[i] == NOTE or b.speaker(i)
+                 == "user" and b.n_words[i] >= 4)
+                 and start <= (b.times[i] or 0) < end]
              for b in books}
     lines = {b: rows for b, rows in lines.items() if rows}
     heads = {b: count_tokens(engine, heading(b)) + DAY_TOKENS for b in lines}
@@ -519,9 +533,9 @@ def fitted(engine, pick, room, gaps=True):
 
 
 def overview(engine, books, room, span):
-    """What there is to ask for: what the user said about the user, and what
-    each conversation was about, the newest first. Of a time that is named,
-    what the user brought up in it."""
+    """What there is to ask for: the notes, what the user said about the
+    user, and what each conversation was about, the newest first. Of a time
+    that is named, what the user brought up in it."""
     start, end = (span[0] or 0, span[1] or float("inf")) if span else (
         0, float("inf"))
     rows = [(b, i) for b in books for i in b.rows
@@ -546,13 +560,15 @@ def overview(engine, books, room, span):
             out.append(f"- {day(stamp)} {line}")
         return "\n".join(out)
 
-    own = [(b.times[i] or 0, b.texts[i])
-           for b, i in ([] if span else about_user(engine, books))]
-    last = {b: b.times[i] or 0 for b, i in rows}
+    about = [] if span else about_user(engine, books)
+    own = [(b.times[i] or 0, b.texts[i]) for b, i in about]
+    notes = [(b.times[i] or 0, b.texts[i]) for b, i in rows
+             if b.origins[i] == NOTE and (b, i) not in about]
+    last = {b: b.times[i] or 0 for b, i in rows if b.name != NOTES}
     talks = [(stamp, f"{b.title} [{b.name}]") for b, stamp in last.items()]
     parts = [part for part in (
-        ("What the user said about the user", own), ("Conversations", talks))
-        if part[1]]
+        ("Notes", notes), ("What the user said about the user", own),
+        ("Conversations", talks)) if part[1]]
     head = f"What there is from that time ({span[2]}). " if span else ""
     return "\n\n".join(
         [f"{head}Today is {day(time.time())}."]
@@ -636,3 +652,197 @@ def recall(engine, library, question="", conversation_id="",
     said = fitted(engine, lambda left: gathered(engine, order, left, enough),
                   max_tokens)
     return f"{none}{head}\n\n{said}{left_out}"
+
+
+def plain(text):
+    """A line without its case and its marks."""
+    return " ".join(re.findall(r"\w+", text.lower()))
+
+
+def carrying(text):
+    """The words and numbers that make a line what it is."""
+    return {soft_stem(w) for w in plain(text).split()
+            if w.isdigit() or is_content_word(w)} - {
+                "remember", "note", "pleas", "sav"}
+
+
+# what a reply writes before a line: a dash, its day and who said it
+_SHOWN_RE = re.compile(r"^\W*(?:\d{4}-\d\d-\d\d\W+)?"
+                       r"(?:(?:user|assistant):)?\W*")
+
+
+def holding(books, text, form):
+    """The rows of every message that say all of a text between them, or of
+    several messages when no single one does."""
+    want, out, every = form(text), [], []
+    for book in books:
+        parts = {}
+        for i in book.rows:
+            have = form(book.texts[i])
+            if have and f" {have} " in f" {want} ":
+                parts.setdefault((book.sources[i], book.turns[i]), []).append(
+                    (i, len(have.split())))
+        for rows in parts.values():
+            every += [(book, i) for i, n in rows if n > 2]
+            if sum(n for _, n in rows) >= len(want.split()):
+                out += [(book, i) for i, _ in rows]
+    said = {form(b.texts[i]) for b, i in every}
+    return out or (every if sum(len(s.split()) for s in said)
+                   >= len(want.split()) > 0 else [])
+
+
+def in_order(text, words):
+    return [w for w in map(soft_stem, plain(text).split()) if w in words]
+
+
+def lines_like(books, text):
+    """The rows that are this line. Only when nobody said it word for word
+    those that are a part of it, most of it, or the same said with the same
+    words. One with another number, day or name, or a no for a yes, is
+    another line."""
+    for text in dict.fromkeys((text, _SHOWN_RE.sub("", text))):
+        found = (holding(books, text, lambda s: " ".join(s.lower().split()))
+                 or holding(books, text, plain))
+        if found:
+            return found
+    want, core, out = plain(text), carrying(text), []
+    n = len(want.split())
+    for book in books:
+        for i in book.rows:
+            have = plain(book.texts[i])
+            m = len(have.split())
+            if ((m > 2 and f" {have} " in f" {want} ")
+                    or (n > 2 and 2 * n >= m and f" {want} " in f" {have} ")):
+                if restates(text, book.texts[i]):
+                    out.append((book, i))
+                continue
+            if len(core.intersection(book.words[i])) < 3:
+                continue
+            other = carrying(book.texts[i])
+            both = core & other
+            if ((core <= other or other <= core)
+                    and len(both) >= 0.75 * len(core | other)
+                    and in_order(text, both) == in_order(book.texts[i], both)
+                    and restates(text, book.texts[i])):
+                out.append((book, i))
+    return out
+
+
+def closest(engine, books, text, least, limit=3, words=False):
+    """What was said that is closest to a line, each line once. With
+    `words`, one that only shares a word with it counts as close enough."""
+    if not books:
+        return []
+    with engine.lock:
+        vector = np.asarray(get_bge_sentence_embeddings(
+            [text], engine.tokenizer, engine.model, engine.device))[0]
+    close = closeness(books, vector)
+    at = [(b, i) for b in books for i in b.rows]
+    if words:
+        core = carrying(text)
+        close = np.where([bool(core.intersection(b.words[i])) for b, i in at],
+                         np.maximum(close, least + close / 1000), close)
+    out, said = [], set()
+    for k in np.argsort(-close, kind="stable"):
+        if close[k] < least or len(out) == limit:
+            break
+        book, i = at[k]
+        if book.sources[i] is None and plain(book.texts[i]) not in said:
+            said.add(plain(book.texts[i]))
+            out.append((book, i))
+    return out
+
+
+def quoted(lines):
+    said = {}
+    for b, i in lines:
+        said.setdefault(b.texts[i], []).append(day(b.times[i]))
+    return "; ".join(
+        f'"{text}" ({max(days)}'
+        + (f", in {len(days)} places)" if len(days) > 1 else ")")
+        for text, days in said.items())
+
+
+def hide(library, found):
+    """Take rows out of memory, for every program that reads the files.
+    Returns what a client has to be told about it."""
+    by, told = {}, []
+    for book, i in found:
+        by.setdefault(book.name, set()).add((book.texts[i], book.times[i]))
+    for name, lines in by.items():
+        session = library.pool.get(name)
+        session.drain()
+        trie = session.trie
+        trie.mask_rows([i for i, line in enumerate(
+            zip(trie.texts, trie.timestamps)) if line in lines])
+        # known still, so that a history sent again does not bring it back.
+        # The user saying it again does
+        trie._seen_hashes.update(trie._norm_hash(text) for text, _ in lines)
+        session.save()
+        told += session.told()
+    return told
+
+
+def remember(engine, library, text, replaces="", max_chars=0):
+    """One line for every later chat, and out with the one it corrects."""
+    if library.pool.read_only:
+        refuse_write("salt_remember", "add to memory")
+    text = need_text("text", text, max_chars)
+    replaces = (replaces or "").strip()
+    engine.ready()
+    books = library.all()
+    old = lines_like(books, replaces) if replaces else []
+    near = [(b, i) for b, i in closest(engine, books, text, ALIKE)
+            if (b, i) not in old and plain(b.texts[i]) != plain(text)]
+    session = library.pool.get(NOTES)
+    session.drain()
+    with engine.lock:
+        info = session.trie.add_turn(
+            text, role="user", origin=NOTE, tokenizer=engine.tokenizer,
+            model=engine.model, device=engine.device, save=False,
+            sentences=[text], keep=lambda s: any(map(str.isalnum, s)),
+            renew=True)
+    if not info["added"]:
+        raise ToolError("invalid_argument",
+                        "text holds nothing that a later chat could use, "
+                        "write one complete sentence")
+    session.save()
+    out = ["Remembered."] + session.told()
+    if old:
+        out += ["Forgotten: " + quoted(old)] + hide(library, old)
+    elif replaces:
+        out += ["Nothing was forgotten, no line reads like the one in "
+                "replaces."] + [not_read(library)] * bool(library.unread)
+        near = near or closest(engine, books, replaces, CLOSE, 1)
+    if near:
+        out.append(f"Already in memory about the same: {quoted(near)}. If "
+                   f"one is out of date, call salt_forget with it.")
+    return "\n".join(out)
+
+
+def forget(engine, library, text, max_chars=0):
+    """One line out of memory, wherever it was said."""
+    if library.pool.read_only:
+        refuse_write("salt_forget", "take a line out of memory")
+    text = need_text("text", text, max_chars)
+    engine.ready()
+    books = library.all()
+    found = lines_like(books, text)
+    if not found:
+        near = closest(engine, books, text, CLOSE, words=True)
+        more = "\n" * bool(library.unread) + not_read(library)
+        if not near:
+            return ("Nothing was forgotten: no line in memory is about that."
+                    + more)
+        return ("Nothing was forgotten yet. These lines are the closest. To "
+                "take one out, call salt_forget again with the whole line:\n"
+                + "\n".join(f"- {b.texts[i]}" for b, i in near) + more)
+    told = hide(library, found)
+    out = [f"Forgotten: {quoted(found)}. No later lookup shows it. Its text "
+           f"stays in the files on this machine."] + told
+    out += [not_read(library)] * bool(library.unread)
+    near = closest(engine, library.all(), text, SAME)
+    if near:
+        out.append(f"Still in memory: {quoted(near)}. If one says the same, "
+                   f"call salt_forget with it too.")
+    return "\n".join(out)

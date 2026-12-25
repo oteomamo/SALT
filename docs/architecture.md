@@ -286,13 +286,15 @@ hold one open at the same time. Rows are only ever added, so a program
 that finds the files newer than its own copy reads them again, and one
 that has rows of its own to save puts them after the rows already there.
 
-A chat has no conversation to name, so `salt_recall` needs none. It looks
-through every conversation at once. It ranks each line twice, by how
-close its vector is to the question and by the rare words its message
-shares with it, joins the two rankings by place, and fills its answer
-from the top, the best lines with the ones around them. The theme
-selection a memory block is built with is made to cover a conversation,
-and this one is made to find a sentence.
+A chat has no conversation to name, so three tools need none.
+`salt_recall` looks through every conversation at once. It ranks each
+line twice, by how close its vector is to the question and by the rare
+words its message shares with it, joins the two rankings by place, and
+fills its answer from the top, the best lines with the ones around them.
+The theme selection a memory block is built with is made to cover a
+conversation, and this one is made to find a sentence. `salt_remember`
+keeps every note in one conversation, and `salt_forget` hides a row the
+way the sentence cap does, for every program that opens the files.
 
 The process is the design. The encoder is loaded once, on the first
 call that needs it, and stays resident, because a client that connects

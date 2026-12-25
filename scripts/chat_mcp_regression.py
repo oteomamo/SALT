@@ -81,7 +81,10 @@ client does, and covers the surface a client depends on:
      encoder are answered with no model library loaded.
  23. One memory: a lookup finds what was said in any conversation, with
      its day and its place, says so when nothing is about the question,
-     and gives an overview when none is asked.
+     and gives an overview when none is asked. A note is kept for every
+     later lookup, a correction takes the old line out, and a line that
+     was forgotten stays out for the other programs too, in whatever
+     order they save, until it is said again.
 
 Skips with exit 0 when the mcp extra is not installed, so a plain
 install stays green. CPU only, no GPU and no model.
@@ -140,6 +143,8 @@ TEXT = (
 )
 
 TOOLS = {"salt_recall": ["conversation_id", "max_tokens", "question"],
+         "salt_remember": ["replaces", "text"],
+         "salt_forget": ["text"],
          "salt_compress": ["budget_pct", "query", "text"],
          "session_create": ["conversation_id"],
          "session_resume": ["conversation_id"],
@@ -2026,9 +2031,99 @@ LAST_MONTH = time.mktime((*time.localtime()[:2], 1, 12, 0, 0, 0, 0, -1)
                          ) - 20 * 86400
 
 
+def check_lines(engine, opened):
+    """What is kept of a line, which one is meant, and when it is back."""
+    from salt.mcp import memory
+    from salt.mcp.server import add_turns, create_session
+    pool, library = opened()
+    job = "I work at the harbour office as a data engineer."
+
+    def ask(question):
+        return memory.recall(engine, library, question)
+
+    def put(text, replaces=""):
+        return memory.remember(engine, library, text, replaces)
+
+    def forget(text):
+        return memory.forget(engine, library, text)
+
+    def say(cid, *lines):
+        if not (pool.cache_dir / cid).exists():
+            create_session(pool, cid)
+        add_turns(engine, pool, cid, [{"role": "user", "text": line}
+                                      for line in lines], sync=True)
+
+    today = f"{time.localtime().tm_mday} {time.strftime('%B')}"
+    for note in ("The wiki is at https://www.example.org/w, ask 0151 23456.",
+                 "The pancakes need: - milk - eggs",
+                 "The pudding needs: - milk - sugar",
+                 "Tom owes Anna 50 euros.", "Anna owes Tom 50 euros.",
+                 "The dentist is on January 10 at nine.",
+                 f"The plumber comes on {today} at four.",
+                 "Call 0151 7730215 when the lift stops.",
+                 "My name is Anna Meyer."):
+        assert put(note).startswith("Remembered."), note
+    for question, line in (
+            ("Where is the wiki?", "https://www.example.org/w, ask 0151"),
+            ("What do the pancakes need?", "- milk - eggs"),
+            ("What do I have on January 10?", "dentist is on January 10"),
+            ("What do I have today?", "The plumber comes on"),
+            ("7730215", "when the lift stops"),
+            ("What is 7730215?", "when the lift stops"),
+            ("What is my name?", "Anna Meyer")):
+        out = ask(question)
+        assert line in out and "Today is" in out.split("\n")[0], out
+    assert ask("998877").startswith("Today is"), "not an overview"
+    assert ask("Why does the contract end on 9999-12-31?")
+    forget("Tom owes Anna 50 euros.")
+    out = ask("Who owes whom 50 euros?")
+    assert "Anna owes Tom" in out and "Tom owes Anna" not in out, out
+
+    say("safe", "The safe is behind the picture. Code 9034.", "Yes.", job,
+        "Lunch is at noon.")
+    out = forget("The safe is behind the picture. Code 9034.")
+    assert "read: broken" in out, out
+    for _ in range(2):          # by this server, and by one started later
+        say("safe", "The safe is behind the picture. Code 9034.", "Yes.", job)
+        assert "9034" not in ask("What is the code of the safe?")
+        pool.close_all()
+        pool, library = opened()
+    say("safe", "The safe is behind the picture. Code 9034.")
+    assert "9034" in ask("What is the code of the safe?")
+    # copied from a lookup, with its day and its speaker
+    out = forget(f"({time.strftime('%Y-%m-%d')}) user: "
+                 f"The safe is behind the picture. Code 9034.")
+    assert "9034" in out.split("No later")[0], out
+    assert "9034" not in ask("What is the code of the safe?")
+
+    # many chats begin with one line, and a later one corrects it
+    for n in range(4):
+        say(f"job{n}", job)
+    put("I started a new job at the museum on December 1.")
+    say("job1", "My badge for the office is number 71.")
+    out = ask("Where do I work?")
+    assert out.count(f"user: {job}") < 5, out
+    assert 0 < out.find(job) < out.find("at the museum") < out.find(
+        "number 71"), f"not in the order it was said: {out}"
+    assert ask("What do you know about me?").split("Conversations")[0].count(
+        job) == 1
+
+    # a folder is deleted while the server runs, and a file is lost
+    shutil.rmtree(pool.cache_dir / "notes")
+    assert put("The gym code is 9911.") == "Remembered."
+    pool.close_all()
+    (pool.cache_dir / "work" / "embeddings.npy").unlink()
+    pool, library = opened()
+    out = ask("Is there something for my training?")
+    assert "9911" in out and "wiki" not in out, out
+    assert "museum pays" in ask("Who covers the cost of the lighting?")
+    pool.close_all()
+
+
 def check_memory(root):
     from salt.mcp import memory
     from salt.mcp.pool import SessionPool
+    from salt.mcp.server import add_turns
     engine = chats(root)
     (root / "broken").mkdir()
     (root / "broken" / "state.pkl").write_bytes(b"not a conversation")
@@ -2042,6 +2137,9 @@ def check_memory(root):
 
     def ask(question="", **kw):
         return memory.recall(engine, library, question, **kw)
+
+    def put(text, replaces=""):
+        return memory.remember(engine, library, text, replaces)
 
     said = ask("When does the harbour app launch?")
     day = time.strftime("%Y-%m-%d", time.localtime(LAST_MONTH + 86400))
@@ -2074,6 +2172,55 @@ def check_memory(root):
     assert "Nothing in memory is from" in ask(
         "What did we talk about in 1998?")
 
+    assert put("The dentist is on March 3 at nine.") == "Remembered."
+    assert "## Notes" in ask("When is the dentist?")
+    told = put("The dentist is on March 5 at ten.",
+               "the dentist is on March 3 at nine")
+    assert 'Forgotten: "The dentist is on March 3 at nine."' in told, told
+    now = ask("When is the dentist?")
+    assert "March 5" in now and "March 3" not in now, now
+    told = put("Milo is allergic to walnuts and to pecans.")
+    assert "Already in memory" in told and CHATS["garden"][1] in told, told
+    told = put("The jetty is done.", "The jetty was painted.")
+    assert "Nothing was forgotten" in told and "planks" in told, told
+    try:
+        put("---")
+        raise AssertionError("a note without a word was kept")
+    except memory.ToolError as exc:
+        assert exc.code == "invalid_argument", exc
+
+    # a line is taken out by its own words alone
+    told = memory.forget(engine, library, "the thing about the server")
+    assert "yet" in told and CHATS["work"][1] in told, told
+    assert "heron-7" in ask("staging server")
+    other, theirs = opened()
+    add_turns(engine, other, "work", [
+        {"role": "user", "text": "The museum pays for the lamps."}],
+        sync=True)
+    told = memory.forget(engine, library, CHATS["work"][1])
+    assert told.startswith("Forgotten: ") and "heron-7" in told, told
+    add_turns(engine, other, "work", [
+        {"role": "user", "text": "The pilot boat leaves at dawn."}],
+        sync=True)
+    other.close_all()
+    pool.close_all()
+    pool, library = opened()
+    assert "heron-7" not in ask("What is the staging server called?")
+    assert "museum" in ask("Who pays for the lamps?")
+    assert "dawn" in ask("When does the pilot boat leave?")
+    # the other order: what is forgotten is saved first, and the program
+    # that had the line in its memory saves last
+    other, theirs = opened()
+    other.get("work").trie.dirty = True
+    memory.forget(engine, library, CHATS["work"][2])
+    other.get("work").save()
+    other.close_all()
+    pool.close_all()
+    pool, library = opened()
+    assert "table" not in ask("How should the weekly report look?")
+    add_turns(engine, pool, "work", [
+        {"role": "user", "text": CHATS["work"][2]}], sync=True)
+    assert "table" in ask("How should the weekly report look?")
     pool.close_all()
 
     # a server was stopped before it stored what it had answered for
@@ -2090,12 +2237,23 @@ def check_memory(root):
     before = digest(root)
     pool, library = opened(read_only=True)
     assert "October 12" in ask("When does the harbour app launch?")
+    for work in (memory.remember, memory.forget):
+        try:
+            work(engine, library, "The dentist is on March 5 at ten.")
+            raise AssertionError(f"{work.__name__} wrote")
+        except memory.ToolError as exc:
+            assert exc.code == "read_only", exc
     pool.close_all()
     assert digest(root) == before, "a read-only lookup wrote something"
+    check_lines(engine, opened)
     print("23. one memory: a lookup finds a line of any conversation with "
           "its day and its place, by a name alone too, an overview and a "
-          "month come back without a topic, and a question nobody talked "
-          "about is told so")
+          "month come back without a topic, a question nobody talked about "
+          "is told so, a note is there for the next lookup, a correction "
+          "takes the old line out, and a forgotten line stays out in both "
+          "orders of saving until it is said again. A note is kept word for "
+          "word, only the line that is meant goes, and one line of many "
+          "chats leaves room for the one that corrects it")
 
 
 def main():

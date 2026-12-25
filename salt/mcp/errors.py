@@ -60,6 +60,13 @@ class ToolError(ValueError):
         super().__init__(f"{PREFIXES[self.code]} {self.message}")
 
 
+def refuse_write(tool, what):
+    """The one shape a read-only refusal takes. Stable wording: clients
+    match on it, so it is part of the contract rather than a message."""
+    raise ToolError("read_only", f"{tool} would {what}, and this server "
+                                 f"was started with --read-only")
+
+
 def give_back():
     """Return to the system what a long text took, which the C library of
     Linux keeps for the next one."""

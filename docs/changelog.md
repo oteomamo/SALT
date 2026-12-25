@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.96
+## 3.0.0 - 3.0.97
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -330,6 +330,9 @@ the details, and the 2.11 section below lists each step.
 - **3.0.96** `salt_recall` is a new tool of `salt-mcp`. One question
   searches every conversation on disk and comes back with the lines that
   answer it, their day and their conversation.
+- **3.0.97** `salt_remember` keeps a note for every later chat and takes
+  the place of the line it corrects. `salt_forget` hides a line wherever
+  it was said.
 
 ## 2.11.0 - 2.11.123
 
