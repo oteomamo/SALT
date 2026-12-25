@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.176
+## 3.0.0 - 3.0.177
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -592,6 +592,10 @@ the details, and the 2.11 section below lists each step.
 - **3.0.176** The kv ledger counts what a reasoning model wrote before
   its answer as `reasoning_tokens` next to the usage keys, which stay as
   they were, and `/stats` shows it.
+- **3.0.177** Ctrl-C at the prompt no longer ends the chat. It drops the
+  line you were typing, and a second one at an empty prompt, Ctrl-D or
+  `/exit` leaves. A line that is not text in the terminal's encoding is
+  refused instead of ending the chat.
 
 ## 2.11.0 - 2.11.123
 

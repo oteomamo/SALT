@@ -197,7 +197,7 @@ attach@<file>      attach IN FULL: the whole text rides in every prompt,
 /stats             session, attachments, compression, and GPU memory stats
 /new [id]          start (or resume) another conversation
 /clear             wipe and restart the current conversation
-/exit              leave (also Ctrl-D)"""
+/exit              leave (also Ctrl-D, or Ctrl-C twice)"""
 
 # what TAB offers: every command HELP lists, so the two cannot drift
 COMMANDS = ["/help", "/model", "/add", "/roster", "/worker", "/offload",
@@ -4751,13 +4751,35 @@ def repl(state):
         mark_pastes(False)
 
 
+def line_typed():
+    """What the prompt's line holds, as far as readline can say."""
+    lib = sys.modules.get("readline")
+    return lib.get_line_buffer().strip() if lib else ""
+
+
 def prompt_loop(state):
+    if hasattr(sys.stdin, "reconfigure"):   # one bad line costs no other
+        sys.stdin.reconfigure(errors="surrogateescape")
+    dropped = False             # nothing was sent since the last Ctrl-C
     while True:
         try:
+            if dropped:
+                print("\n(Ctrl-C again, Ctrl-D or /exit leaves)")
             text = input("you> ")
-        except (EOFError, KeyboardInterrupt):
+            text.encode()
+        except KeyboardInterrupt:
+            if dropped and not line_typed() or not sys.stdin.isatty():
+                print()
+                break
+            dropped = True
+            continue
+        except EOFError:
             print()
             break
+        except UnicodeError as exc:
+            print(f"[not sent: the line is not {exc.encoding} text]")
+            text = ""
+        dropped = False
         mark_pastes(True)
         if not text.strip():
             continue

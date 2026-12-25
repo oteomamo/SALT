@@ -32,6 +32,13 @@ text reaches the session. Groups:
      being written, the next line is a message of its own, an attachment
      that fails costs no question, and /exit leaves with the marks off.
      Skipped where Python has no GNU readline.
+  E. CTRL-C - at the same prompt: it drops the line being typed and says
+     how to leave, however often a line is typed in between, and the next
+     line is sent alone. One that stops an answer is not the first of two,
+     a second one at an empty prompt leaves with the terminal as it was,
+     and so do Ctrl-D and the first one where nobody sits at a terminal.
+     A line that is no text in the terminal's encoding is not sent and
+     ends nothing, and in a file piped in it costs no other line.
 
 Only group B needs the BGE encoder (downloaded to the HF cache on first
 use). CPU is the default device; the run takes about half a minute.
@@ -349,7 +356,7 @@ from types import SimpleNamespace
 from salt.chat import cli
 def turn(state, text):
     print("GOT " + json.dumps(text) + " END", flush=True)
-    time.sleep(2 * (text == "slow"))
+    time.sleep({"slow": 2, "endless": 600}.get(text, 0))
 def locked(state, text):
     raise PermissionError("no entry")
 cli.settle = lambda state: None
@@ -359,52 +366,95 @@ print("LEFT")
 """
 
 
-def check_paste():
+class _Prompt:
+    """saltChat's own prompt on a pseudo terminal. A turn prints its text."""
+
+    def __init__(self):
+        import pty
+        env = dict(os.environ, TERM="xterm-256color", INPUTRC=os.devnull)
+        self.raw, self.at = b"", 0
+        self.pid, self.fd = pty.fork()
+        if self.pid == 0:
+            os.execve(sys.executable,
+                      [sys.executable, "-c", CHILD, str(REPO)], env)
+
+    def heard(self, needle, seconds):
+        end = time.monotonic() + seconds
+        while self.raw.find(needle, self.at) < 0 and time.monotonic() < end:
+            if select.select([self.fd], [], [], 0.2)[0]:
+                try:
+                    self.raw += os.read(self.fd, 65536)
+                except OSError:
+                    break
+        found = self.raw.find(needle, self.at)
+        self.at = found + len(needle) if found >= 0 else self.at
+        return found >= 0
+
+    def wait(self, needle, seconds=90):
+        assert self.heard(needle, seconds), (needle, self.raw[self.at:][-2000:])
+
+    def message(self):
+        start = self.at
+        self.wait(b" END")
+        sent = self.raw[start:self.at]
+        return json.loads(re.sub(rb"[\r\n]", b"", sent[sent.rindex(b"GOT ") + 4:-4]))
+
+    def ctrl_c(self, needle):
+        """Press Ctrl-C. One that comes just before the prompt waits for
+        a key is heard with the next one, and both count as one."""
+        for _ in range(9):
+            time.sleep(0.3)
+            os.write(self.fd, b"\x03")
+            if self.heard(needle, 10):
+                return
+        raise AssertionError((needle, self.raw[self.at:][-2000:]))
+
+    def left(self):
+        """The program is out of the prompt and the terminal as it was."""
+        import termios
+        self.wait(b"LEFT")
+        assert self.raw.rindex(b"\x1b[?2004l") > self.raw.rindex(b"\x1b[?2004h"), (
+            "the terminal was left marking pastes")
+        modes = termios.tcgetattr(self.fd)[3]
+        assert modes & termios.ICANON and modes & termios.ECHO, (
+            "the terminal was left reading single keys")
+
+    def close(self):
+        os.kill(self.pid, signal.SIGKILL)
+        os.close(self.fd)
+        os.waitpid(self.pid, 0)
+
+
+def no_terminal(group):
     try:
         import pty
         import readline
         import termios
     except ImportError:
-        print("D. paste: SKIPPED, no pseudo terminal or no readline here")
-        return
+        print(f"{group}: SKIPPED, no pseudo terminal or no readline here")
+        return True
     if "libedit" in (readline.__doc__ or ""):
-        print("D. paste: SKIPPED, this Python has libedit in place of GNU readline")
+        print(f"{group}: SKIPPED, this Python has libedit in place of GNU readline")
+        return True
+    return False
+
+
+def check_paste():
+    if no_terminal("D. paste"):
         return
+    import readline
+
     from salt.chat import cli
     with mock.patch.dict(os.environ, TERM="dumb"), \
             mock.patch.object(readline, "parse_and_bind") as bind:
         cli._setup_completion()
         assert not any("paste" in str(c) for c in bind.mock_calls), (
             "a terminal that knows no marks was asked for them")
-    env = dict(os.environ, TERM="xterm-256color", INPUTRC=os.devnull)
-    pid, fd = pty.fork()
-    if pid == 0:
-        os.execve(sys.executable,
-                  [sys.executable, "-c", CHILD, str(REPO)], env)
-    raw, at = b"", 0
-
-    def wait(needle, seconds=90):
-        nonlocal raw, at
-        end = time.monotonic() + seconds
-        while raw.find(needle, at) < 0:
-            assert time.monotonic() < end, (needle, raw[at:][-2000:])
-            if select.select([fd], [], [], 0.2)[0]:
-                try:
-                    raw += os.read(fd, 65536)
-                except OSError:
-                    break
-        assert raw.find(needle, at) >= 0, (needle, raw[at:][-2000:])
-        at = raw.find(needle, at) + len(needle)
-
-    def message():
-        start = at
-        wait(b" END")
-        sent = raw[start:at]
-        return json.loads(re.sub(rb"[\r\n]", b"", sent[sent.rindex(b"GOT ") + 4:-4]))
-
+    term = _Prompt()
+    fd, wait, message = term.fd, term.wait, term.message
     try:
         wait(b"you> ")
-        assert b"\x1b[?2004h" in raw, "the prompt never asked the terminal to mark a paste"
+        assert b"\x1b[?2004h" in term.raw, "the prompt never asked the terminal to mark a paste"
         text = "Why does this fail?\n  File \"app.py\", line 3\n\timport yaml\n/exit\ndone"
         os.write(fd, b"\x1b[200~" + text.replace("\n", "\r").encode() + b"\x1b[201~")
         os.write(fd, b"\r")
@@ -430,20 +480,70 @@ def check_paste():
         assert message() == "What does it say?"
         wait(b"you> ")
         os.write(fd, b"/exit\r")
-        wait(b"LEFT")
-        assert raw.rindex(b"\x1b[?2004l") > raw.rindex(b"\x1b[?2004h"), (
-            "the terminal was left marking pastes")
-        assert termios.tcgetattr(fd)[3] & termios.ICANON, (
-            "the terminal was left reading single keys")
+        term.left()
     finally:
-        os.kill(pid, signal.SIGKILL)
-        os.close(fd)
-        os.waitpid(pid, 0)
+        term.close()
     print("D. paste: the prompt asks the terminal to mark a paste, a pasted "
           "text arrives as one message with its line breaks and tabs, also "
           "while an answer is written and with a line of 6,500 characters, "
           "what is typed next is a message of its own, and an attachment "
           "that fails costs no question")
+
+
+def check_ctrl_c():
+    from salt.chat import cli
+    state = SimpleNamespace(agent_mode=False, personas=None, roster=None)
+    no_text = UnicodeDecodeError("utf-8", b"caf\xe9", 3, 4, "unexpected end of data")
+    for tty, raised in ((True, [EOFError]), (False, [KeyboardInterrupt]),
+                        (True, [KeyboardInterrupt, KeyboardInterrupt]),
+                        (True, [KeyboardInterrupt, no_text, KeyboardInterrupt, EOFError])):
+        with mock.patch("builtins.input", side_effect=raised) as asked, \
+                mock.patch.object(sys, "stdin", SimpleNamespace(isatty=lambda: tty)), \
+                redirect_stdout(io.StringIO()):
+            cli.prompt_loop(state)
+        assert asked.call_count == len(raised), (tty, raised, asked.call_count)
+    lines = io.TextIOWrapper(io.BytesIO(b"one\ncaf\xe9\nthree\n"), "utf-8")
+    with mock.patch.object(sys, "stdin", lines), \
+            mock.patch.multiple(cli, settle=mock.DEFAULT, handle_input=mock.DEFAULT) as did, \
+            redirect_stdout(io.StringIO()) as said:
+        cli.prompt_loop(state)
+    assert [c.args[1] for c in did["handle_input"].call_args_list] == ["one", "three"], (
+        "a line that is no text took the lines around it with it")
+    assert said.getvalue().count("[not sent: the line is not utf-8 text]") == 1
+
+    if no_terminal("E. Ctrl-C"):
+        return
+    term, hint = _Prompt(), b"/exit leaves)"
+    try:
+        term.wait(b"you> ")
+        for typed in (b"half a li", b"another ha"):
+            os.write(term.fd, typed)
+            term.wait(typed)
+            term.ctrl_c(hint)
+            term.wait(b"you> ")
+        os.write(term.fd, b"a whole line\r")
+        assert term.message() == "a whole line", "a dropped line was sent"
+        term.wait(b"you> ")
+        os.write(term.fd, b"\x1b[200~line one\rline two\x1b[201~")
+        term.wait(b"line two")
+        term.ctrl_c(hint)
+        term.wait(b"you> ")
+        os.write(term.fd, b"endless\r")
+        assert term.message() == "endless", "a dropped paste was sent"
+        term.ctrl_c(b"[interrupted]")
+        term.wait(b"you> ")
+        term.ctrl_c(hint)
+        term.wait(b"you> ")
+        term.ctrl_c(b"LEFT")
+        term.at = term.raw.rindex(b"LEFT")
+        term.left()
+    finally:
+        term.close()
+    print("E. Ctrl-C: it drops the line or the paste at the prompt and says how "
+          "to leave, the next line is sent alone, one that stops an answer does "
+          "not count towards leaving, a second one at an empty prompt, Ctrl-D, "
+          "or the first one without a terminal leaves, and a line that is no "
+          "text is not sent")
 
 
 def main():
@@ -463,6 +563,7 @@ def main():
         shutil.rmtree(tmp, ignore_errors=True)
     check_inputs()
     check_paste()
+    check_ctrl_c()
     print("PASS")
 
 
