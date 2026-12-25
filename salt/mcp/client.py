@@ -1,0 +1,459 @@
+# -*- coding: utf-8 -*-
+"""The MCP servers a chat session uses, seen from the client's side.
+
+The file that names them is the one other clients read:
+
+    {"mcpServers": {"notes": {"command": "notes-server",
+                              "args": ["--db", "notes.db"],
+                              "env": {"LANG": "C.UTF-8"},
+                              "allow": ["find_notes"]}}}
+
+`allow` is saltChat's own key: the tools named there run without a
+question. includeTools and excludeTools choose which tools of a server are
+offered at all, and ${NAME} stands for a variable of the shell. Everything
+else in an entry that is not known here is left alone, so one file serves
+several clients, and what another client was told to run without a question
+is asked about here.
+
+The SDK is asynchronous and the prompt is not, so one background thread
+owns an event loop and every server lives in one task of it, from its
+start to its end. A server that does not start, or stops, costs its own
+tools and a line that says why, never the session.
+"""
+
+import asyncio
+import concurrent.futures
+import contextlib
+import json
+import logging
+import os
+import re
+import shutil
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+STARTING, READY, FAILED, STOPPED, OFF = ("starting", "ready", "failed",
+                                         "stopped", "off")
+START_SECONDS = 30.0
+# a server that takes longer is named while it is waited for
+SLOW_SECONDS = 3.0
+CLOSE_SECONDS = 8.0
+GIVEN_UP = "given up on with Ctrl-C"
+# what the SDK says of a connection that is gone. The code beside it is one
+# that servers give their own errors too
+CLOSED, TIMEOUT_CODES = "Connection closed", (408, -32001)
+# ${NAME}, ${NAME:-what else}, and ${env:NAME} as some editors write it
+_VARIABLE = re.compile(r"\$\{(?:env:)?(\w+)(?::-([^}]*))?\}")
+
+
+class ConfigError(ValueError):
+    """A server file that cannot be used, said in one line."""
+
+
+@dataclass(frozen=True)
+class ServerSpec:
+    name: str
+    command: str = ""
+    args: tuple = ()
+    env: dict = field(default_factory=dict)
+    cwd: str = None
+    allow: tuple = ()
+    off: str = ""
+    only: tuple = None
+    without: tuple = ()
+
+    def offers(self, tool):
+        return ((self.only is None or tool in self.only)
+                and tool not in self.without)
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """What a call came to: ok, error, timeout or died, and its text."""
+
+    status: str
+    text: str
+    seconds: float = 0.0
+
+
+def _texts(entry, key, name):
+    value = entry.get(key)
+    if value is None:
+        return ()
+    if not isinstance(value, list) or not all(
+            isinstance(v, str) for v in value):
+        raise ConfigError(f"server {name!r}: {key!r} has to be a list of "
+                          f"texts")
+    return tuple(value)
+
+
+def _filled(value, missing):
+    """An entry with the shell's variables in its texts. What stands there
+    for something nobody here can fill in goes to `missing`."""
+    if isinstance(value, dict):
+        return {k: _filled(v, missing) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_filled(v, missing) for v in value]
+    if not isinstance(value, str):
+        return value
+
+    def one(match):
+        found = os.environ.get(match[1], match[2])
+        if found is None:
+            missing.append(f"the variable {match[1]} is not set in this shell")
+        return found or ""
+    if "${input:" in value:
+        missing.append("a ${input:...} in its entry is not asked for here")
+    return _VARIABLE.sub(one, value)
+
+
+def _pairs(entry, key, name):
+    value = entry.get(key) or {}
+    if not isinstance(value, dict):
+        raise ConfigError(f"server {name!r}: {key!r} has to be an object")
+    return {str(k): v if isinstance(v, str) else json.dumps(v)
+            for k, v in value.items() if v is not None}
+
+
+class NoServers(ConfigError):
+    """A file that can be read and names none."""
+
+
+def load_config(path):
+    """The servers a file names, in its order."""
+    try:
+        data = json.loads(
+            Path(path).expanduser().read_text(encoding="utf-8-sig"))
+    except OSError as exc:
+        raise ConfigError(f"cannot read {path}: {exc.strerror}") from exc
+    except ValueError as exc:
+        raise ConfigError(f"{path} is not valid JSON: {exc}") from exc
+    servers = data.get("mcpServers", data.get("servers")) \
+        if isinstance(data, dict) else None
+    if not isinstance(servers, dict) or not servers:
+        raise NoServers(f'{path} names no servers - it needs '
+                        f'{{"mcpServers": {{"NAME": {{"command": ...}}}}}}')
+    out = []
+    for name, entry in servers.items():
+        if not isinstance(entry, dict):
+            raise ConfigError(f"server {name!r} is not an object")
+        missing = []
+        entry = _filled(entry, missing)
+        command = entry.get("command") or ""
+        if entry.get("url") and not command:
+            missing.insert(0, "it is reached over a URL, and only servers "
+                              "started by a command are supported")
+        elif not isinstance(command, str) or not command.strip():
+            command = ""
+            missing.append("it has no command in the file")
+        if entry.get("disabled"):
+            missing.insert(0, "disabled in the file")
+        cwd = entry.get("cwd") or None
+        out.append(ServerSpec(
+            str(name), command, _texts(entry, "args", name),
+            _pairs(entry, "env", name), cwd and os.path.expanduser(str(cwd)),
+            _texts(entry, "allow", name), "".join(missing[:1]),
+            None if entry.get("includeTools") is None
+            else _texts(entry, "includeTools", name),
+            _texts(entry, "excludeTools", name)))
+    return out
+
+
+class Server:
+    """One configured server and what is known about it now."""
+
+    def __init__(self, spec, log_path):
+        self.spec = spec
+        self.name = spec.name
+        self.log_path = Path(log_path)
+        self.state = OFF if spec.off else STARTING
+        self.why = spec.off
+        self.tools = []
+        self.client = None
+        self.task = None
+        self.leave = None
+        self.log_at = 0
+        self.settled = threading.Event()
+
+    def last_words(self):
+        """The last line that this run of the server wrote to its log, which
+        is where a program says why it stopped. Node, Java, npm and docker
+        say it further up, and uv in a sentence of several lines."""
+        try:
+            said = self.log_path.read_bytes()[self.log_at:]
+        except OSError:
+            return ""
+        lines = [ln.rstrip() for ln in said.decode("utf-8", "replace")
+                 .splitlines() if ln.strip()] or [""]
+        if re.match(r"npm (ERR!|error) ", lines[-1]):
+            lines = [ln for ln in lines if ln.startswith(lines[-1][:8])
+                     and len(ln.split()) > 6][:1] or lines
+        elif re.match(r"(Run|See) 'docker .*--help'", lines[-1]):
+            lines = [ln for ln in lines
+                     if ln.startswith("docker: ")] or lines[:1]
+        elif re.match(r"Node\.js v\d|\}$|\s+at ", lines[-1]):
+            lines = [ln for ln in lines if re.match(
+                r"(?=\S).*?(Error|Exception)\b.*: ", ln)] or lines
+        while len(lines) > 1 and lines[-1].startswith("    "):
+            lines[-2:] = [f"{lines[-2]} {lines[-1].strip()}"]
+        return lines[-1].strip()[:200]
+
+
+def _root(exc):
+    while getattr(exc, "exceptions", None):
+        exc = exc.exceptions[0]
+    return exc
+
+
+def result_text(result):
+    """What a tool's result says to a model that reads text."""
+    parts = []
+    for block in result.content or ():
+        kind = getattr(block, "type", "")
+        if kind == "text":
+            parts.append(block.text)
+        elif kind == "resource_link":
+            parts.append(f"{block.name}: {block.uri}")
+        elif kind == "resource" and getattr(block.resource, "text", None):
+            parts.append(block.resource.text)
+        else:
+            parts.append(f"[{kind or 'content'} left out: only text is read "
+                         f"here]")
+    if not parts and result.structured_content is not None:
+        parts.append(json.dumps(result.structured_content,
+                                ensure_ascii=False))
+    return "\n".join(parts)
+
+
+def _log_folder(path):
+    """Make the folder of the logs, inside its owner's session alone. A
+    wipe of the conversation takes it away while the servers run."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path.mkdir(exist_ok=True)
+
+
+class _LogFile(logging.FileHandler):
+    def _open(self):
+        _log_folder(Path(self.baseFilename).parent)
+        return super()._open()
+
+
+class Servers:
+    """The session's servers, started together and closed together."""
+
+    def __init__(self, specs, log_dir, start_seconds=START_SECONDS):
+        self.start_seconds = start_seconds
+        self.log_dir = Path(log_dir)
+        self.servers = [Server(s, self.log_dir / f"{i}_{_file_name(s.name)}"
+                                                 f".log")
+                        for i, s in enumerate(specs, 1)]
+        self.loop = None
+        self.thread = None
+
+    def __getitem__(self, name):
+        return next(s for s in self.servers if s.name == name)
+
+    # ── the loop's side ──────────────────────────────────────────────────
+    async def _live(self, server):
+        spec = server.spec
+        server.leave = asyncio.Event()
+        try:
+            from mcp import Client, StdioServerParameters
+            from mcp.client.stdio import stdio_client
+            params = StdioServerParameters(
+                command=spec.command, args=list(spec.args),
+                env=dict(spec.env), cwd=spec.cwd,
+                encoding_error_handler="replace")
+            _log_folder(self.log_dir)
+            with open(server.log_path, "a", encoding="utf-8") as log:
+                server.log_at = os.fstat(log.fileno()).st_size
+                async with Client(stdio_client(params, errlog=log)) as client:
+                    tools, cursor = [], None
+                    while True:
+                        page = await client.list_tools(cursor=cursor)
+                        tools += page.tools
+                        cursor = page.next_cursor
+                        if not cursor:
+                            break
+                    server.tools = [t for t in tools if spec.offers(t.name)]
+                    server.client = client
+                    server.state, server.why = READY, ""
+                    server.settled.set()
+                    await server.leave.wait()
+        except asyncio.CancelledError:
+            pass
+        except BaseException as exc:
+            root = _root(exc)
+            if server.state == STARTING:
+                server.why = self._reason(server, root)
+        finally:
+            server.client = None
+            if server.state == STARTING:
+                server.state = FAILED
+            elif server.state == READY:
+                server.state = STOPPED
+            server.settled.set()
+
+    @staticmethod
+    def _reason(server, exc):
+        spec = server.spec
+        if isinstance(exc, FileNotFoundError):
+            if spec.cwd and not os.path.isdir(spec.cwd):
+                return f"there is no folder {spec.cwd!r}"
+            if shutil.which(spec.command, path=spec.env.get("PATH")):
+                return (f"{spec.command!r} cannot be started: the program "
+                        f"that its first line names is not there")
+            return f"no program named {spec.command!r}"
+        if isinstance(exc, OSError):
+            return f"{spec.command!r} cannot be started: " \
+                   f"{exc.strerror or exc}"
+        if str(exc) == CLOSED:
+            last = server.last_words()
+            return "it ended at once" + (f": {last}" if last else "")
+        return f"{type(exc).__name__}: {' '.join(str(exc).split())[:200]}"
+
+    # ── the prompt's side ────────────────────────────────────────────────
+    def start(self, only=None, slow=None):
+        """Start every server that is not running, all at once, and wait
+        until each one answered or gave up. `slow` is told the names of
+        those that take their time."""
+        if self.loop is None:
+            self._quiet_sdk()
+            self.loop = asyncio.new_event_loop()
+            self.thread = threading.Thread(target=self.loop.run_forever,
+                                           name="mcp-servers", daemon=True)
+            self.thread.start()
+        fresh = [s for s in self.servers
+                 if s.state != OFF and s.state != READY
+                 and (only is None or s.name == only)]
+        for s in fresh:
+            s.state, s.why, s.tools = STARTING, "", []
+            s.settled.clear()
+            s.task = asyncio.run_coroutine_threadsafe(self._live(s),
+                                                      self.loop)
+        begun = time.monotonic()
+        why = f"no answer within {self.start_seconds:g} seconds"
+        try:
+            for s in fresh:
+                s.settled.wait(max(0.0,
+                                   begun + SLOW_SECONDS - time.monotonic()))
+            late = [s.name for s in fresh if not s.settled.is_set()]
+            if late and slow is not None:
+                slow(late)
+            for s in fresh:
+                s.settled.wait(max(0.0, begun + self.start_seconds
+                                   - time.monotonic()))
+        except KeyboardInterrupt:
+            why = GIVEN_UP
+        for s in fresh:
+            if not s.settled.is_set():
+                s.why, s.state = why, FAILED
+                s.task.cancel()
+        return fresh
+
+    def look(self):
+        """Notice the servers that ended while nobody used them."""
+        asked = [(s, asyncio.run_coroutine_threadsafe(
+                      client.list_tools(cache_mode="bypass"), self.loop))
+                 for s in self.servers if (client := s.client) is not None]
+        concurrent.futures.wait([f for _, f in asked], 1)
+        for s, future in asked:
+            if not future.done():
+                future.cancel()
+            elif str(future.exception()) == CLOSED:
+                self._ended(s)
+
+    def _quiet_sdk(self):
+        log = logging.getLogger("mcp")
+        if not log.handlers:
+            log.addHandler(_LogFile(self.log_dir / "client.log", delay=True))
+            log.propagate = False
+
+    def call(self, name, tool, arguments, seconds):
+        """Run one tool and wait for it. Ctrl-C cancels the call on the
+        server's side too and goes on to the caller."""
+        server = self[name]
+        t0 = time.monotonic()
+        if server.state != READY or server.client is None:
+            return Outcome("died", self._gone(server))
+        future = asyncio.run_coroutine_threadsafe(
+            server.client.call_tool(tool, arguments,
+                                    read_timeout_seconds=seconds), self.loop)
+        try:
+            result = future.result(seconds + 5)
+        except KeyboardInterrupt:
+            future.cancel()
+            raise
+        except (Exception, concurrent.futures.CancelledError) as exc:
+            future.cancel()
+            took = time.monotonic() - t0
+            if (isinstance(exc, concurrent.futures.TimeoutError)
+                    or getattr(exc, "code", None) in TIMEOUT_CODES
+                    and took >= seconds):
+                return Outcome("timeout", f"no answer within {seconds:g} "
+                                          f"seconds", took)
+            if (str(exc) == CLOSED or server.state != READY
+                    or isinstance(exc, concurrent.futures.CancelledError)):
+                self._ended(server)
+                return Outcome("died", self._gone(server), took)
+            return Outcome("error", str(exc)[:1000], took)
+        return Outcome("error" if result.is_error else "ok",
+                       result_text(result), time.monotonic() - t0)
+
+    def _ended(self, server):
+        server.state = STOPPED
+        self.loop.call_soon_threadsafe(server.leave.set)
+        time.sleep(0.1)
+        said = server.last_words()
+        server.why = "it ended" + (f": {said}" if said else "")
+
+    @staticmethod
+    def _gone(server):
+        return f"the server {server.name!r} is not running" + (
+            f" ({server.why})" if server.why else "")
+
+    def _let_go(self, server):
+        """Tell a server to end. One that is still starting looks at nothing
+        else yet, so its start is broken off."""
+        if server.state == STARTING:
+            server.task.cancel()
+        elif server.leave is not None:
+            self.loop.call_soon_threadsafe(server.leave.set)
+
+    def stop(self, name):
+        """End a server and wait until it is gone. What is left of a slow
+        one is broken off, or its end would be taken for that of the next."""
+        server = self[name]
+        if server.task is not None:
+            self._let_go(server)
+            if concurrent.futures.wait([server.task],
+                                       CLOSE_SECONDS).not_done:
+                server.task.cancel()
+                concurrent.futures.wait([server.task], 1)
+
+    def close(self, slow=None):
+        """Stop every server this session started. Bounded: a server that
+        will not go is killed by the SDK, and leaving never hangs on one.
+        `slow` is called when it takes a moment, and may find its terminal
+        closed."""
+        if self.loop is None:
+            return
+        tasks = [s.task for s in self.servers if s.task is not None]
+        for s in self.servers:
+            if s.task is not None:
+                self._let_go(s)
+        late = concurrent.futures.wait(tasks, 1).not_done
+        if late and slow is not None:
+            with contextlib.suppress(OSError):
+                slow()
+        concurrent.futures.wait(late, CLOSE_SECONDS)
+        self.loop.call_soon_threadsafe(self.loop.stop)
+        self.thread.join(2)
+        self.loop = None
+
+
+def _file_name(name):
+    return "".join(ch if ch.isalnum() or ch in "-_" else "_"
+                   for ch in name)[:40]

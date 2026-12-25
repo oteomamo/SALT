@@ -16,19 +16,35 @@ Groups:
   E. TEXT FROM OUTSIDE - a control word in a result or in what a server
      says of a tool is broken up, and a control character in an argument
      is spelled out on the screen.
+  F. THE FILE - the server file is read, its mistakes are named, a server
+     reached over a URL or switched off is left out with a reason, and only
+     the tools it includes are offered.
+  G. SERVERS - several start together, one that ends at once, one that is
+     missing and one that never answers say why, a call that errs, takes
+     too long or ends its server comes back as that, a server starts
+     again, and closing leaves none behind, also while one is starting.
 
-Needs the BGE encoder (downloaded to the HF cache on first use). CPU is the
-default device; the run takes a few seconds.
+Needs the BGE encoder (downloaded to the HF cache on first use), and the
+mcp extra for G, which is skipped without it. CPU is the default
+device; the run takes about a minute.
 
 Usage:
     python scripts/chat_tools_regression.py [--device cpu]
 """
 
 import argparse
+import contextlib
 import copy
 import importlib.util
 import json
+import os
+import shutil
+import signal
+import subprocess
 import sys
+import tempfile
+import threading
+import time
 from pathlib import Path
 from unittest import mock
 
@@ -38,8 +54,12 @@ if not __debug__:
     sys.exit("run without -O: this harness is assert-based")
 
 from salt.chat import tools as T                               # noqa: E402
+from salt.mcp.client import (ConfigError, Server, ServerSpec,  # noqa: E402
+                             Servers, load_config)
 
 BGE_MODEL = "BAAI/bge-small-en-v1.5"
+STUB = str(Path(__file__).resolve().parent / "_mcp_stub_server.py")
+HAVE_SDK = importlib.util.find_spec("mcp") is not None
 
 HERMES_T = (
     "{% if tools %}<|im_start|>system\n{{ messages[0].content if "
@@ -265,17 +285,235 @@ def check_outside(tok):
           "descriptions, and control characters spelled out")
 
 
+def check_file(tmp):
+    def load(data):
+        p = tmp / "servers.json"
+        p.write_text(data if isinstance(data, str) else json.dumps(data))
+        return load_config(p)
+
+    specs = load({"mcpServers": {
+        "a": {"command": "x", "args": ["1"], "env": {"K": 2},
+              "allow": ["t"], "type": "stdio", "unknown": True},
+        "b": {"url": "https://example.org/mcp"},
+        "c": {"command": "y", "disabled": True}}, "other": 1})
+    assert specs[0] == ServerSpec("a", "x", ("1",), {"K": "2"}, None, ("t",))
+    with mock.patch.dict(os.environ, {"MINE": "m"}):
+        os.environ.pop("YOURS", None)
+        more = load("\ufeff" + json.dumps({"servers": {
+            "a": {"command": "${MINE}/x", "args": ["${YOURS:-y}", "$MINE"],
+                  "env": {"K": "${env:MINE}"}},
+            "b": {"command": "x", "env": {"K": "${YOURS}"}}}}))
+    assert more[0] == ServerSpec("a", "m/x", ("y", "$MINE"), {"K": "m"})
+    assert "YOURS is not set" in more[1].off and not more[0].off, more
+    assert "URL" in specs[1].off and "disabled" in specs[2].off
+    some = load({"mcpServers": {"a": {
+        "command": "x", "includeTools": ["read", "write"],
+        "excludeTools": ["write"], "trust": True}}})[0]
+    assert [t for t in ("read", "write", "send") if some.offers(t)] == ["read"]
+    assert some.allow == (), "another client's trust is no yes given here"
+    assert all(specs[0].offers(t) for t in ("read", "write"))
+    odd = load({"mcpServers": {
+        "a": {"port": 3}, "b": {"command": "y", "args": ["${input:key}"]},
+        "c": {"command": "y", "cwd": "~",
+              "env": {"K": 2, "T": True, "N": None}}}})
+    assert "no command" in odd[0].off and "${input:...}" in odd[1].off
+    assert odd[2].env == {"K": "2", "T": "true"} and not odd[2].off
+    assert odd[2].cwd == os.path.expanduser("~")
+    for bad, why in (("{", "not valid JSON"), ({}, "names no servers"),
+                     ({"mcpServers": {}}, "names no servers"),
+                     ({"mcpServers": {"a": 3}}, "not an object"),
+                     ({"mcpServers": {"a": {"command": "x", "args": "1"}}},
+                      "list of texts")):
+        try:
+            load(bad)
+            raise AssertionError(bad)
+        except ConfigError as exc:
+            assert why in str(exc), exc
+    try:
+        load_config(tmp / "nowhere.json")
+        raise AssertionError("a missing file was read")
+    except ConfigError as exc:
+        assert "cannot read" in str(exc)
+    print("F. the file: other clients' JSON is read, and every mistake in it "
+          "is named")
+
+
+def stub(name="stub", *args, allow=(), **kw):
+    return ServerSpec(name, sys.executable, (STUB, *args), {}, None,
+                      tuple(allow), **kw)
+
+
+def children():
+    return subprocess.run(["ps", "-o", "args", "--ppid", str(os.getpid())],
+                          capture_output=True, text=True).stdout
+
+
+# how programs of other languages end, and the part of it that says why
+NODE = """/x/index.js:1
+throw Object.assign(new Error('NOTES_TOKEN is not set'), {code: 'E_TOKEN'});
+^
+
+Error: NOTES_TOKEN is not set
+    at Object.<anonymous> (/x/index.js:1:21)"""
+NPM = """npm ERR! code E404
+npm ERR! 404 Not Found - GET https://registry.npmjs.org/@x%2fnope - Not found
+npm ERR! 404
+npm ERR! 404  '@x/nope@*' is not in this registry.
+npm ERR! 404 tarball, folder, http url, or git url.
+
+npm ERR! A complete log of this run can be found in:
+npm ERR!     /home/ada/.npm/_logs/2026-01-02T03_04_05_678Z-debug-0.log
+"""
+UV = """  \u00d7 No solution found when resolving tool dependencies:
+  \u2570\u2500\u25b6 Because nope was not found in the package registry and
+      you require nope, we can conclude that your requirements are
+      unsatisfiable.
+"""
+DOCKER = """Unable to find image 'example/notes:latest' locally
+docker: Error response from daemon: pull access denied for example/notes
+
+Run 'docker run --help' for more information
+"""
+JAVA = 'Exception in thread "main" java.lang.IllegalStateException: no licence'
+LAST_WORDS = [
+    ("", ""), ("no such folder }\n", "no such folder }"),
+    (DOCKER, DOCKER.splitlines()[1]),
+    ("unknown flag: --volumee\n\nUsage:  docker run [OPTIONS] IMAGE\n\n"
+     "Run 'docker run --help' for more information\n",
+     "unknown flag: --volumee"),
+    (JAVA + "\n\tat Notes.main(Notes.java:3)\n", JAVA),
+    (f"{NODE}\n    at internal/main/run_main_module.js:17:47\n",
+     "Error: NOTES_TOKEN is not set"),
+    (NODE + " {\n  code: 'E_TOKEN'\n}\n", "Error: NOTES_TOKEN is not set"),
+    (NODE + "\n\nNode.js v20.20.2\n", "Error: NOTES_TOKEN is not set"),
+    (NPM, "npm ERR! 404 Not Found - GET "
+          "https://registry.npmjs.org/@x%2fnope - Not found"),
+    (NPM.replace("ERR!", "error"), "npm error 404 Not Found - GET "
+     "https://registry.npmjs.org/@x%2fnope - Not found"),
+    (UV, "\u2570\u2500\u25b6 Because nope was not found in the package registry "
+         "and you require nope, we can conclude that your requirements are "
+         "unsatisfiable.")]
+
+
+def check_starting(tmp):
+    """Ctrl-C gives up on a server that is still starting, and leaving at
+    that moment leaves none behind. The last words are those of this run."""
+    mute = ServerSpec("mute", sys.executable,
+                      ("-c", "import time; time.sleep(77)"))
+    servers = Servers([stub(), mute], tmp / "mcp_early", start_seconds=60)
+
+    def stop(names):
+        assert names == ["mute"], names
+        threading.Timer(0.3, os.kill, (os.getpid(), signal.SIGINT)).start()
+
+    t0 = time.monotonic()
+    servers.start(slow=stop)
+    assert time.monotonic() - t0 < 20
+    assert servers["stub"].state == "ready"
+    assert servers["mute"].state == "failed"
+    assert servers["mute"].why == "given up on with Ctrl-C"
+    servers.stop("mute")
+
+    def leave(names):
+        raise SystemExit
+
+    with contextlib.suppress(SystemExit):
+        servers.start(only="mute", slow=leave)
+    assert servers["mute"].state == "starting"
+    said = []
+
+    def closing():
+        said.append(1)
+        raise OSError("the terminal is gone")
+
+    servers.close(slow=closing)
+    assert said and "time.sleep(77)" not in children(), children()
+    assert STUB not in children()
+
+    ended = Server(stub(), tmp / "ended.log")
+    ended.log_at = len("an older line\n")
+    for text, words in LAST_WORDS:
+        ended.log_path.write_text("an older line\n" + text, encoding="utf-8")
+        assert ended.last_words() == words, ended.last_words()
+
+
+def check_servers(tmp):
+    stale = tmp / "stale-server"
+    stale.write_text("#!/no/such/python\n")
+    stale.chmod(0o755)
+    servers = Servers([
+        stub(), stub("refuses", "refuse"),
+        stub("part", only=("look_up", "fail"), without=("fail",)),
+        ServerSpec("missing", "no-such-program-anywhere"),
+        ServerSpec("stale", str(stale)),
+        ServerSpec("lost", sys.executable, cwd=str(tmp / "nowhere")),
+        ServerSpec("silent", sys.executable,
+                   ("-c", "import time; time.sleep(60)")),
+        ServerSpec("far", off="over a URL")], tmp / "mcp", start_seconds=20)
+    slow = []
+    servers.start(slow=slow.extend)
+    state = {s.name: (s.state, s.why) for s in servers.servers}
+    assert "silent" in slow and "missing" not in slow, slow
+    assert state["stub"] == ("ready", "")
+    assert [t.name for t in servers["part"].tools] == ["look_up"]
+    assert state["refuses"][0] == "failed"
+    assert "the licence file is missing" in state["refuses"][1]
+    assert "no program named" in state["missing"][1]
+    assert "its first line names" in state["stale"][1], state["stale"]
+    assert "there is no folder" in state["lost"][1], state["lost"]
+    assert "no answer" in state["silent"][1]
+    assert state["far"] == ("off", "over a URL")
+
+    out = servers.call("stub", "look_up", {"word": "salt"}, 20)
+    assert (out.status, out.text) == ("ok", "salt means thing number 3")
+    out = servers.call("stub", "fail", {"reason": "nope"}, 20)
+    assert out.status == "error" and "nope" in out.text
+    out = servers.call("stub", "deny", {"reason": "there is no issue 42"}, 20)
+    assert (out.status, out.text) == ("error", "there is no issue 42 (1)"), out
+    t0 = time.monotonic()
+    out = servers.call("stub", "wait", {"seconds": 30}, 1)
+    assert out.status == "timeout" and time.monotonic() - t0 < 10
+    out = servers.call("stub", "end", {}, 20)
+    assert out.status == "died" and "the disk is full" in out.text
+    assert servers.call("stub", "look_up", {"word": "x"}, 5).status == "died"
+    shutil.rmtree(tmp / "mcp")      # as /clear does
+    servers.start(only="stub")
+    assert servers["stub"].state == "ready", servers["stub"].why
+    assert servers.call("stub", "look_up", {"word": "x"}, 20).status == "ok"
+    servers.look()
+    assert servers["stub"].state == servers["part"].state == "ready"
+    subprocess.run(["pkill", "-9", "-P", str(os.getpid()), "-f", STUB])
+    time.sleep(0.5)
+    servers.look()
+    assert servers["stub"].state == "stopped", "an end nobody noticed"
+    assert "it ended" in servers["stub"].why
+    t0 = time.monotonic()
+    servers.close()
+    assert time.monotonic() - t0 < 10
+    assert STUB not in children(), children()
+    check_starting(tmp)
+    print("G. servers: a failed start, an error, a slow answer and a sudden "
+          "end each say so, and closing leaves nothing behind")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--device", default="cpu")
     args = ap.parse_args()
     from salt.engine.compressor import load_bge
-    tok, _ = load_bge(BGE_MODEL, args.device)
-    check_forms(tok)
-    check_reading()
-    check_screen()
-    check_arguments()
-    check_outside(tok)
+    tok, mdl = load_bge(BGE_MODEL, args.device)
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d)
+        check_forms(tok)
+        check_reading()
+        check_screen()
+        check_arguments()
+        check_outside(tok)
+        check_file(tmp)
+        if HAVE_SDK:
+            check_servers(tmp)
+        else:
+            print("G. skipped: the mcp extra is not installed")
     print("all tool checks passed")
 
 

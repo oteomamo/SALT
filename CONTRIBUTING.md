@@ -93,7 +93,7 @@ The table it wraps, for reference:
 | The least and the most a turn reads and how much its question weighs (the memory floor, the memory hold and the query mass of `salt/engine/session_trie.py`) | `python scripts/chat_floor_regression.py` |
 | The agent layer (`salt/agents/`, `--roster`, `/offload`, `@NAME`, `/agent`, `--switch-agent`) | `python scripts/chat_agents_regression.py` |
 | The MCP server (`salt/mcp/`, `salt-mcp`) | `python scripts/chat_mcp_regression.py` |
-| Tools in the chat (`salt/chat/tools.py`) | `python scripts/chat_tools_regression.py` |
+| Tools in the chat (`salt/mcp/client.py`, `salt/chat/tools.py`) | `python scripts/chat_tools_regression.py` |
 | The per-turn work the session trie carries forward | `python scripts/chat_incremental_regression.py` |
 | `salt/chat/pdfio.py` (PDF or text ingestion) | `python scripts/chat_pdf_regression.py` |
 | Chat model loading (`salt/chat/tokload.py` and the runners that use it) | `python scripts/chat_models_regression.py` |

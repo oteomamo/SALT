@@ -59,8 +59,8 @@ the data ends with status 77, and `verify.sh` names it as skipped.
   they bear on nothing, the ceiling over both, the two flags and
   switches that set them, and how much the question weighs.
 - `chat_tools_regression.py` covers the tools a chat model can use: the form
-  each model family writes a call in, and what is and is not read as a
-  call.
+  each model family writes a call in, what is and is not read as a call,
+  and the MCP servers a file names, with their ends.
 - `chat_models_regression.py` covers chat model loading: the one
   tokenizer loader every backend uses, checked on small tokenizers it
   builds itself and on every registered model. It also checks the stop
