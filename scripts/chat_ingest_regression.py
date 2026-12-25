@@ -297,10 +297,12 @@ def check_shared(tmp, tok, mdl, device):
     assert out.getvalue() == ("note: another program added 1 sentence(s) to "
                               "this conversation.\n"), out.getvalue()
     # both start one conversation, and this one is saved second
-    for cid, wiped in (("fresh_a", False), ("fresh_b", True)):
+    for cid, wiped, line in (("fresh_a", False, said[1]),
+                             ("fresh_b", False, said[0]),
+                             ("fresh_c", True, said[1])):
         state.trie, other = opened(cid), opened(cid)
         state.trie.add_turn(said[0], "user", save=False, **kw)
-        other.add_turn(said[1], "user", **kw)
+        other.add_turn(line, "user", **kw)
         state.trie.save()
         if wiped:
             shutil.rmtree(other.cache_dir)
@@ -313,8 +315,9 @@ def check_shared(tmp, tok, mdl, device):
         assert ("wiped" in out.getvalue()) == wiped, out.getvalue()
         assert bool(state.tail) != wiped, "the recent messages"
         if not wiped:
-            assert state.trie.texts == [said[1], said[0]], state.trie.texts
-            assert "added 1 sentence(s)" in out.getvalue()
+            news = line != said[0]
+            assert state.trie.texts == [line, said[0]][not news:]
+            assert ("added 1 sentence(s)" in out.getvalue()) == news
     state.trie = two
     state.tail = [{"role": "user", "content": said[0]},
                   {"role": "assistant", "content": said[1]}]

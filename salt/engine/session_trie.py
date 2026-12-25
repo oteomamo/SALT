@@ -395,6 +395,12 @@ class SessionTrie:
         return next(zip(self.texts, self.timestamps), None)
 
     @property
+    def joined(self):
+        """Whether the last save put these rows after another program's,
+        where a sentence both have stands under the other one's time."""
+        return self._disk is False
+
+    @property
     def is_loaded(self):
         return self._loaded
 

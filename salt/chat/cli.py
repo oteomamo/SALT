@@ -2842,7 +2842,7 @@ def settle(state):
     and what another program saved in this conversation read in."""
     report_ingest_failures(state.ingest.drain())
     trie = state.trie
-    known, first = trie.n_sentences, trie.first_row
+    known, first, joined = trie.n_sentences, trie.first_row, trie.joined
     if not trie.refresh():
         return
     if trie.load_repair:
@@ -2850,7 +2850,8 @@ def settle(state):
                          state.bge_device)
     added = trie.n_sentences - known
     # rows of another program may stand before it, a wipe takes it away
-    if known and first not in zip(trie.texts, trie.timestamps):
+    if known and (first[0] not in trie.texts if joined else
+                  first not in zip(trie.texts, trie.timestamps)):
         mine = state.tail
         state.load_tail()
         if mine and state.tail == mine:     # written after the wipe
