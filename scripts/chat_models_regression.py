@@ -27,6 +27,9 @@ CPU only, no model weights. Asserts:
   6. Without a GPU the chat starts on the CPU and says so, the in-process
      vLLM engine is refused with the reason, and a card named on the
      command line is still the one it asks for.
+  7. A reply that fills its limit without an end token is told from one
+     that ended by itself, on the HF runner and on a served one, and
+     --max-new-tokens reaches the model at launch and after a switch.
 
 Usage:
     python scripts/chat_models_regression.py
@@ -58,6 +61,7 @@ from salt.chat import runner as runner_mod
 from salt.chat import cli, registry, tokload
 from salt.chat.registry import list_models
 from salt.chat.runner import ChatRunner, dtype_keyword, eos_union
+from salt.chat.runner_serve import VLLMServeChatRunner
 from salt.chat.tokload import (PROBE, engine_tokenizer, faithful,
                                load_tokenizer, resolve_tokenizer)
 
@@ -294,25 +298,32 @@ def check_registered():
 
 
 class StubModel:
-    def __init__(self, eos):
+    def __init__(self, eos, reply=(3,)):
         self.generation_config = SimpleNamespace(eos_token_id=eos)
         self.seen = None
+        self.reply = list(reply)
 
     def generate(self, **kwargs):
         self.seen = kwargs
         kwargs["streamer"].end()
+        new = torch.tensor([self.reply[:kwargs["max_new_tokens"]]])
+        return torch.cat([kwargs["input_ids"], new], dim=-1)
 
 
-def generate_kwargs(tokenizer, eos):
+def stub_runner(tokenizer, eos, reply=(3,)):
     runner = ChatRunner.__new__(ChatRunner)
     runner.cfg = {"alias": "stub", "gen": {"max_new_tokens": 4,
                                            "temperature": 0}}
     runner.tokenizer = tokenizer
-    runner.model = StubModel(eos)
+    runner.model = StubModel(eos, reply)
     runner.input_device = "cpu"
     runner.max_input_len = None
     list(runner.stream_chat(PROBE[:2]))
-    return runner.model.seen
+    return runner
+
+
+def generate_kwargs(tokenizer, eos):
+    return stub_runner(tokenizer, eos).model.seen
 
 
 def check_eos():
@@ -421,12 +432,96 @@ def check_no_gpu():
           "in-process vLLM engine is refused, and a named card is kept")
 
 
+class Lines:
+    """An HTTP answer holding the stream of one served reply."""
+    status_code = 200
+
+    def __init__(self, reason):
+        self.reason = reason
+
+    def iter_lines(self):
+        for piece, reason in (("half an", None), (" answer", self.reason)):
+            yield b"data: " + json.dumps({"choices": [
+                {"text": piece, "finish_reason": reason}]}).encode()
+        yield b"data: [DONE]"
+
+    def close(self):
+        pass
+
+
+def check_limit():
+    ends = runner_mod.finish_reason
+    assert ends([4, 5, 6], 3, [9]) == "length"
+    assert ends([4, 5, 9], 3, [9]) == "stop"
+    assert ends([4, 5], 3, [9]) == ends([], 3, []) == "stop"
+
+    tok = PreTrainedTokenizerFast(tokenizer_object=byte_level_bpe(),
+                                  eos_token="<|im_end|>",
+                                  pad_token="<|endoftext|>")
+    tok.chat_template = CHATML
+    end = tok.eos_token_id
+    for own in (None, end, [end]):
+        for reply, want in (((5, 6, 7, 8, 5), "length"),
+                            ((5, 6, 7, end), "stop"), ((5, end), "stop")):
+            runner = stub_runner(tok, own, reply)
+            assert (runner.finish_reason, runner.reply_limit) == (want, 4), (
+                own, reply, runner.finish_reason)
+
+    served = VLLMServeChatRunner.__new__(VLLMServeChatRunner)
+    served.cfg, served.alias = {"alias": "stub", "gen": {}}, "stub"
+    served.tokenizer, served.server_url = tok, "http://127.0.0.1:1"
+    served.served_model, served.read_timeout = "stub", None
+    for window, limit in ((None, 512), (100, 50)):
+        served.max_input_len = window
+        for reason in ("length", "stop"):
+            served.http = SimpleNamespace(
+                post=lambda *a, **kw: Lines(reason))
+            asked = [{"role": "user", "content": "ab " * 200}]
+            with contextlib.redirect_stdout(io.StringIO()):
+                assert "".join(served.stream_chat(asked)) == "half an answer"
+            assert (served.finish_reason, served.reply_limit) == (
+                reason, limit), (served.finish_reason, served.reply_limit)
+
+    entry = {"alias": "m", "gen": {"max_new_tokens": 512, "top_p": 0.9}}
+    assert cli.with_reply_limit(entry, None) is entry
+    assert cli.with_reply_limit(entry, 2048)["gen"] == {
+        "max_new_tokens": 2048, "top_p": 0.9}
+    assert entry["gen"]["max_new_tokens"] == 512
+    assert cli.with_reply_limit({"alias": "m"}, 9)["gen"] == {
+        "max_new_tokens": 9}
+    seen = []
+
+    def make(cfg, **opts):
+        seen.append(cfg["gen"]["max_new_tokens"])
+        return SimpleNamespace(alias=cfg["alias"], cfg=cfg,
+                               unload=lambda: None)
+
+    state = SimpleNamespace(runner=None, max_new_tokens=2048, device="cpu",
+                            backend="hf", backend_opts={})
+    with mock.patch.object(cli, "make_runner", make), \
+            mock.patch.object(cli, "warn_prompt_budget", lambda state: None), \
+            mock.patch.object(cli, "resolve_model",
+                              lambda name: dict(entry, alias=name)):
+        cli.switch_model(state, "a")
+        state.max_new_tokens = None
+        cli.switch_model(state, "b")
+    assert seen == [2048, 512], seen
+    said = io.StringIO()
+    with contextlib.redirect_stderr(said):
+        assert cli.main(["--model", "m", "--max-new-tokens", "0"]) == 1
+    assert "--max-new-tokens" in said.getvalue(), said.getvalue()
+    print("7. reply limit: a reply that fills it is told from one that ended "
+          "by itself on both runners, and --max-new-tokens reaches the model "
+          "at launch and after a switch")
+
+
 def main():
     check_fixtures()
     check_registered()
     check_eos()
     check_dtype()
     check_no_gpu()
+    check_limit()
     print("PASS")
 
 

@@ -298,6 +298,7 @@ class ChatState:
         self.bge_device = args.bge_device or args.device
         self.backend = args.backend
         self.backend_opts = backend_opts(args)
+        self.max_new_tokens = args.max_new_tokens
         # which physical cards this session already occupies, so a worker
         # can be placed around them. Under vllm-serve the chat model lives
         # in a server of its own and this process holds only the encoder,
@@ -424,6 +425,9 @@ class ChatState:
         self.last_gate = None
         self.last_hold = None
         self.last_reply_raw = None
+        # how the last reply ended: 'stop', 'length' at its token limit,
+        # 'interrupted', or None when nothing said
+        self.last_end = None
         self.think_opened = weakref.WeakKeyDictionary()
         self.scope_stats = scope_module.census()
         self.summary_stats = summary_module.census()
@@ -2847,7 +2851,7 @@ def warn_prompt_budget(state):
 
 def switch_model(state, name):
     try:
-        cfg = resolve_model(name)
+        cfg = with_reply_limit(resolve_model(name), state.max_new_tokens)
     except RegistryError as exc:
         print(exc)
         return
@@ -3374,10 +3378,25 @@ def compress_kwargs(state, line, excl, switches, query_embedding=None,
 
 
 THINK_HINT = ("note: the reply ended inside its reasoning, so it was not "
-              "kept - raise gen.max_new_tokens{toggle} in the {alias} "
-              "registry entry")
-THINK_TOGGLE = (" or set gen.chat_template_kwargs "
-                "{\"enable_thinking\": false}")
+              "kept - raise {knob}{toggle}")
+THINK_TOGGLE = (" or set gen.chat_template_kwargs {{\"enable_thinking\": "
+                "false}} in the {alias} registry entry")
+LIMIT_HINT = ("note: the reply stopped at its limit of {limit} tokens - ask "
+              "for the rest, or raise {knob}")
+
+
+def limit_knob(worker=None):
+    """What raises the limit of a reply: the flag for the chat model, the
+    roster entry for a worker."""
+    return ("--max-new-tokens" if worker is None
+            else f"max_tokens of {worker!r} in the roster")
+
+
+def with_reply_limit(cfg, limit):
+    """A registry entry whose replies may run to ``limit`` tokens."""
+    if limit is None:
+        return cfg
+    return {**cfg, "gen": {**(cfg.get("gen") or {}), "max_new_tokens": limit}}
 
 
 def template_render(state, runner, off=False):
@@ -3441,6 +3460,7 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
     state.turn_switches = None
     state.last_branch_scores = state.last_scope = state.last_summary = None
     state.last_when = state.last_gate = state.last_hold = None
+    state.last_end = None
     skipped = False
     if state.trie.n_sentences > 0:
         switches, state.last_overrides, state.last_audit = turn_switches(state)
@@ -3590,13 +3610,19 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
     opened = template_opened(state, source)
     state.last_reply_raw = thinking.reopened(raw) if opened else raw
     reply = protocol.reply_text(state.last_reply_raw)
+    state.last_end = ("interrupted" if interrupted
+                      else getattr(source, "finish_reason", None))
+    knob = limit_knob(None if reply_fn is None else reply_label)
     if (source is not None and not reply and raw.strip()
             and not interrupted
             and thinking.opens_thinking(state.last_reply_raw)):
         switch = (template_render(state, source)
                   != template_render(state, source, off=True))
-        print(THINK_HINT.format(alias=source.alias,
-                                toggle=THINK_TOGGLE if switch else ""))
+        print(THINK_HINT.format(
+            knob=knob, toggle=THINK_TOGGLE.format(alias=source.alias)
+            if switch else ""))
+    elif state.last_end == "length":
+        print(LIMIT_HINT.format(limit=source.reply_limit, knob=knob))
     # no drain here (it would put a big paste's leftover encode back on
     # the prompt path): record_turn reads only pre-turn rows, and
     # appends never move them
@@ -3611,6 +3637,8 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
     extra.update(when_extra(state))
     extra.update(gate_extra(state))
     extra.update(hold_extra(state))
+    if state.last_end in ("length", "interrupted"):
+        extra["reply_end"] = state.last_end
     try:
         state.kvtrace.record_turn(
             tokenizer=reply_tokenizer or state.runner.tokenizer,
@@ -4274,6 +4302,10 @@ def build_parser():
                         "(default: 0 = the model's own window; set this "
                         "when the full window's KV cache does not fit GPU "
                         "memory)")
+    p.add_argument("--max-new-tokens", type=int, default=None, metavar="N",
+                   help="longest reply of the chat model, in tokens; a "
+                        "reply that stops there says so (default: the "
+                        "registry entry's, 512 unless it was changed)")
     p.add_argument("--budget-pct", type=float, default=0.20,
                    help="token budget for the compressed memory block")
     p.add_argument("--memory-cap", default="auto",
@@ -4937,6 +4969,9 @@ def main(argv=None):
         print("--max-model-len must be >= 0 (0 = the model's own window).",
               file=sys.stderr)
         return 1
+    if args.max_new_tokens is not None and args.max_new_tokens < 1:
+        print("--max-new-tokens must be 1 or more.", file=sys.stderr)
+        return 1
     if not args.server_url.startswith(("http://", "https://")):
         print("--server-url must start with http:// or https://",
               file=sys.stderr)
@@ -5038,6 +5073,8 @@ def main(argv=None):
               f"Re-register with: saltChat --add {cfg['hf_id']} --force",
               file=sys.stderr)
         return 1
+
+    cfg = with_reply_limit(cfg, args.max_new_tokens)
 
     # pinning order: BGE encoder first (tiny), then the session trie
     # (CPU/RAM, resumes from disk), then the chat LLM - all stay resident

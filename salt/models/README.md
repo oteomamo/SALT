@@ -45,6 +45,9 @@ entry removes the folder too.
 }
 ```
 
+`max_new_tokens` is the longest reply. `saltChat --max-new-tokens N`
+raises it for one session, and a reply that stops at the limit says so.
+
 The input length is not configurable here: `saltChat` reads the model's own
 context window from its config and truncates only past that ceiling (minus
 reply headroom).

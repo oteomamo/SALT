@@ -121,6 +121,7 @@ class VLLMServeChatRunner:
             # shrink the reply room like the in-process backends do
             max_new_tokens = min(max_new_tokens,
                                  self.max_input_len - len(ids))
+        self.finish_reason, self.reply_limit = None, max_new_tokens
 
         payload = {"model": self.served_model, "prompt": ids,
                    "max_tokens": max_new_tokens, "stream": True,
@@ -171,6 +172,8 @@ class VLLMServeChatRunner:
                 if chunk.get("usage"):
                     usage = chunk["usage"]
                 for choice in chunk.get("choices") or []:
+                    self.finish_reason = (choice.get("finish_reason")
+                                          or self.finish_reason)
                     piece = choice.get("text") or ""
                     if piece:
                         yield piece

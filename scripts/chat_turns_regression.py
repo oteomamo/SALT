@@ -53,6 +53,10 @@ sessions kept under a temporary directory. Groups:
      memory and the tail with one hint line, the reasoning under `think`
      either way, the check follows the entry's template settings and is
      asked once per tokenizer and settings.
+  I. HOW A REPLY ENDED - one that filled its token limit is kept and
+     gets one line naming the limit and the flag that raises it, or the
+     roster entry when a worker gave it, the ledger marks it, and one
+     that ended by itself or was interrupted gets no such line.
 
 Needs the BGE encoder (downloaded to the HF cache on first use). CPU is
 the default device; the run takes about a minute.
@@ -120,6 +124,7 @@ class _FakeRunner:
         self.prompts = []
         self.fail_on = fail_on
         self.replies = replies
+        self.finish_reason, self.reply_limit = None, 512
 
     def input_budget(self, max_new_tokens=None):
         return self.max_input_len
@@ -586,7 +591,7 @@ def check_template_thinking(tmp, tok, mdl, device):
         assert rows[0]["answer"] == answer and "think" not in rows[0], rows[0]
         assert state.tail == [{"role": "user", "content": ask},
                               {"role": "assistant", "content": answer}], state.tail
-        assert "registry entry" not in said, said
+        assert "inside its reasoning" not in said, said
 
         doc = root / "parser.txt"
         doc.write_text("The reply parser treats a <think> tag as the start of "
@@ -618,12 +623,14 @@ def check_template_thinking(tmp, tok, mdl, device):
                                "content": "A nitrile gasket suits it."}], state.tail
         assert any(first in t for t in state.trie.texts), state.trie.texts
         assert not any("Let me weigh" in t for t in state.trie.texts)
-        always = cli.THINK_HINT.format(alias="fake", toggle="")
-        assert said.count(always) == 1 and "gen.max_new_tokens" in always, said
+        always = cli.THINK_HINT.format(knob=cli.limit_knob(), toggle="")
+        assert said.count(always) == 1 and "--max-new-tokens" in always, said
         assert "enable_thinking" not in said, said
         assert [r.get("enable_thinking") for r in renders] == [None, False], (
             renders)
-        hint = cli.THINK_HINT.format(alias="fake", toggle=cli.THINK_TOGGLE)
+        hint = cli.THINK_HINT.format(
+            knob=cli.limit_knob(),
+            toggle=cli.THINK_TOGGLE.format(alias="fake"))
         assert '"enable_thinking": false' in hint, hint
 
         state, rows, said, renders = opened_run(
@@ -666,6 +673,54 @@ def check_template_thinking(tmp, tok, mdl, device):
           "settings")
 
 
+def check_reply_end(tmp, tok, mdl, device):
+    from salt.chat import cli
+    root = tmp / "ended"
+    root.mkdir()
+    sessions, cli.SESSIONS_DIR = cli.SESSIONS_DIR, root
+    try:
+        state = make_state(root, tok, mdl, device)
+        runner = state.runner
+
+        def turn(line, **kw):
+            said = io.StringIO()
+            with redirect_stdout(said):
+                cli.chat_turn(state, line, **kw)
+            return said.getvalue(), state.kvtrace.last_event
+
+        def worker(state, messages, memory_block):
+            yield "a worker does"
+
+        def stopped(state, messages, memory_block):
+            yield "The first half"
+            raise KeyboardInterrupt
+
+        note = "stopped at its limit of 512 tokens"
+        runner.finish_reason = "length"
+        said, event = turn("Write a long report about the mooring mast.")
+        assert said.count(note) == 1 and "raise --max-new-tokens" in said, said
+        assert state.last_end == event["reply_end"] == "length", event
+        assert state.tail[-1]["content"] == "noted point 1.", state.tail
+        runner.finish_reason = "stop"
+        said, event = turn("Is it finished now?")
+        assert note not in said and "reply_end" not in event, (said, event)
+        assert state.last_end == "stop", state.last_end
+        runner.finish_reason = "length"
+        said, event = turn("And who answers this one?", reply_fn=worker,
+                           reply_label="w", reply_runner=runner)
+        assert "max_tokens of 'w' in the roster" in said, said
+        assert "--max-new-tokens" not in said, said
+        said, event = turn("Write it out again.", reply_fn=stopped,
+                           reply_label="w", reply_runner=runner)
+        assert note not in said and "[interrupted]" in said, said
+        assert state.last_end == event["reply_end"] == "interrupted", event
+    finally:
+        cli.SESSIONS_DIR = sessions
+    print("I. how a reply ended: one that filled its limit is kept and says "
+          "so once, naming the flag or the worker's roster entry, the ledger "
+          "marks it, and a finished or interrupted one gets no such line")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--device", default="cpu")
@@ -683,6 +738,7 @@ def main():
         check_scoring(tmp, tok, mdl, args.device)
         check_templating(tmp, tok, mdl, args.device)
         check_template_thinking(tmp, tok, mdl, args.device)
+        check_reply_end(tmp, tok, mdl, args.device)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("PASS")

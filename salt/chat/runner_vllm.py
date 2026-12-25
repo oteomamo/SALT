@@ -127,6 +127,10 @@ class VLLMChatRunner:
                   f"window - truncated to the last {max_input} tokens, "
                   f"earliest content (system prompt first) dropped")
         self.last_prompt_tokens = len(ids)
+        self.finish_reason, self.reply_limit = None, max_new_tokens
+        if self.max_input_len:
+            self.reply_limit = min(max_new_tokens,
+                                   self.max_input_len - len(ids))
 
         if do_sample:
             params = SamplingParams(temperature=temperature,
@@ -173,6 +177,8 @@ class VLLMChatRunner:
                 fut.cancel()
             out = last.get("out")
             if out is not None:
+                if out.outputs:
+                    self.finish_reason = out.outputs[0].finish_reason
                 self.last_engine_stats = {
                     "engine_backend": "vllm",
                     "apc_cached_tokens": getattr(out, "num_cached_tokens",

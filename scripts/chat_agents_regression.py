@@ -9830,7 +9830,7 @@ def check_template_opened(tmp, tok, mdl):
 
     capped = ("Okay, so they want the evening draw. Let me size the bank "
               "from")
-    hint = cli.THINK_HINT.format(alias="stub", toggle="")
+    hint = cli.THINK_HINT.format(knob=cli.limit_knob("w"), toggle="")
     with Stub(cards=CARDS, pieces=(capped,)) as s:
         kept = R.RosterEntry(
             name="w2", alias="stub", role="worker", server_url=s.url,
@@ -9864,7 +9864,7 @@ def check_template_opened(tmp, tok, mdl):
             assert state.tail[-1]["content"] == "about 9 kWh", (
                 f"an /agent answer was cut as reasoning: {state.tail[-1]}")
             assert state.last_round.protocol_failures == 0, state.last_round
-            assert hint.replace("stub", "fake") not in said, said
+            assert "inside its reasoning" not in said, said
 
             said = worker_turn_line(state, "@w2 and for the spring")
             assert state.tail[-1]["content"] == capped, (

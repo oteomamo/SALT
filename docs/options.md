@@ -53,6 +53,7 @@ Session:
 | `--conversation-id ID` | fresh id | resume or name the session |
 | `--doc PATH` | none | ingest a text or PDF into the trie at startup, repeatable |
 | `--tail N` | `4` | exchanges kept verbatim after compaction |
+| `--max-new-tokens N` | the registry entry's, `512` | longest reply, in tokens. A reply that stops there says so |
 | `--turns FILE` | none | replay a JSON or JSONL file of user turns into one session |
 | `--turns-field KEY` | auto | which key holds the message in `--turns` items |
 | `--turns-out FILE` | none | append each `--turns` answer as JSONL |

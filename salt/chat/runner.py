@@ -7,8 +7,9 @@ generated (``TextIteratorStreamer`` fed by a background generate thread, the
 same pattern as C2C's demo). ``unload`` frees the GPU so a ``/model`` switch
 never holds two models at once. Sibling runners slot in behind the same
 surface: load / stream_chat / unload plus the ``max_input_len``,
-``input_budget()``, ``last_prompt_tokens``, ``tokenizer``, ``alias``, and
-``cfg`` members the REPL reads. ``make_runner`` maps a backend name to a
+``input_budget()``, ``last_prompt_tokens``, ``finish_reason``,
+``reply_limit``, ``tokenizer``, ``alias``, and ``cfg`` members the REPL
+reads. ``make_runner`` maps a backend name to a
 runner class; ``render_prompt`` / ``input_budget_for`` are shared so every
 backend renders identical prompts and honors the same reply headroom.
 """
@@ -128,6 +129,13 @@ def eos_union(generation_ids, tokenizer_id):
     return ids + [tokenizer_id]
 
 
+def finish_reason(ids, limit, stops):
+    """How a finished reply ended, in vLLM's words: 'length' when its ids
+    fill the limit and the last one is no stop id, else 'stop'."""
+    return ("length" if len(ids) >= limit and ids[-1] not in stops
+            else "stop")
+
+
 def _cuda_total_memory(idx):
     return torch.cuda.get_device_properties(idx).total_memory
 
@@ -239,6 +247,7 @@ class ChatRunner:
                   f"earliest content (system prompt first) dropped")
         # observed prompt size after truncation, for the KV-trace ledger
         self.last_prompt_tokens = int(inputs["input_ids"].shape[-1])
+        self.finish_reason, self.reply_limit = None, max_new_tokens
 
         gen_kwargs = dict(max_new_tokens=max_new_tokens,
                           do_sample=do_sample,
@@ -247,10 +256,11 @@ class ChatRunner:
             gen_kwargs["temperature"] = temperature
             if "top_p" in gen_cfg:
                 gen_kwargs["top_p"] = float(gen_cfg["top_p"])
-        eos = eos_union(self.model.generation_config.eos_token_id,
-                        self.tokenizer.eos_token_id)
+        own = self.model.generation_config.eos_token_id
+        eos = eos_union(own, self.tokenizer.eos_token_id)
         if eos is not None:
             gen_kwargs["eos_token_id"] = eos
+        stops = eos or ([own] if isinstance(own, int) else own or [])
 
         streamer = TextIteratorStreamer(self.tokenizer, skip_prompt=True,
                                         skip_special_tokens=True)
@@ -261,7 +271,8 @@ class ChatRunner:
             stopping_criteria=StoppingCriteriaList([stop_flag]))
         self._gen_error = None
         thread = threading.Thread(
-            target=self._generate, args=(gen_kwargs, streamer), daemon=True)
+            target=self._generate, args=(gen_kwargs, streamer, stops),
+            daemon=True)
         thread.start()
         try:
             yield from streamer
@@ -271,10 +282,13 @@ class ChatRunner:
         if self._gen_error is not None:
             raise self._gen_error
 
-    def _generate(self, gen_kwargs, streamer):
+    def _generate(self, gen_kwargs, streamer, stops):
         try:
             with torch.no_grad():
-                self.model.generate(**gen_kwargs)
+                out = self.model.generate(**gen_kwargs)
+            self.finish_reason = finish_reason(
+                out[0, gen_kwargs["input_ids"].shape[-1]:].tolist(),
+                gen_kwargs["max_new_tokens"], stops)
         except Exception as exc:
             self._gen_error = exc
             streamer.end()
