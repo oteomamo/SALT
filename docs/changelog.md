@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.132
+## 3.0.0 - 3.0.133
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -427,6 +427,9 @@ the details, and the 2.11 section below lists each step.
   place of the old one. A line says how many sentences came, went and
   stayed. Two files of the same name from different folders stay apart,
   and a sentence that stands in two files is remembered for both.
+- **3.0.133** A file whose name holds bytes that are not UTF-8, as older
+  systems leave them, no longer breaks the `salt@` list and can be
+  attached. Such a byte is shown as a question mark.
 
 ## 2.11.0 - 2.11.123
 

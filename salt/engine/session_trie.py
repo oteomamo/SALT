@@ -566,6 +566,9 @@ class SessionTrie:
         for known, there in self.paths.items():
             if there == path:
                 return known
+        # no prompt takes the bytes in a name that are no text
+        name, path = (t.encode("utf-8", "replace").decode()
+                      for t in (name, path))
         taken = {*self.attached_sources, *self.paths}
         folders = [" ".join(f.split()) or "_" for f in Path(path).parts[1:-1]]
         base, text = name.rsplit("/", 1)[-1], text.lower()

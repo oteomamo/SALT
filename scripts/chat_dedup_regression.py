@@ -73,7 +73,8 @@ plumbing lives in salt/chat/cli.py, outside this harness). Asserts:
      stored once, it reads in its order, and two files of one name
      attached at the same time are told apart.
  16. The chat says what came, went and stayed, and a whole file (attach@)
-     does not push another one of its name out.
+     does not push another one of its name out. A file whose name holds a
+     byte that is no text is listed and attached with a question mark.
  17. A correction is no restatement: a sentence with another number, day,
      name or a no for a yes is stored however close it is, and so is the
      one that goes back to the first, unless it was said in those words.
@@ -95,6 +96,7 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -313,6 +315,9 @@ def check_files(tmp, tok, mdl, device):
     assert attach(trie, MUSEUM, file("d", "plan.txt"))[0] == "b/plan.txt"
     a, b = file("a", "plan.txt"), file("b", "plan.txt")
     assert attach(trie, PLAN, a) == ("a/plan.txt", 4, 0, 0)
+    assert trie.name_file("plan.txt", "/x/caf\udce9\nbar/plan.txt",
+                          "") == "caf? bar/plan.txt"
+    assert trie.name_file("caf\udce9.txt", "/caf\udce9.txt", "") == "caf?.txt"
 
     # assert 14: a session that knows no paths
     trie = session("old")
@@ -382,6 +387,15 @@ def check_files(tmp, tok, mdl, device):
     assert "session cap" not in typed("/stats")
     typed("/scope old plans/plan.txt")
     assert state.scope_names == {"old plans/plan.txt"}
+    bad = Path(tmp, "staged", "caf\udce9.txt")
+    bad.parent.mkdir()
+    with contextlib.suppress(OSError):  # not every system takes the name
+        bad.write_text(PLAN[0])
+    if bad.is_file():
+        with mock.patch.object(cli, "FILES_DIR", bad.parent):
+            assert "    caf?.txt" in typed("salt@")
+            assert "Attached caf?.txt" in typed("salt@caf?.txt")
+            assert " *  caf?.txt" in typed("salt@")
     state.trie.save()
     whole = chat().full_attachments
     assert whole == {"plan.txt": " ".join(PLAN_2),

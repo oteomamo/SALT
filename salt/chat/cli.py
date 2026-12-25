@@ -2617,7 +2617,7 @@ def ingest_doc(state, path):
         return
     units = split_document_sentences(text)
     if len(units) >= 25:   # half a minute on a busy CPU
-        print(f"Indexing {len(units)} sentences of {p.name} ...")
+        print(f"Indexing {len(units)} sentences of {shown(p)} ...")
     info = add_to_trie(state, text, "doc", source=p.name, sentences=units,
                        keep=keep_rule(text), path=str(p.resolve()))
     name, added, gone = info["source"], info["added"], info["gone"]
@@ -2641,10 +2641,16 @@ def ingest_doc(state, path):
     warn_prompt_budget(state)
 
 
+def shown(path):
+    """A file's name as text. An older system can leave bytes in it that
+    are none, and neither a terminal nor a model takes those."""
+    return path.name.encode("utf-8", "replace").decode()
+
+
 def note_name(name, path):
-    if name.endswith(f"/{path.name}"):
-        print(f"note: another file named {path.name!r} is attached, so this "
-              f"one is called {name!r}.")
+    if name.endswith(f"/{shown(path)}"):
+        print(f"note: another file named {shown(path)!r} is attached, so "
+              f"this one is called {name!r}.")
 
 
 def staged_files():
@@ -2671,7 +2677,8 @@ def resolve_staged(name):
     if "/" in name or name.startswith("~"):
         candidate = Path(name).expanduser()
     else:
-        candidate = FILES_DIR / name
+        candidate = next((f for f in staged_files() if shown(f) == name),
+                         FILES_DIR / name)
         if not candidate.is_file() and "." not in name:
             alt = FILES_DIR / (name + ".pdf")
             if alt.is_file():
@@ -2697,7 +2704,7 @@ def list_staged(state):
         name = names.get(str(f.resolve()), "" if f.name in paths else f.name)
         marks = (("*" if name in in_trie else " ")
                  + ("+" if name in in_full else " "))
-        print(f" {marks} {f.name}  ({f.stat().st_size / 1024:.0f} KB)")
+        print(f" {marks} {shown(f)}  ({f.stat().st_size / 1024:.0f} KB)")
     print("   (* = in trie via salt@, + = full context via attach@)")
 
 
@@ -4142,8 +4149,8 @@ def _setup_completion(state=None):
         if text.startswith("salt@") or text.startswith("attach@"):
             at = text.index("@") + 1
             prefix = text[at:]
-            opts = [text[:at] + f.name for f in staged_files()
-                    if f.name.startswith(prefix)]
+            opts = [text[:at] + shown(f) for f in staged_files()
+                    if shown(f).startswith(prefix)]
         elif text.startswith("@"):
             opts = worker_completions(state, text)
         elif text.startswith("/"):
