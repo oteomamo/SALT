@@ -93,6 +93,9 @@ DEFAULT_MODEL = "BAAI/bge-small-en-v1.5"
 # instead of letting one large attachment flood selection. The section sign
 # cannot appear in tokenized text keywords, so collisions are impossible.
 FILE_TOKEN_PREFIX = "§file:"
+# what the path of an attachment begins with when a tool returned it. The
+# call stands behind it
+TOOL_RESULT = "tool:"
 
 # Coverage-decay floor: entries whose decayed count falls below this are
 # dropped from the persisted dict entirely. Content is never deleted — only
@@ -590,7 +593,8 @@ class SessionTrie:
         it as tells it from another file of that name. Where that one is
         not known to be somewhere else (a session of an earlier version, a
         file that was moved), half of its sentences in `text` make it the
-        same file."""
+        same file. What a tool returned is no file that can be moved, and
+        a number tells two results of one name apart."""
         for known, there in self.paths.items():
             if there == path:
                 return known
@@ -600,9 +604,13 @@ class SessionTrie:
         taken = {*self.attached_sources, *self.paths}
         folders = [" ".join(f.split()) or "_" for f in Path(path).parts[1:-1]]
         base, text = name.rsplit("/", 1)[-1], text.lower()
+        if path.startswith(TOOL_RESULT):
+            base, folders = name, []
         for other in sorted(taken):
+            there = self.paths.get(other, "")
             if (other.rsplit("/", 1)[-1] == base
-                    and not os.path.isfile(self.paths.get(other, ""))):
+                    and not there.startswith(TOOL_RESULT)
+                    and not os.path.isfile(there)):
                 held = [self.texts[i] for i in self._rows_of(other).values()]
                 held = held[::len(held) // 200 + 1]
                 if 2 * sum(t.lower() in text for t in held) >= len(held):

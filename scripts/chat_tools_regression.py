@@ -28,7 +28,8 @@ Groups:
      runs on a yes, an always or the allow list and on nothing else, the
      same call runs once and is the last, the limit ends the turn, a turn
      the model wants no tool for is the plain turn, a scripted run offers
-     the allowed tools alone, and a long result arrives as an excerpt.
+     the allowed tools alone, a long result arrives as an excerpt, and a
+     result that is remembered takes the place of the one before it.
   I. WITHOUT --mcp - nothing of this is imported and a prompt is the same
      bytes, whether the session has no servers or its tools are off.
   J. THE QUESTION - at a terminal it shows every argument and what the
@@ -310,6 +311,14 @@ def check_arguments():
     call = T.read_calls('<tool_call>{"name": "t", "arguments": {"a": null}}'
                         '</tool_call>', T.HERMES, empty)[1][0]
     assert not call.error and call.arguments == {"a": None}, call
+    deep = "/home/ada/documents/client-work/northwind/contracts/2026/drafts/"
+    names = [T.source_name("read_text_file", {"path": deep + f, "head": 9})
+             for f in ("rent-oslo.txt", "rent-bergen.txt")]
+    assert all(n.endswith(e) for n, e in zip(
+        names, ("rent-oslo.txt 9", "rent-bergen.txt 9")))
+    assert all(n.startswith("read_text_file /home/ada/") and len(n) <= 80
+               for n in names) and names[0] != names[1], names
+    assert T.source_name("read", {"path": "a.txt"}) == "read a.txt"
     print("D. arguments: slips are put right and what is left is named")
 
 
@@ -362,6 +371,7 @@ def check_file(tmp):
         "excludeTools": ["write"], "trust": True}}})[0]
     assert [t for t in ("read", "write", "send") if some.offers(t)] == ["read"]
     assert some.allow == (), "another client's trust is no yes given here"
+    assert some.remember == ()
     assert all(specs[0].offers(t) for t in ("read", "write"))
     odd = load({"mcpServers": {
         "a": {"port": 3}, "b": {"command": "y", "args": ["${input:key}"]},
@@ -616,6 +626,7 @@ def make_state(root, tok, mdl, replies, name, template=HERMES_T):
 
 def check_turn(tmp, tok, mdl):
     from salt.chat import cli, toolturn
+    from salt.engine import compressor
     from salt.mcp.text import prepare_text, unfolded, words_in
     servers = Servers([stub(allow=["read_text"])], tmp / "mcp2")
     servers.start()
@@ -779,6 +790,133 @@ def check_turn(tmp, tok, mdl):
     assert "7731" in given and "An excerpt" in given
     assert len(given.split()) < 160 and rows[0]["words"] > 1200
     assert "7731" in rows[0]["result"]
+    assert not state.trie.attached_sources
+
+    orders = tmp / "orders.json"
+    orders.write_text(json.dumps([
+        {"id": i, "city": "Oslo", "total": 3 * i} for i in range(300)],
+        separators=(",", ":")))
+    asking = {"lines": ("Which order has the total 600?",),
+              "limits": toolturn.Limits(result_words=120)}
+    state, _, rows, seen = turn([read_file(orders), "Fine."], **asking)
+    assert rows[0]["words"] == 1800 and 90 < rows[0]["given"] < 160, rows[0]
+    assert '"id": 200, "city": "Oslo", "total": 600' in state.runner.prompts[1]
+    with mock.patch.object(toolturn, "excerpt",
+                           side_effect=KeyboardInterrupt):
+        state, _, rows, _ = turn([read_file(orders)], **asking)
+    assert [r["status"] for r in rows] == ["interrupted"]
+    assert rows[0]["result"] == orders.read_text()
+    orders.write_text("\n".join(
+        f"Order {i} went to Oslo.\nURL: https://example.org/orders/{i}\n"
+        for i in range(300)))
+    with mock.patch("salt.engine.compressor.build_prose_sent_data",
+                    wraps=compressor.build_prose_sent_data) as encoder:
+        state, _, rows, _ = turn([read_file(orders), "Fine."], lines=(
+            "What is the address of order 217?",), limits=asking["limits"])
+    assert "https" not in str(encoder.call_args[0][0]), "it reads addresses"
+    given = rows[0]["given_text"]
+    assert "Order 217 went to Oslo. URL: https://example.org/orders/217" in (
+        given.split("\n")) and rows[0]["given"] < 160, given
+    orders.write_text(json.dumps({"data": {"repository": {"halls": {
+        "nodes": [{"hall": i, "keeps": f"crates {i}"} for i in range(400)]
+    }}}}))
+    _, _, rows, _ = turn([read_file(orders), "Fine."], window=3200)
+    assert rows[0]["given"] > 300, "the room is not used"
+    # what stands beside the records comes along where it is short
+    units = {"speed": "km/h", "warmth": "C", "rain": "mm"}
+    sky = {"zone": "Oslo", "units": units, "hourly": {
+        "time": [f"May {d} {h}:00" for d in range(1, 9) for h in range(24)],
+        "wind": [i / 10 for i in range(192)]}}
+    for more, comes in (({}, True), (
+            {f"note {i}": f"of day {i}" for i in range(20)}, False)):
+        orders.write_text(json.dumps(more | sky))
+        asked = "What is it like on May 3 at 18:00?"
+        state, _, rows, _ = turn([read_file(orders), "Fine."],
+                                 lines=(asked,), limits=asking["limits"])
+        given = rows[0]["given_text"].split("\n")
+        assert (json.dumps({"units": units}) in given) == comes, given
+        assert not comes or '{"zone": "Oslo"}' in given[:3], given
+        part = toolturn.excerpt(state, orders.read_text(), asked, 120)
+        assert 100 < len(part.split()) <= 120, part
+        assert '{"hourly": {"time": "May 3 18:00", "wind": 6.6}}' in given
+    orders.write_text("\n \t" * 50000)
+    state, _, rows, _ = turn([read_file(orders), "Fine."], **asking)
+    assert (rows[0]["words"], rows[0]["given"]) == (0, 0)
+    assert "(the tool returned nothing)" in state.runner.prompts[1]
+
+    keeper = Servers([stub(allow=["read_text"], remember=("read_text",))],
+                     tmp / "mcp3")
+    keeper.start()
+    state, _, _, seen = turn(
+        [read, "It is 7731.", "Lentils."],
+        lines=("What is the launch code of the lighthouse?",
+               "What does the kitchen on floor 7 serve at noon?"),
+        limits=toolturn.Limits(result_words=60), servers=keeper)
+    same = "The plants need water on Monday.\nThe keys hang in the hall.\n"
+    notes = [tmp / "a-folder-with-quite-a-long-name" / town /
+             "another-folder-with-quite-a-long-name" / "notes.txt"
+             for town in ("oslo", "bergen")]
+    assert len({T.source_name("read_text", {"path": str(p)}) for p in notes}
+               ) == 1, "this test wants two names that are cut to one"
+    for at in notes:
+        at.parent.mkdir(parents=True)
+        at.write_text(f"{same}The door in {at.parts[-3]} opens with 4471.\n")
+    both, _, _, _ = turn([read_file(at) if i else "Fine." for at in notes
+                          for i in (1, 0)], lines=("One?", "Two?"),
+                         servers=keeper, trace=False)
+    first, second = both.trie.attached_sources
+    assert second == f"{first} (2)", "two files under one name"
+    notes[0].write_text(f"{same}The door in oslo opens with 9035.\n")
+    both.runner.replies = [read_file(notes[0]), "Fine.", "It is 9035."]
+    with redirect_stdout(io.StringIO()):
+        for line in ("Read it again.", "What opens the door in oslo?"):
+            cli.answer_line(both, line)
+    assert "in oslo opens with 9035" in both.runner.prompts[-1]
+    assert "in oslo opens with 4471" not in both.runner.prompts[-1]
+    assert len(both.trie.attached_sources) == 2
+    for said in ("[]", "The hall is empty now."):
+        notes[0].write_text(said)
+        both.runner.replies = [read_file(notes[0]), "Fine."]
+        with redirect_stdout(io.StringIO()):
+            cli.answer_line(both, "Read it again.")
+        held = [t for t, alive, source in zip(
+            both.trie.texts, both.trie.alive, both.trie.sources)
+            if alive and source == first]
+        assert held == [said if said != "[]" else
+                        "The last call returned nothing."], held
+    halls = [{"id": i, "text": f"Hall {i} is shut. Ask Mia. She knows why."}
+             for i in range(30)]
+    notes[0].write_text(json.dumps(halls, indent=2))
+    held, _, _, _ = turn([read_file(notes[0]), "Fine."], servers=keeper)
+    assert [t for t, source in zip(held.trie.texts, held.trie.sources)
+            if source] == [json.dumps(row) for row in halls]
+    # a page that comes as JSON is read once, and what JSON has spelled with
+    # other signs ends no message
+    shown = '&lt;td rowspan="2"&gt;Oslo&lt;/td&gt;\n' * 6
+    notes[0].write_text(json.dumps([
+        {"id": i, "text": f"<p>Row {i} is as high as two.</p><pre>{shown}"
+         "</pre>" + "It is shut. " * 60 + "[SEP]"}
+        for i in range(5)]).replace("[SEP]", "\\u005bSEP]"))
+    held, _, [row], _ = turn([read_file(notes[0]), "Fine."], servers=keeper,
+                             limits=toolturn.Limits(result_words=200))
+    for text in (row["given_text"], " ".join(
+            t for t, source in zip(held.trie.texts, held.trie.sources)
+            if source)):
+        assert "<td rowspan" in text and "<p>" not in text, text
+        assert "[ SEP]" in text and "[SEP]" not in text, text
+    notes[0].write_text("[]")
+    empty, _, _, said = turn([read_file(notes[0]), "Fine."], servers=keeper)
+    assert not empty.trie.attached_sources and "kept in memory" not in said
+    assert both.trie.name_file("notes.txt", str(notes[1]), notes[1].read_text(
+        )) == "notes.txt", "a file took the name of a tool's result"
+    keeper.close()
+    assert "kept in memory like an attached file" in seen
+    assert [x.startswith("read_text ") for x in
+            state.trie.attached_sources] == [True]
+    third = state.runner.prompts[2]
+    assert "serves lentils at noon" in third.split("<|im_start|>user\n")[-1]
+    assert not state.runner.replies
+    assert not any("serves lentils" in m["content"] for m in state.tail)
 
     people = [{"name": f"Person {i}", "city": "Oslo", "phone": 100 + i}
               for i in range(40)]

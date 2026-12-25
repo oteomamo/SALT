@@ -120,6 +120,13 @@ its prompt shows the last calls of the three turns before it and how their
 results began, because a model that sees only its answers soon answers
 without looking. That ends when you leave.
 
+`"remember": [...]` in a server's entry names tools whose results do stay
+in memory, the way an attached file does. The next question about the
+same file or page can then be answered from memory, without another call.
+When the same call is made again, what it returns takes the place of the
+old text. Name only tools that read what you trust, since the text comes
+back in later turns.
+
 ## Limits
 
 One turn makes at most six calls (`--mcp-max-calls`), fewer when they fill

@@ -9,11 +9,12 @@ The file that names them is the one other clients read:
                               "allow": ["find_notes"]}}}
 
 `allow` is saltChat's own key: the tools named there run without a
-question. includeTools and excludeTools choose which tools of a server are
-offered at all, and ${NAME} stands for a variable of the shell. Everything
-else in an entry that is not known here is left alone, so one file serves
-several clients, and what another client was told to run without a question
-is asked about here.
+question. `remember` is the other: what these tools return is kept in the
+conversation's memory like an attached file. includeTools and excludeTools
+choose which tools of a server are offered at all, and ${NAME} stands for
+a variable of the shell. Everything else in an entry that is not known here
+is left alone, so one file serves several clients, and what another client
+was told to run without a question is asked about here.
 
 The SDK is asynchronous and the prompt is not, so one background thread
 owns an event loop and every server lives in one task of it, from its
@@ -73,6 +74,7 @@ class ServerSpec:
     off: str = ""
     only: tuple = None
     without: tuple = ()
+    remember: tuple = ()
 
     def offers(self, tool):
         return ((self.only is None or tool in self.only)
@@ -167,7 +169,8 @@ def load_config(path):
             _texts(entry, "allow", name), "".join(missing[:1]),
             None if entry.get("includeTools") is None
             else _texts(entry, "includeTools", name),
-            _texts(entry, "excludeTools", name)))
+            _texts(entry, "excludeTools", name),
+            _texts(entry, "remember", name)))
     return out
 
 

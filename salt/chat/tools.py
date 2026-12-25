@@ -510,6 +510,15 @@ def shown_arguments(arguments, limit=None):
     return line
 
 
+def source_name(tool, arguments):
+    """What a result is called where it is kept like an attached file. The
+    name of a file stands at the end of a long path, so the middle goes."""
+    said = [visible(str(v)) for v in arguments.values()
+            if isinstance(v, (str, int, float)) and not isinstance(v, bool)]
+    name = " ".join([tool] + said).strip()
+    return name if len(name) <= 80 else f"{name[:36]} ... {name[-39:]}"
+
+
 # ── the messages of a turn that uses tools ───────────────────────────────
 def call_messages(call, number, content, said="", form=""):
     """One call and its result, the way a chat template takes them. One of

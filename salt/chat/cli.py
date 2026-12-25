@@ -4183,7 +4183,36 @@ def answer_line(state, line, **filed):
     reply = chat_turn(state, line, reply_fn=round_,
                       reply_runner=state.runner, **filed)
     desk.note(line, reply, [m for made in round_.trace for m in made])
+    if reply:
+        for source, call, text in round_.kept_results:
+            keep_result(state, source, call, text, desk.words(state.runner))
     return reply
+
+
+def keep_result(state, source, call, text, words):
+    """File what a tool returned the way an attached file is filed, so a
+    later question about it needs no call. The same call again takes the
+    place of what it returned before. Only for the tools the server file
+    says to remember. The control `words` of the model are broken up."""
+    from salt.chat.tools import harmless
+    from salt.mcp.text import by_record
+
+    def file():
+        # where a result has become empty, the one before it would stay
+        again = call in state.trie.paths.values()
+        for said in (text, "The last call returned nothing.")[:1 + again]:
+            units = [harmless(unit, words) for unit in
+                     by_record(said, split_document_sentences)]
+            kept = add_to_trie(state, said, "doc", source=source,
+                               sentences=units, keep=keep_rule(said),
+                               path=call)
+            if kept["added"] or kept["kept"]:
+                break
+
+    state.ingest.submit(file, label=f"{source} ingest")
+    submit_session_save(state)
+    if any(map(str.isalnum, text)):
+        print(f"[tool] {source}: kept in memory like an attached file")
 
 
 def tool_extra(state):

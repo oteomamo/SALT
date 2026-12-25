@@ -17,6 +17,7 @@ from salt.agents import protocol
 from salt.chat import tools
 from salt.chat.runner import SPECIAL_KEY, TEMPLATE_KEY, render_prompt
 from salt.engine.chat_text import count_words
+from salt.engine.session_trie import TOOL_RESULT
 from salt.mcp.client import can_do
 from salt.mcp.text import unfolded, words_in
 
@@ -233,6 +234,8 @@ class ToolRound:
         self.stuck = False
         self.full = False
         self.trace = []
+        # (name, call, text) of the results the server file says to remember
+        self.kept_results = []
         self.fresh_line = True
 
     # ── what the screen shows ────────────────────────────────────────────
@@ -357,6 +360,11 @@ class ToolRound:
         except BaseException:
             self._file(state, record, "interrupted", out.text, "")
             raise
+        if (out.status == "ok"
+                and tool.tool in desk.servers[tool.server].spec.remember):
+            self.kept_results.append((
+                tools.source_name(tool.name, call.arguments),
+                f"{TOOL_RESULT}{tool.server}/{tool.tool} {key[1]}", out.text))
         record.update(words=words,
                       given=count_words(given) if note else words)
         yield self._show(f"{note}\n")
