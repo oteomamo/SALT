@@ -76,8 +76,9 @@ plumbing lives in salt/chat/cli.py, outside this harness). Asserts:
      does not push another one of its name out. A file whose name holds a
      byte that is no text is listed and attached with a question mark.
  17. A correction is no restatement: a sentence with another number, day,
-     name or a no for a yes is stored however close it is, and so is the
-     one that goes back to the first, unless it was said in those words.
+     name or link, or a no for a yes, is stored however close it is, and
+     so is the one that goes back to the first, unless it was said in
+     those words.
 
 Needs the BGE encoder (downloaded to the HF cache on first use). CPU is
 the default device; the run takes well under a minute. The checks are
@@ -185,6 +186,9 @@ CORRECTIONS = [
     ("We should keep the old database running after the migration.",
      "We should not keep the old database running after the migration.",
      "And we should keep the old database running after the migration."),
+    ("The minutes of the last meeting are at https://notes.example/roof.",
+     "The minutes of the last meeting are at https://notes.example/cellar.",
+     "So the minutes of the last meeting are at https://notes.example/roof"),
 ]
 
 
@@ -296,7 +300,8 @@ def check_files(tmp, tok, mdl, device):
     for rows in (PLAN[::-1], PLAN):     # lines that only changed places
         assert attach(trie, rows, a) == ("plan.txt", 0, 0, 4)
         block(session("files"), *rows)
-    assert attach(trie, ["https://plan.example/new"], a)[1:3] == (0, 0)
+    assert attach(trie, ["https://plan.example/" + "x" * 200], a)[1:3] == (
+        0, 0)
     assert held(trie, "plan.txt") == sorted(PLAN)
     print("attached files: a new version takes the place of the old one, "
           "which is masked and not deleted")

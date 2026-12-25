@@ -9,10 +9,14 @@ Pure functions only - no encoder, runs in under a second. Asserts:
      comparisons, wiki-shaped braces and brackets.
   2. clean_text_for_embedding still mangles those probes exactly as
      before, pinning the eval path against accidental drift.
-  3. resolve_chat_urls substitutes <url> inside prose (keeping trailing
-     punctuation) and drops only url-dominated lines.
-  4. is_protected_chat_unit protects table rows, pipelines, rescued
-     link sentences and code-shaped lines, and nothing else. It and
+  3. A link stays as it was typed, one of 200 characters or more
+     becomes <url> with the punctuation after it, or stays whole for
+     the filter to drop when it says nothing else, and in a file the
+     address of a Markdown link becomes <url> too. A link alone on its
+     line joins the line before it. The encoder gets it without its
+     https.
+  4. is_protected_chat_unit protects table rows, pipelines, lines
+     with a link and code-shaped lines, and nothing else. It and
      keep_chat_unit answer at once on long lines too. The latter keeps
      what was said: a number alone may be an answer, and a sentence that
      reads like a cross reference or a citation says something too.
@@ -24,7 +28,8 @@ Pure functions only - no encoder, runs in under a second. Asserts:
      limit, a short sentence keeps its own, and nothing joins across a
      unit that stands by itself.
   6. is_when knows a line that is all a date or a time, at once on long
-     lines too, and count_words counts scripts without spaces.
+     lines too, and count_words counts scripts without spaces, and
+     links by their length.
   7. keep_stops marks the full stop of a short form or an initial, so the
      sentence around it stays in one piece, and no stop that ends one.
 
@@ -41,8 +46,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 if not __debug__:
     sys.exit("this harness is assert-based - run it without python -O")
 
-from salt.engine.chat_text import (clean_chat_text, count_words,
-                                   is_protected_chat_unit, is_when,
+from salt.engine.chat_text import (as_encoded, as_stored, clean_chat_text,
+                                   count_words, is_protected_chat_unit,
+                                   is_when, join_links,
                                    join_short_units, keep_chat_unit,
                                    keep_stops, resolve_chat_urls,
                                    without_small_talk)
@@ -104,24 +110,38 @@ def main():
           f"{len(evalpin)} probes")
 
     # group 3: URL resolution before any junk gate
+    signed = "https://files.example/plan?key=" + "a1B2" * 50
+    lines = ["The docs are at https://x.io/docs, read them first.",
+             "Wiki: www.harbour.example/start", "https://x.io/README.md",
+             "No links in this sentence at all."]
     out = resolve_chat_urls(
-        ["Check the docs at https://x.io before the meeting tomorrow.",
-         "Details for the deploy are written at https://x.io/docs.",
-         "https://github.com/oteomamo/SALT/blob/main/README.md",
-         "See https://github.com/oteomamo/SALT/blob/main/README.md now.",
-         "No links in this sentence at all."])
+        [*lines, f"The export is at {signed}. Get it today.", signed])
     assert out == [
-        "Check the docs at <url> before the meeting tomorrow.",
-        "Details for the deploy are written at <url>.",
-        "No links in this sentence at all."], out
-    print("resolve_chat_urls: <url> substituted with punctuation kept, "
-          "url-dominated lines dropped, order preserved")
+        *lines, "The export is at <url>. Get it today.", signed], out
+    assert all(map(keep_chat_unit, out[:-1])) and not keep_chat_unit(signed)
+    guide = "Read the [guide](https://x.io/a_b) at https://x.io/c now."
+    assert resolve_chat_urls([guide]) == [guide]
+    assert resolve_chat_urls([guide], file=True) == [
+        "Read the [guide](<url>) at https://x.io/c now."]
+    out = join_links([lines[2], "Two pages:", lines[2], "www.x.io/b",
+                      lines[0], *[lines[2]] * 40])
+    assert out[:2] == [lines[2], f"Two pages: {lines[2]} www.x.io/b"], out
+    assert out[2].startswith(f"{lines[0]} {lines[2]}") and len(out) > 3 \
+        and max(map(len, out)) < 400, out
+    assert as_stored(f"{lines[1]}\n```\n{signed}\n```") == \
+        f"{lines[1]}\n<url>"
+    assert [as_encoded(s) for s in lines[:2]] == [
+        "The docs are at x.io/docs, read them first.",
+        "Wiki: harbour.example/start"]
+    print("links: kept as typed and beside the line they belong to, one of "
+          "200 characters or more is <url>")
 
     # group 4: the protection predicate stays narrow
     protected = [
         "| Model | Score | Latency |",
         "cat access.log | grep ERROR | sort | uniq -c",
         "See <url> for details.",
+        "Wiki: https://x.io/start",
         "std::vector<std::string> parse(const Map<Key, Value>& in)",
         "HashMap<String, Vec<u8>>",
         "const f = (x) => x * 2",
@@ -209,9 +229,10 @@ def main():
               "1200 1350 1400", "[10:30]", "٤٢", long,
               "For more information call Ana on 0151 998877.",
               "Google (2019 - 2023), engineer", "17.5 for the big room",
+              "https://example.com/a",
               "(The spare key is under the mat by the back door.)"):
         assert keep_chat_unit(t), f"dropped: {t!r}"
-    for t in ("?!", "---", "```python", "https://example.com/a", picture):
+    for t in ("?!", "---", "```python", picture):
         assert not keep_chat_unit(t), f"kept: {t!r}"
     assert without_small_talk(["Great question!", "Rent: 740!", long]) == [
         "Rent: 740!", long]
@@ -241,8 +262,9 @@ def main():
     assert time.perf_counter() - start < 2, "is_when is slow on a long line"
     assert count_words(long) == len(long.split()) == 11
     assert count_words("港口图书馆于九十年代开放") == 1 + 12 * 5 // 8
+    assert count_words("Wiki: https://x.io/a/b") == 2 + 16 // 3
     print("is_when: dates and times on lines of their own; count_words: "
-          "words, and signs where there are no spaces")
+          "words, signs where there are no spaces, and the length of links")
 
     # group 7: full stops that end no sentence
     lines = {

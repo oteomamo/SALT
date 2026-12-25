@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.185
+## 3.0.0 - 3.0.186
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -618,6 +618,10 @@ the details, and the 2.11 section below lists each step.
 - **3.0.184** `salt` refuses to write its output over the file it reads.
 - **3.0.185** Two chats that start one new conversation with the same
   `--doc` no longer say that another program wiped it.
+- **3.0.186** The links in a conversation or a text file are remembered
+  as they were sent, up to 200 characters. A message with little more
+  than a link was not stored before, and in a longer one the address
+  became `<url>`.
 
 ## 2.11.0 - 2.11.123
 

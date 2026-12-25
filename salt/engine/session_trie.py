@@ -59,8 +59,9 @@ try:
 except ImportError:
     fcntl = None
 
-from salt.engine.chat_text import (LIST_ROW_WORDS, clean_chat_text,
-                                   count_words, is_protected_chat_unit,
+from salt.engine.chat_text import (LIST_ROW_WORDS, as_encoded,
+                                   clean_chat_text, count_words,
+                                   is_protected_chat_unit, join_links,
                                    join_short_units, keep_chat_unit,
                                    keep_stops, resolve_chat_urls,
                                    restates, without_small_talk)
@@ -651,7 +652,7 @@ class SessionTrie:
         but the user survive them too, put together by `join_short_units`.
 
         Chat text is stored verbatim apart from whitespace normalization
-        and the <url> substitution (url-dominated lines drop): code,
+        and the <url> put for a link of 200 characters or more: code,
         tables, pipes and markup survive as typed, and the URL decision
         runs before any junk gate. The eval compressor path
         (salt/engine/compressor.py) keeps its own cleaner and filter
@@ -711,8 +712,8 @@ class SessionTrie:
                     "turn": self._next_turn_index}
 
         if sentences is not None:
-            if keep is keep_chat_unit:      # a text file keeps its words
-                sentences = resolve_chat_urls(sentences, words=True)
+            if keep is keep_chat_unit:      # a text file keeps its links
+                sentences = resolve_chat_urls(join_links(sentences), file=True)
             all_texts = []
             for s in sentences:
                 s = " ".join((s or "").split())
@@ -726,7 +727,7 @@ class SessionTrie:
                     units = without_small_talk(join_short_units(
                         units, keep, max_words=LIST_ROW_WORDS))
                     keep = keep_chat_unit
-            all_texts = resolve_chat_urls(units)
+            all_texts = resolve_chat_urls(join_links(units))
         # repeats drop by hash below: the filter's own check reads only a-z
         # and 0-9, so two sentences in any other alphabet look the same to it
         sentences, *_ = filter_texts(all_texts, aggressive=True,
@@ -781,12 +782,13 @@ class SessionTrie:
         # one said before has its vector and keywords from its earlier row
         had = [(earlier.get(self._norm_hash(s)) or [None])[-1] for s in fresh]
         new = [s for s, row in zip(fresh, had) if row is None]
+        read = [as_encoded(s) for s in new]
         attn = iter(run_dense_attention(
-            new, tokenizer, model,
+            read, tokenizer, model,
             max_keywords_ratio=self.config["max_keywords_ratio"],
             overlap_sents=2) if new else ())
         bge = iter(np.asarray(
-            get_bge_sentence_embeddings(new, tokenizer, model, device),
+            get_bge_sentence_embeddings(read, tokenizer, model, device),
             dtype=np.float32) if new else ())
         attn = [next(attn) if row is None else None for row in had]
         bge = np.stack([next(bge) if row is None else self.embeddings[row]
@@ -2344,7 +2346,7 @@ class SessionTrie:
         the sentences they belong to. Returns how many there were."""
         n = len(self._lost)
         if n:
-            texts = [self.texts[i] for i in self._lost]
+            texts = [as_encoded(self.texts[i]) for i in self._lost]
             vectors = np.asarray(
                 get_bge_sentence_embeddings(texts, tokenizer, model, device),
                 dtype=np.float32)

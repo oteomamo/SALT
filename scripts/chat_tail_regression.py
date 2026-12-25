@@ -196,7 +196,8 @@ def helper_unit_checks():
     assert got == set(), f"helper: immunity violated {got}"
     # rows ingest wrote in other words than the message
     t = ns(n_sentences=4, alive=[True] * 4, sources=[None] * 4,
-           texts=["The guide is at <url>. Install it with: pip install kiln",
+           texts=["The guide is at https://a.example/x?y=1. Install it with: "
+                  "pip install kiln",
                   'yes [in reply to: "Shall I add it to the list?"]',
                   'yes [in reply to: "Shall I drop it from the list?"]',
                   "Shall I add it to the list?"], n_alive=4)
@@ -278,7 +279,7 @@ def check_all_on_screen(tmp, tok, mdl, device):
     question = "How many solar panels will the roof need?"
     st = chat("young", "--short-turns", "fuse")
     rows = [st.trie.texts[i] for i in range(st.trie.n_sentences)]
-    assert any("<url>" in r for r in rows) and any(
+    assert any("https://" in r for r in rows) and any(
         "in reply to" in r for r in rows), rows
     assert [p[-1]["content"] for p in st.runner.prompts] == [
         line for line, _ in YOUNG], "a block repeated the screen"

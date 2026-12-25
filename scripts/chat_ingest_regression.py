@@ -24,9 +24,10 @@ worker mirroring chat_turn's order - and asserts:
      per-call-saved direct run. An error turn stays dirty until the
      boundary save persists it.
  12. The stored corpus is faithful to what was typed: generics, table
-     rows and rescued link sentences appear in trie.texts verbatim, and
-     so does a message or a reply that is only a number. A text file
-     keeps the words beside a link.
+     rows and links appear in trie.texts verbatim, and so does a
+     message or a reply that is only a number. A link alone on its
+     line stands behind the line before it, and two notes that differ
+     in their link alone are both kept.
  13. A torn save (embeddings.npy vs state.pkl length mismatch) is
      repaired on load: orphan rows drop byte-exact, a sentence without a
      vector stays and gets it back, a message stored in part goes with
@@ -115,6 +116,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
 from salt.chat.ingest import IngestWorker
+from salt.engine.chat_text import keep_chat_unit
 from salt.engine.compressor import load_bge
 from salt.engine.session_trie import SessionTrie
 
@@ -684,7 +686,8 @@ def check_damage(tmp, tok, mdl, device):
     said = [f"The {part} of line {i} was checked by {who} on Monday."
             for i, (part, who) in enumerate((
                 ("gasket", "Mira"), ("filter", "Jonas"), ("valve", "Ada"),
-                ("meter", "Boris"), ("panel", "Lena")))]
+                ("meter at https://meter.example/2", "Boris"),
+                ("panel", "Lena")))]
     asked = "Who checked the gasket?"
 
     def opened(cid="good", where=root):
@@ -1170,11 +1173,23 @@ def main():
                     "read them before tomorrow.",
                     role="user", tokenizer=tok, model=mdl,
                     device=args.device)
+        wiki = [f"Our wiki: https://wiki.example/{p}" for p in "ab"]
+        for role in ("user", "assistant"):
+            tw = SessionTrie(f"links-{role}", cache_dir=tmp,
+                             model_name=BGE_MODEL)
+            for line in (*wiki, wiki[0].replace(": ", ":\n"),
+                         "https://ex.io/plan", "https://ex.io/" + "x" * 200):
+                tw.add_turn(line, role, tokenizer=tok, model=mdl,
+                            device=args.device,
+                            keep=keep_chat_unit if role == "user" else None)
+            assert tw.texts == [*wiki, "https://ex.io/plan"], tw.texts
+            assert not any("http" in w or w == "url"
+                           for kw in tw.keyword_weights for w in kw)
         assert any("HashMap<String, Vec<u8>>" in x for x in tf.texts), (
             "generics were mangled on the way into the corpus")
         assert "| Model | Score | Latency |" in tf.texts, (
             "the table header row did not reach the corpus verbatim")
-        assert any(x.startswith("The eviction notes live at <url>")
+        assert any(x.startswith("The eviction notes live at https://ex.io/")
                    for x in tf.texts), (
             "the link sentence did not survive with its prose")
         from salt.chat.pdfio import (is_protected_unit, keep_rule,
@@ -1187,11 +1202,11 @@ def main():
                     source="note.txt", keep=keep_rule(note),
                     sentences=split_document_sentences(note))
         assert [t for t, s in zip(tf.texts, tf.sources) if s] == [
-            "Call with Ana on Friday at 10:30 <url>",
-            "For more information see <url>, code 4471."], tf.texts
-        print("faithful corpus: generics, table rows and the <url> "
-              "sentence stored as typed, a file keeps what stands beside a "
-              "link")
+            " ".join(note.split("\n")[:2]),
+            "For more information see www.harbour.example, code 4471. "
+            "https://photos.example/album/8812"], tf.texts
+        print("faithful corpus: generics, table rows and links stored as "
+              "typed, a link beside the words that say what it is")
 
         # assert 17: every alphabet, in all three ways in
         for name, said in ALPHABETS.items():
@@ -1227,7 +1242,8 @@ def main():
         want = ["Here are my notes on the flat on Mill Street:",
                 "- Door code: 4471 - Bin day: Thursday - Spare key: Marina",
                 "1. Wait for the green light beside the door to come on.",
-                "2. Ring twice.", "Rent: 740 euro", "Call the landlord",
+                "2. Ring twice. https://example.com/a/very/long/link/to/the/"
+                "listing", "Rent: 740 euro", "Call the landlord",
                 "Anna: Yes Ben: No Marina: Yes"]
         for role in ("assistant", "worker"):
             tr = SessionTrie(f"short-lines-{role}", cache_dir=tmp,

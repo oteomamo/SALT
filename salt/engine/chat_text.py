@@ -1,7 +1,7 @@
 """
 Chat-side text handling: conversation ingest stores what was typed.
-Whitespace is normalized and URLs become <url>; markup, code, tables and
-px values pass through untouched. Deliberate loss versus the eval
+Whitespace is normalized and a very long link becomes <url>; markup, code,
+tables and px values pass through untouched. Deliberate loss versus the eval
 cleaner: pasted MediaWiki source keeps its templates and links in chat.
 """
 
@@ -10,8 +10,7 @@ import re
 from salt.engine.sentence_filter import (_URL_PATTERN, JUNK_CONTAINS,
                                          JUNK_PATTERNS, MIN_CHAR_LENGTH,
                                          MIN_WORD_COUNT, _url_placeholder,
-                                         contains_url, is_aggressive_junk,
-                                         is_url_dominated)
+                                         contains_url, is_aggressive_junk)
 
 _MULTISPACE_RE = re.compile(r'[ \t]{2,}')
 _MULTINEWLINE_RE = re.compile(r'\n{3,}')
@@ -29,8 +28,13 @@ _MARKER_RE = re.compile(r'\(?(?:\d{1,3}(?:\.\d{1,3})*|[A-Za-z])[.)]$')
 _LABEL_RE = re.compile(
     r'(?:.*:[*_]*|#{1,6}\s.*|(?:[-*+]\s+)?(\*\*|__)[^*_]+\1)$')
 _BARE_RE = re.compile(r'[\[(]?\d[\d.,:/%-]*[\]).]?$|\([^)]*\)$')
-# no word is this long: a picture written as text, or data without spaces
-_BLOB_RE = re.compile(r'[!-~]{200}')
+# no word is this long: a picture written as text, or data without spaces,
+# and nobody asks for the address of a link that is
+_LONGEST = 200
+_BLOB_RE = re.compile(r'[!-~]{%d}' % _LONGEST)
+_SCHEME_RE = re.compile(r'\bhttps?://(?:www\.)?|\bwww\.', re.IGNORECASE)
+_ADDRESS_RE = re.compile(r'(?<=\]\()(?:https?://|www\.)[^\s()]+',
+                         re.IGNORECASE)
 
 _DATE_RE = re.compile(
     r'(?<![\w.])(?:(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)'
@@ -76,18 +80,32 @@ def keep_stops(line):
     return line
 
 
-def resolve_chat_urls(units, words=False):
-    """The units with <url> for each link. One that is mostly a link drops.
-    With `words` it stays, and only one without a word beside the link is
-    left as it is, for the filter to drop and to count."""
+def _short_links(text):
+    return _URL_PATTERN.sub(
+        lambda m: m.group(0) if len(m.group(0)) < _LONGEST
+        else _url_placeholder(m), text)
+
+
+def resolve_chat_urls(units, file=False):
+    """The units with <url> for each link of 200 characters or more, and in
+    a file for the address behind the words of a Markdown link. A unit
+    that says nothing else is left as it is, for the filter to drop."""
+    named = [_short_links(_ADDRESS_RE.sub("<url>", u) if file else u)
+             for u in units]
+    return [n if any(map(str.isalnum, n.replace("<url>", ""))) else u
+            for u, n in zip(units, named)]
+
+
+def join_links(units):
+    """The units, with a link that stands alone on its line put behind the
+    line before it, which says what it leads to."""
     out = []
     for u in units:
-        named = _URL_PATTERN.sub(_url_placeholder, u)
-        if not is_url_dominated(u):
-            out.append(named)
-        elif words:
-            said = any(map(str.isalnum, named.replace("<url>", "")))
-            out.append(named if said else u)
+        if (out and _URL_PATTERN.fullmatch(u.strip())
+                and len(out[-1]) + len(u) < 2 * _LONGEST):
+            out[-1] += f" {u.strip()}"
+        else:
+            out.append(u)
     return out
 
 
@@ -95,7 +113,13 @@ def as_stored(text):
     """A message with its links and code fences the way its rows have
     them, to look a row up in it."""
     lines = [l for l in text.splitlines() if not _FENCE_RE.match(l.strip())]
-    return _URL_PATTERN.sub(_url_placeholder, "\n".join(lines))
+    return _short_links("\n".join(lines))
+
+
+def as_encoded(text):
+    """A row as the encoder gets it. The https of a link names nothing and
+    would make a topic of all that hold one."""
+    return _SCHEME_RE.sub("", text)
 
 
 def is_protected_chat_unit(text):
@@ -105,6 +129,8 @@ def is_protected_chat_unit(text):
     if t.count('|') >= 2:
         return True
     if '<url>' in t and len(t.split()) >= 3:
+        return True
+    if contains_url(t) and not _BLOB_RE.search(t):
         return True
     return len(t) >= 10 and bool(_CODEISH_RE.search(t))
 
@@ -127,8 +153,10 @@ def is_when(text):
 
 def count_words(text):
     """The words of a text. Eight signs of Chinese, Japanese or Thai,
-    which put no spaces between them, count as five."""
-    return len(text.split()) + len(_DENSE_RE.findall(text)) * 5 // 8
+    which put no spaces between them, count as five, and three of a link
+    as one."""
+    return (len(text.split()) + len(_DENSE_RE.findall(text)) * 5 // 8
+            + sum(len(link) // 3 for link in _URL_PATTERN.findall(text)))
 
 
 def _junk_ignoring_length(text):
@@ -164,12 +192,12 @@ def without_small_talk(rows):
 
 def keep_chat_unit(text):
     """keep= predicate for conversation text: all that has a letter or a
-    digit in it, but for a link, a picture and a fence. The junk filter
-    was written for reports and encyclopedia pages."""
+    digit in it, but for a picture and a fence. The junk filter was
+    written for reports and encyclopedia pages."""
     t = text.strip()
     return is_protected_chat_unit(t) or (
         any(c.isalnum() for c in t)
-        and not (_BLOB_RE.search(t) or contains_url(t) or _FENCE_RE.match(t)))
+        and not (_BLOB_RE.search(t) or _FENCE_RE.match(t)))
 
 
 def _joins(text):
@@ -298,15 +326,16 @@ def _facts(text):
     text = re.sub(r"n['’]t\b", " not", text)
     words = _FACT_TOKEN_RE.findall(text)
     low = {w.lower() for w in words}
-    return (low, {w for w in low if w in _FACT_WORDS
-                  or any(c.isdigit() for c in w)},
+    links = {l.rstrip(").,;:]") for l in _URL_PATTERN.findall(text)}
+    return (low, links | {w for w in low if w in _FACT_WORDS
+                          or any(c.isdigit() for c in w)},
             {w.lower() for w in words if w[:1].isupper()} - _NO_NAMES)
 
 
 def restates(new, old):
     """Whether a sentence close in meaning to an earlier one also says the
-    same. With another number, day, name, or a yes for a no it does not:
-    that is a correction."""
+    same. With another number, day, name or link, or a yes for a no, it
+    does not: that is a correction."""
     words, facts, names = _facts(new)
     old_words, old_facts, old_names = _facts(old)
     return facts == old_facts and not (names - old_words

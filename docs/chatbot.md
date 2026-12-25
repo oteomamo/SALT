@@ -570,9 +570,9 @@ row of a table in it is one line, and a link keeps its words.
 
 Text and Markdown files have their wrapped lines and hyphenation
 repaired too, and keep every line with a word or a number in it: what
-stands below "References" in a CV and a number on its own are kept. A
-link becomes `<url>`, and one that stands alone is left out, as is a
-picture written into the text.
+stands below "References" in a CV, a link and a number on its own are
+kept. A Markdown link such as `[guide](https://...)` keeps its words and
+becomes `[guide](<url>)`. A picture written into the text is left out.
 The lines of a list with bullets, numbers or labels are
 remembered one by one, so "Door code: 4471" can be found on its own. A
 very short list, or one with none of these and no capital letters, stays
@@ -594,10 +594,12 @@ with option B" are kept rather than filtered as fragments. So is an answer
 that is only a number, a date, an amount or a phone number. The short
 lines of a reply are kept too: a few items of a list share one entry,
 and a list number or a label such as "Rent:" stays with the text after
-it. Only whitespace is normalized, a link becomes `<url>`, and lines
-that are mostly URL or hold no letter or digit drop, as does a "Great
-question!" that opens a reply or a "Good luck!" that closes it. Sessions from
-before this behavior keep their previously stored text as is.
+it. Only whitespace is normalized. A link stays as you sent it, and one
+that stands alone goes behind the line before it. One of 200 characters
+or more is stored as `<url>`. Lines without a letter or a digit drop, as
+does a "Great question!" that opens a reply or a "Good luck!" that
+closes it. Sessions from before this behavior keep their previously
+stored text as is.
 
 ## What the model sees
 

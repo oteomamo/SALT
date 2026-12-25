@@ -217,11 +217,10 @@ start Codex says that hooks need review. Trust them there, because it runs
 none of them before that. In both, `salt` is the name you gave the server.
 
 What you type and paste is saved, a password too, and so is the last answer
-of every turn, but not the steps in between. Web addresses are not saved: a
-long sentence keeps `<url>` in place of one, and a short one is left out.
-Codex also sends the tasks that it gives to helper agents, as if you had
-typed them. The files stay on this machine, and a lookup gives what it
-finds in them to the model you are talking to.
+of every turn, but not the steps in between. Codex also sends the tasks that
+it gives to helper agents, as if you had typed them. The files stay on this
+machine, and a lookup gives what it finds in them to the model you are
+talking to.
 
 When you ask for something to be forgotten, that message is not kept
 either, nor is the answer to it. The same holds for something that you say
@@ -396,7 +395,7 @@ A short message such as "Door code: 4471" is remembered like any other.
 In the reply `added` counts the messages the call took in, and
 `new_sentences` the sentences of theirs that are stored so far, which is
 the final number when `sync` was set. It is 0 for a message that has no
-word or number in it or is mostly a link.
+word or number in it.
 
 A sentence its speaker says again moves to where it was said last, so
 after "we deploy on Monday", "on Thursday" and "on Monday" again, Monday
