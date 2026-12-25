@@ -222,6 +222,7 @@ SUMMARY_ASKS = (
     "tl;dr of this chat please",
     "What are the main points so far?",
     "Sum it up for me.",
+    "Bring me up to date on last week.",
 )
 PLAIN_ASKS = (
     "What feathering angle did you suggest for the paddle?",
@@ -229,6 +230,7 @@ PLAIN_ASKS = (
     "Is the starter ready to bake with?",
     "Summit day on the hike is Sunday, what should I pack?",
     "So far the pump has not failed, should I still refill it?",
+    "Is the date on the filing up to date?",
 )
 
 

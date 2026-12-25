@@ -13,8 +13,11 @@ the conversation rows a window holds out. Groups:
      and "until" leave the other end open, "after" and "before" a month
      or a year leave it out, a date with its year is read before a
      relative term beside it, and the last week of a month is that
-     month. A modal "may", a bare month that is a verb, a "since" that
-     gives a reason, and an ordinary question name nothing.
+     month. Two times with a word between them are one span, from the
+     start of the first to the end of the second, unless the line names
+     another time beside them. A modal "may", a bare month that is a
+     verb, a "since" that gives a reason, and an ordinary question name
+     nothing.
   B. THE ROWS - on a hand-built session with timestamps (no encoder):
      a day window holds out the other days' conversation rows and
      never a file row or a row without a time; a day without a year
@@ -173,10 +176,47 @@ def check_parser():
         "The contract of 4 May 2023, what did I say about it last week?": (
             datetime(2026, 8, 31).timestamp(), datetime(2026, 9, 7).timestamp(),
             "31 August to 6 September 2026"),
+        "what did I say this morning?": (*day(2026, 9, 10),
+                                         "10 September 2026"),
+        "what did we talk about last night": (
+            day(2026, 9, 9)[0], datetime(2026, 9, 10, 5).timestamp(),
+            "9 September 2026"),
+        "what did I do last weekend": (
+            day(2026, 9, 5)[0], day(2026, 9, 6)[1], "5 to 6 September 2026"),
     }
     for line, want in cases.items():
         got = resolved(line)
         assert got == want, (line, got, want)
+    for line, first, last in (
+            ("What did we decide between May and July 2023?",
+             (2023, 5, 1), (2023, 7, 31)),
+            ("What did I spend from May 2022 until March 2023?",
+             (2022, 5, 1), (2023, 3, 31)),
+            ("from 8 May to 3 June 2023", (2023, 5, 8), (2023, 6, 3)),
+            ("the 3rd to the 10th of May 2023", (2023, 5, 3), (2023, 5, 10)),
+            ("May 3-10, 2023", (2023, 5, 3), (2023, 5, 10)),
+            ("2023-05-08 to 2023-06-03", (2023, 5, 8), (2023, 6, 3)),
+            ("between 2021 and 2023", (2021, 1, 1), (2023, 12, 31)),
+            ("from November to February 2023", (2022, 11, 1), (2023, 2, 28)),
+            ("from November 2022 to February", (2022, 11, 1), (2023, 2, 28)),
+            ("in May or March 2023", (2023, 3, 1), (2023, 5, 31)),
+            ("What did we do from Monday to Wednesday?",
+             (2026, 9, 7), (2026, 9, 9)),
+            ("between Thursday and Tuesday", (2026, 9, 3), (2026, 9, 8)),
+            ("on Wednesday or Monday", (2026, 9, 7), (2026, 9, 9)),
+            ("from last week until yesterday", (2026, 8, 31), (2026, 9, 9)),
+            ("from the end of May until today", (2026, 5, 1), (2026, 9, 10)),
+            ("from November until today", (2025, 11, 1), (2026, 9, 10))):
+        got = resolved(line)
+        assert got and got[:2] == (day(*first)[0], day(*last)[1]), (line, got)
+    for line, want in (
+            ("last week, about the trip from 3 to 10 May",
+             "31 August to 6 September 2026"),
+            ("on 4 May 2023 about the shop open from Monday to Friday",
+             "4 May 2023"),
+            ("the 8 May 2023 call and the one on 25 June", "8 May 2023"),
+            ("the last weekend of May 2023", "May 2023")):
+        assert resolved(line)[2] == want, (line, resolved(line))
     # a day or a month without a year waits for one
     spec = W.parse("what did we discuss on 8 May?", ANCHOR)
     assert spec == {"kind": "day", "day": 8, "month": 5, "year": None}, spec
@@ -191,17 +231,24 @@ def check_parser():
         assert W.parse(line, ANCHOR) == {"kind": "month", "month": 5,
                                          "year": None, "edge": edge}, line
     assert W.window({"kind": "day", "day": 31, "month": 2, "year": None}, 2024) is None
+    months = W.parse("What did we decide between May and July?", ANCHOR)
+    assert W.window(months, None) is None
+    assert W.window(months, 2023)[2] == "1 May to 31 July 2023"
     for line in ("we may have discussed it already", "can you summarize?",
                  "what did I do after April left?",
                  "the day after may be too late",
                  "since Friday is a holiday, who feeds the cat?",
                  "march the troops home", "the 8 may be too many",
+                 "8 to 10 may be too many", "I may or may not come",
+                 "I walk from 9 to 5", "between you and me",
+                 "on the last night of our stay",
                  "what is 2023 minus 5", "nothing dated here", ""):
         assert W.parse(line, ANCHOR) is None, line
     print("A. parser: days, months, years and relative spans resolve to the "
-          "asserted windows against a fixed moment, since and until leave one "
-          "end open, a day or month without a year waits for one, and modal "
-          "or bare words name nothing")
+          "asserted windows against a fixed moment, two times with a word "
+          "between them are one span, since and until leave one end open, a "
+          "day or month without a year waits for one, and modal or bare "
+          "words name nothing")
 
 
 def hand_built(tmp):
@@ -244,6 +291,8 @@ def check_rows(tmp):
     assert held == {3, 4} and rec["label"] == "8 May 2023", rec
     held, rec = W.decide("auto", "and on the 25th of May?", trie, ANCHOR)
     assert held == {0, 1, 2} and rec["rows_in"] == 2, rec
+    held, rec = W.decide("auto", "and between 3 and 10 May?", trie, ANCHOR)
+    assert held == {3, 4} and rec["label"] == "3 to 10 May 2023", rec
     held, rec = W.decide("auto", "What came up since 9 May?", trie, ANCHOR)
     assert held == {0, 1, 2} and rec["label"] == "since 9 May 2023", rec
     assert (rec["end"], rec["rows_in"]) == (None, 2), rec

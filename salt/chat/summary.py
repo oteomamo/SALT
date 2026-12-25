@@ -27,7 +27,7 @@ _PATTERNS = tuple(re.compile(p) for p in (
     r"\btl;?dr\b",
     r"\bsum (?:it |this |that |everything |things )?up\b",
     r"\b(?:main|key) (?:points|takeaways|things)\b",
-    r"\bcatch me up\b", r"\bbring me up to speed\b",
+    r"\bcatch me up\b", r"\b(?:bring|get) me up to (?:speed|date)\b",
     r"\bwhat (?:did|have|had) we (?:discuss|talk|cover|decide|agree|go over)",
     r"\bwhat we(?:'ve| have)? (?:discussed|talked about|covered|decided|"
     r"agreed|gone over)\b",

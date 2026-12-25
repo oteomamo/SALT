@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.147
+## 3.0.0 - 3.0.148
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -472,6 +472,11 @@ the details, and the 2.11 section below lists each step.
 - **3.0.147** In a scripted run whose items carry timestamps, how long
   ago something was said is now counted from the turn's own time instead
   of the day the run is made.
+- **3.0.148** A question about two times, such as 'between May and July'
+  or 'from Monday to Wednesday', now searches the whole span between
+  them. 'This morning', 'last night' and 'last weekend' are read as
+  times too, and 'bring me up to date on last week' is taken as a
+  request for a summary.
 
 ## 2.11.0 - 2.11.123
 

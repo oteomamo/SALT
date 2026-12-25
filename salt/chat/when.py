@@ -69,6 +69,29 @@ _WITHIN = {"before": ("middle", "mid", "end", "late", "last"),
 _ITS_OWN = re.compile(r"(?:(?:last|this|past)\s+)?\w+(?:['\u2019]s\b|\s+(?:is|ends)\b)")
 # "the last week of May" is a time in May, not the week before this one
 _ALONE = rf"(?!\s+(?:of|in\s+(?:{_M}))\b)"
+# "from Monday to Wednesday" is one time. A bare month, weekday or year
+# needs a word in front of it to be a time at all
+_TH = r"(?:st|nd|rd|th)?"
+_TIME = (rf"\d{{1,2}}{_TH}\s+(?:of\s+)?(?:{_M})(?:\s+\d{{4}})?"
+         rf"|(?:{_M})(?:\s+\d{{1,2}}{_TH})?(?:\s+\d{{4}})?"
+         rf"|\d{{4}}(?:-\d{{1,2}}-\d{{1,2}})?|(?:last\s+|this\s+)?(?:{_W})"
+         rf"|(?:last|this)\s+(?:week|month|year){_ALONE}|today"
+         rf"|(?:{_N})\s+(?:day|week|month)s?\s+ago"
+         rf"|(?:day\s+before\s+)?yesterday")
+_JOIN = (r"\s*(?:[-\u2013\u2014]"
+         r"|\b(?:and|or|(?:up\s+)?to|until|till|through)\b)\s*")
+_PART = (r"(?:(?:in|on|the|early|mid|late|(?:beginning|start|middle|end"
+         r"|(?:first|last)\s+week)\s+of)\s+)*")
+_BARE = re.compile(rf"{_M}|{_W}|\d{{4}}")
+_TWO = re.compile(
+    rf"\b(?:(between|from|in|on|during|of|early|mid|late)\s+)?(?:the\s+)?"
+    rf"({_TIME})({_JOIN}){_PART}({_TIME})\b")
+# "3 to 10 May" and "May 3 to 10" name the month once
+_DAYS = ((re.compile(
+    rf"\b(\d{{1,2}}){_TH}(?={_JOIN}(?:the\s+)?\d{{1,2}}{_TH}"
+    rf"\s+(?:of\s+)?({_M})\b)"), r"\1 \2"), (re.compile(
+        rf"\b(({_M})\s+\d{{1,2}}{_TH}{_JOIN})(?:the\s+)?"
+        rf"(?=\d{{1,2}}{_TH}\b(?!\s+(?:of\s+)?(?:{_M})\b))"), r"\1\2 "))
 # "since Friday is a holiday" gives a reason and names no time
 _REASON = r"(?!\s+(?:is|was|are|were|will|would|can|has|had|does|works|suits)\b)"
 # "the 8 may be too many": a day before the month "may" with no year is
@@ -84,13 +107,13 @@ _PAST = re.compile(r"\b(?:did|was|were|been|had|came|went|kept|happened"
 # talk, or nothing in particular
 _NOT_ASKED = {*_MONTHS, *_WEEKDAYS, *_NUMBERS, *"""
     today yesterday tomorrow tonight date time last past ago day days week
-    weeks month months year years since until till before after up through
-    early late me my you your we us our they them any anything everything
-    anyone about out again still much many new list make give write talk
-    talked discuss discussed tell told mention mentioned remind please go
-    going get got doing went done busy kept weekly monthly report describe
-    timeline chat gist highlight highlights problem problems achieve
-    achieved
+    weeks weekend month months year years since until till before after up
+    through morning night early late me my you your we us our they them any
+    anything everything anyone about out again still much many new list make
+    give write talk talked discuss discussed tell told mention mentioned
+    remind please go going get got doing went done busy kept weekly monthly
+    report describe timeline chat gist highlight highlights problem problems
+    achieve achieved
     """.split()}
 # "what did I work on" names nothing, "when do I work" asks about work
 _WORKED = {"work", "worked", "working"}
@@ -141,16 +164,21 @@ def _label(start, end):
 
 def parse(line, anchor=None):
     """The time a line names, as a spec, or None when it names none.
-    A spec is {"kind": day|month|year|span, ...}: a day or a month
-    without a year carries year None and takes one when resolved. An
-    "edge" of "since", "after", "until" or "before" leaves the other end
-    open. A relative term is read against `anchor` (epoch seconds, the
-    moment of asking; None means now), and before a date, unless that
-    one has its year and stands beside it."""
+    A spec is {"kind": day|month|year|span|two, ...}: a day or a month
+    without a year carries year None and takes one when resolved, and
+    "two" runs from its "first" spec to its "last". An "edge" of "since",
+    "after", "until" or "before" leaves the other end open. A relative
+    term is read against `anchor` (epoch seconds, the moment of asking;
+    None means now), and before a date, unless that one has its year and
+    stands beside it."""
     text = " ".join((line or "").lower().replace(",", " ").split())
     if not text:
         return None
     now = datetime.fromtimestamp(time.time() if anchor is None else anchor)
+    both, rest = _two(text, now)
+    if both and not (_relative(rest, now) or _dated(rest, True)
+                     or _dated(rest, False)):
+        return both
     full, told = _dated(text, True), _relative(text, now)
     if full and told:
         between = text[min(full[1], told[1]):max(full[1], told[1])]
@@ -170,6 +198,42 @@ def parse(line, anchor=None):
                                        or _ITS_OWN.match(text[at:])):
             spec["edge"] = word
     return spec
+
+
+def _two(text, now):
+    """The spec of two times with a word between them and the line without
+    them, or (None, line)."""
+    for days, twice in _DAYS:
+        text = days.sub(twice, text)
+    for m in _TWO.finditer(text):
+        word, one, join, two = m.groups()
+        first, last = _alone(one, now), _alone(two, now)
+        if (not (first and last) or _EDGE.search(text[:m.start()])
+                or not word and _BARE.fullmatch(one)
+                and not re.search(r" \d{4}$", two)
+                or two.endswith(" may")
+                and _MODAL_NEXT & set(text[m.end():].split()[:1])):
+            continue
+        # "on Tuesday or Monday" lists them in any order
+        listed = (word not in ("between", "from")
+                  and join.strip() in ("and", "or"))
+        year = last.get("year") or first.get("year")
+        if last["kind"] == "span":
+            year = year or datetime.fromtimestamp(last["end"] - 1).year
+            if not listed and re.search(rf"\b(?:{_W})$", one):
+                # the Monday before that Wednesday
+                first = _alone(one, datetime.fromtimestamp(last["start"]))
+        spec = {"kind": "two", "first": first, "last": last, "year": year,
+                "listed": listed}
+        return spec, f"{text[:m.start()]} {text[m.end():]}"
+    return None, text
+
+
+def _alone(words, now):
+    """The spec of words that are a time from first to last, or None."""
+    found = (_relative(f"on {words}", now) or _dated(f"in {words}", True)
+             or _dated(f"in {words}", False))
+    return found and found[0]
 
 
 def _dated(text, with_year):
@@ -230,9 +294,16 @@ def _relative(text, now):
     m = re.search(r"\byesterday\b", text)
     if m:
         return span(m, today - timedelta(days=1), today)
-    m = re.search(r"\btoday\b", text)
+    m = re.search(r"\b(?:today|this morning)\b", text)
     if m:
         return span(m, today, today + timedelta(days=1))
+    m = re.search(rf"\blast night\b{_ALONE}", text)
+    if m:                           # with what was said past midnight
+        return span(m, today - timedelta(days=1), today + timedelta(hours=5))
+    m = re.search(rf"\blast weekend\b{_ALONE}", text)
+    if m:
+        monday = _week(today)[0]
+        return span(m, monday - timedelta(days=2), monday)
     m = re.search(rf"\b({_N})\s+(day|week|month)s?\s+ago\b", text)
     if m:
         n, unit = _num(m.group(1)), m.group(2)
@@ -277,6 +348,19 @@ def window(spec, year=None):
     open end None. `year` fills a day or a month that named none. None
     when the day does not exist in that year."""
     y = spec.get("year") or year
+    if spec["kind"] == "two":
+        first, last = spec["first"], spec["last"]
+        a, b = window(first, y), window(last, y)
+        if a and b and a[0] > b[0] and not spec["listed"]:
+            # "from November to February" runs into the next year
+            if first.get("year", y) is None:
+                a = window(first, y - 1)
+            elif last.get("year", y) is None:
+                b = window(last, y + 1)
+        if not (a and b):
+            return None
+        s, e = min(a[0], b[0]), max(a[1], b[1])
+        return s, e, _label(*map(datetime.fromtimestamp, (s, e)))
     if spec["kind"] == "span":
         s, e = (datetime.fromtimestamp(spec[k]) for k in ("start", "end"))
     elif y is None:

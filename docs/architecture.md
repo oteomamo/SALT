@@ -496,28 +496,29 @@ things changed.
 A turn searches a window in time. By default the session reads a day, a
 month, a year or a span relative to the moment of asking off the
 question, `on 8 May 2023`, `in May`, `during 2023`, `yesterday`, `last
-week`, `the last two weeks`, `last Monday`, and holds the conversation
-rows filed outside that window out of the turn's candidacy, the way
-sentences still visible in the recent messages are held out. The time in
-a question is as often when something happens as when it was said, and
-`when does my flight leave on Friday` needs a booking told weeks ago. So
-the share of the question's own words found in the rows held out is
-compared with the share found in the rows left in. When it is larger by
-more than a tenth, when neither side holds any of it, or when the window
-holds fewer than twenty rows, the rows from outside that are closest to
-the question stay in, up to twenty of them, in the room the rows of the
-window leave in the block and in a quarter of it at least. A request for
-a summary of the time, a question about nothing but a time gone by, or a
-window pinned by hand, gets the window alone. A day or a month without a
-year takes the conversation's own years, latest first. Attached files
-are never held out, since their rows are filed when they are attached
-and a date on the line says nothing about them, and a window that holds
-no conversation rows, or only ones still visible in the recent messages,
-is not applied. The budget is not resized, so a day that fits inside it
-is handed over whole. Nothing about the decision persists: the next
-question is read again. `--when off` searches every row as before.
-`/when <time>` pins a window by hand, `/when auto` and `/when off` set
-the mode, and `/stats` and the ledger report the window a turn searched.
+week`, `the last two weeks`, `last Monday`, `between May and July`, and
+holds the conversation rows filed outside that window out of the turn's
+candidacy, the way sentences still visible in the recent messages are
+held out. The time in a question is as often when something happens as
+when it was said, and `when does my flight leave on Friday` needs a
+booking told weeks ago. So the share of the question's own words found
+in the rows held out is compared with the share found in the rows left
+in. When it is larger by more than a tenth, when neither side holds any
+of it, or when the window holds fewer than twenty rows, the rows from
+outside that are closest to the question stay in, up to twenty of them,
+in the room the rows of the window leave in the block and in a quarter
+of it at least. A request for a summary of the time, a question about
+nothing but a time gone by, or a window pinned by hand, gets the window
+alone. A day or a month without a year takes the conversation's own
+years, latest first. Attached files are never held out, since their rows
+are filed when they are attached and a date on the line says nothing
+about them, and a window that holds no conversation rows, or only ones
+still visible in the recent messages, is not applied. The budget is not
+resized, so a day that fits inside it is handed over whole. Nothing
+about the decision persists: the next question is read again. `--when
+off` searches every row as before. `/when <time>` pins a window by hand,
+`/when auto` and `/when off` set the mode, and `/stats` and the ledger
+report the window a turn searched.
 
 What it is worth. Measured on eight conversations and 234 session
 summaries, each asked for as a summary of one day with the whole
