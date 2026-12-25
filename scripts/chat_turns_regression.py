@@ -61,6 +61,10 @@ sessions kept under a temporary directory. Groups:
      breaks and tabs and with nothing else a terminal would obey, be it a
      reply, a worker's answer or a line of a planned turn, and a reply is
      kept that way.
+  K. BACKGROUND WRITER - with the default writer a run of separate items
+     changes its session only once the last one is written, every session
+     on disk holds its question and its reply, and one that could not be
+     stored is reported.
 
 Needs the BGE encoder (downloaded to the HF cache on first use). CPU is
 the default device; the run takes about a minute.
@@ -75,6 +79,7 @@ import json
 import shutil
 import sys
 import tempfile
+import time
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
@@ -150,11 +155,12 @@ class _FakeRunner:
         pass
 
 
-def make_state(tmp, tok, mdl, device, flags=(), fail_on=None, replies=None):
+def make_state(tmp, tok, mdl, device, flags=(), fail_on=None, replies=None,
+               sync=True):
     from salt.chat import cli
     args = cli.build_parser().parse_args(
-        ["--device", device, "--sync-ingest", "--conversation-id", BASE,
-         *flags])
+        ["--device", device, "--conversation-id", BASE,
+         *(["--sync-ingest"] if sync else []), *flags])
     trie = SessionTrie(BASE, cache_dir=tmp, model_name=BGE_MODEL,
                        budget_pct_default=args.budget_pct)
     return cli.ChatState(args, tok, mdl, _FakeRunner(tok, fail_on, replies),
@@ -165,6 +171,11 @@ def write_items(tmp, items, name="turns.json"):
     p = tmp / name
     p.write_text(json.dumps(items), encoding="utf-8")
     return p
+
+
+def read_rows(path):
+    return [json.loads(l) for l in
+            path.read_text(encoding="utf-8").splitlines()]
 
 
 def prompt_text(messages):
@@ -771,6 +782,54 @@ def check_control_codes(tmp, tok, mdl, device):
           "way")
 
 
+def check_background_writer(tmp, tok, mdl, device):
+    from salt.chat import cli
+    root = tmp / "writer"
+    root.mkdir()
+    sessions, cli.SESSIONS_DIR = cli.SESSIONS_DIR, root
+    add, unwritten = SessionTrie.add_turn, []
+
+    def slow_add(trie, text, **k):
+        time.sleep(0.05)
+        if "loses its reply" in text:
+            raise RuntimeError("the encoder went away")
+        return add(trie, text, **k)
+
+    SessionTrie.add_turn = slow_add
+    try:
+        replies = ["A nitrile gasket suits that mooring mast.",
+                   "This loaf is the one that loses its reply.",
+                   "Two years on a mast is a fair guess for nitrile."]
+        state = make_state(root, tok, mdl, device, replies=replies, sync=False)
+        switch = state.new_trie
+
+        def new_trie(cid):
+            unwritten.append(state.ingest.pending)
+            return switch(cid)
+
+        state.new_trie = new_trie
+        out, said = root / "out.jsonl", io.StringIO()
+        with redirect_stdout(said), redirect_stderr(io.StringIO()):
+            cli.run_turns(state, cli.load_turns(write_items(root, ITEMS)),
+                          str(out), mode="independent")
+            assert cli.close_ingest(state)
+        assert unwritten == [0, 0, 0], unwritten
+        said = said.getvalue()
+        assert said.count("[ingest]") == 1 and "encoder went away" in said, said
+        for row, reply, stored in zip(read_rows(out), replies,
+                                      (True, False, True)):
+            saved = SessionTrie(row["conversation"], cache_dir=root,
+                                model_name=BGE_MODEL)
+            assert row["question"].split(".")[0] in saved.texts[0], saved.texts
+            assert (reply in saved.texts) == stored, saved.texts
+    finally:
+        SessionTrie.add_turn = add
+        cli.SESSIONS_DIR = sessions
+    print("K. background writer: a run of separate items changes its session "
+          "once the last one is written, every session on disk holds its "
+          "question and its reply, and one that was not stored is reported")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--device", default="cpu")
@@ -790,6 +849,7 @@ def main():
         check_template_thinking(tmp, tok, mdl, args.device)
         check_reply_end(tmp, tok, mdl, args.device)
         check_control_codes(tmp, tok, mdl, args.device)
+        check_background_writer(tmp, tok, mdl, args.device)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("PASS")

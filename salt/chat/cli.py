@@ -4383,6 +4383,7 @@ def run_turns(state, turns, out_path=None, mode="conversation",
             for attr in ("last_prompt_tokens", "last_engine_stats"):
                 if hasattr(state.runner, attr):
                     setattr(state.runner, attr, None)
+            settle(state)
             if mode == "independent" and fresh_needed:
                 cid = item_session_id(base, label, taken)
                 state.new_trie(cid)
@@ -4392,7 +4393,6 @@ def run_turns(state, turns, out_path=None, mode="conversation",
                 fresh_needed = True
             print(f"\n=== turn {i + 1}/{len(turns)} [{label}] ===")
             print(f"{TURN_PROMPTS[item.kind]} {item.text}")
-            settle(state)
             answer, result, stop, error = None, None, False, None
             before = state.last_round
             try:

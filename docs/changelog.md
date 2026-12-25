@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.169
+## 3.0.0 - 3.0.170
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -565,6 +565,9 @@ the details, and the 2.11 section below lists each step.
   `--route-rules` and `--workers-autostart` say which flag they need,
   and a roster, persona or rules file saved with a byte order mark is
   read.
+- **3.0.170** A scripted run of separate items waits until each session
+  is stored before it starts the next one, so a saved session never
+  lacks its reply.
 
 ## 2.11.0 - 2.11.123
 
