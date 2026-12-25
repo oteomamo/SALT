@@ -98,6 +98,7 @@ Tools:
 | Flag | Default | What it does |
 |---|---|---|
 | `--mcp FILE` | none | offer the chat model the tools of the MCP servers this file names, in the JSON other clients read. A tool runs after a yes at the prompt, or without a question when the file's `allow` list names it. See [Tools](tools.md) |
+| `--mcp-pick {auto,step,first,off}` | `auto` | who sees to it that a tool is used. `step` asks the model before a turn and after every result which tool could help, and begins the call for it. `first` asks before the turn alone, `auto` is `first` for a Llama model and `step` for the others, `off` leaves it to the model. One that reasons before every reply is never asked |
 | `--mcp-result-words N` | `1500` | the most words of one tool result a prompt carries. A longer one goes through SALT with the question, and the model reads the excerpt |
 | `--mcp-max-calls N` | `6` | the most tool calls one turn may make |
 | `--mcp-timeout SECONDS` | `60` | give up on a tool that has not answered for this long |

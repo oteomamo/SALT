@@ -58,6 +58,11 @@ _SMALL_TALK = frozenset("""
     """.split())
 
 
+def is_question(text):
+    """Whether a message asks something, with the mark or without it."""
+    return bool(_QUESTION_RE.search(text) or _ASKING_RE.search(text))
+
+
 def _apart(text):
     """The lines of a message, or the sentences when it is one line."""
     lines = [l.strip() for l in _GLUED_RE.sub("\n", text).splitlines()]

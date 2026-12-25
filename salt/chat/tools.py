@@ -54,6 +54,47 @@ REWORDED = (
 EXCERPT = ("[An excerpt. The full result has {full:,} words, and SALT picked "
            "these {given:,} for the question. If the answer is not in them, "
            "say so.]\n")
+_KNOWN = (
+    "What the user keeps in {other}files, notes or other places, and what "
+    "you do not know about the user, their people and their plans, can only "
+    "be found or changed with a tool. For example, ")
+_ONE_NAME = "Reply with one name from this list and nothing else.]"
+PICK = (
+    "[Before you answer: which of these tools could find out or do what the "
+    "message above asks for?\n{tools}\n- none: general knowledge that "
+    "anybody can have, advice, writing and small talk\n{held}" + _KNOWN +
+    "\"How do I boil an egg?\" needs none, while \"When is our next "
+    "meeting?\" and \"What did we decide about the budget?\" need the tool "
+    "that can look it up. " + _ONE_NAME)
+# for a message that asks no question: to the words above a model names a
+# tool that looks something up after every "thank you"
+PICK_TOLD = (
+    "[Before you answer: does the message above tell you to look something "
+    "up, to do something or to keep something in mind? Then which of these "
+    "tools does that?\n{tools}\n- none: thanks, comments and small talk, "
+    "general knowledge that anybody can have, advice and writing\n{held}"
+    + _KNOWN + "\"Thanks!\" needs none, while \"Keep in mind that I am "
+    "vegetarian.\" and \"Tell me when we meet Anna.\" need the tool that "
+    "does it. " + _ONE_NAME)
+PICK_OFFERED = "[Your reply before this message ended with: {end}]\n\n"
+PICK_AFTER = "[Before this message you used {name} with {arguments}.]\n\n"
+PICK_ON = (
+    "[The message above may go on from the one before it. Does it ask for "
+    "something new that has to be looked up or done? Then which of these "
+    "tools could do it?\n{tools}\n{held}Reply with the name of one tool, or "
+    "with the word none when it only thanks, comments, or can be answered "
+    "without looking again. Reply with one word.]")
+PICK_HELD = ("This conversation already holds {names}. No tool is needed for "
+             "what is in there.\n")
+# so many of the files at hand are named, the latest ones
+HELD_NAMES = 8
+# a message of no more words than this may be the answer to an offer
+ANSWER_WORDS = 6
+PICK_NEXT = (
+    "[Before you answer: these tools could be used.\n{tools}\nIs another one "
+    "needed, or is what came back enough to answer the user? Do not answer "
+    "yet. Reply with the name of the tool to use next, or with the word none "
+    "when it is enough or when the task is done.]")
 AGAIN = ("This call was already made in this turn with the same arguments. "
          "Its result is above.")
 REFUSED = "The user did not allow this call. Answer without it."
@@ -157,9 +198,8 @@ def _probe_call():
             "function": {"name": PROBE, "arguments": {"a": "b"}}}
 
 
-def form_of(tokenizer, kwargs=None):
-    """(form, None) for a template that offers tools and writes a call in
-    a form read here, else (None, why not)."""
+def _probed(tokenizer, kwargs):
+    """A prompt that offers one tool, and one that also shows its call."""
     spec = Tool(PROBE, "", PROBE, "x", {
         "type": "object", "properties": {"a": {"type": "string"}}}).spec
     ask = [{"role": "user", "content": "x"}]
@@ -167,10 +207,28 @@ def form_of(tokenizer, kwargs=None):
                    "tool_calls": [_probe_call()]},
                   {"role": "tool", "name": PROBE,
                    "tool_call_id": "call00000", "content": "y"}]
+    return [tokenizer.apply_chat_template(
+        m, tools=[spec], tokenize=False, add_generation_prompt=True,
+        **(kwargs or {})) for m in (ask, used)]
+
+
+def opening_of(tokenizer, form, kwargs=None):
+    """How this template begins a call, up to where the arguments start,
+    with the probe's name standing for the tool's."""
+    offer, turn = _probed(tokenizer, kwargs)
+    at = -1
+    for _ in range(offer.count(PROBE) + 1):
+        at = turn.find(PROBE, at + 1)
+    start = turn.rfind(MARKS[form], 0, at)
+    end = turn.find("<parameter=" if form == XML else "{", at)
+    return turn[start:end].rstrip(" ")
+
+
+def form_of(tokenizer, kwargs=None):
+    """(form, None) for a template that offers tools and writes a call in
+    a form read here, else (None, why not)."""
     try:
-        offer, turn = (tokenizer.apply_chat_template(
-            m, tools=[spec], tokenize=False, add_generation_prompt=True,
-            **(kwargs or {})) for m in (ask, used))
+        offer, turn = _probed(tokenizer, kwargs)
     except Exception as exc:
         return None, f"its chat template refuses tools ({exc})"
     if PROBE not in offer:
@@ -303,15 +361,24 @@ def _mistral(text, tools):
     return said.strip(), calls
 
 
-def _llama(text, tools):
+def _llama(text, tools, begun="", cut=False):
     """A reply that is nothing but calls. JSON with a sentence around it,
-    or JSON of any other shape, is an answer."""
+    or JSON of any other shape, is an answer. After a call that was begun
+    for the model, what is no call is left out, unless it is one that the
+    end of the reply cut off."""
     body = text.strip().removeprefix(PYTHON_TAG).strip()
     if not body.startswith("{"):
         return text, []
     calls, at = [], 0
     while at < len(body):
         obj, end = _object(body[at:])
+        whole = (obj is not None and isinstance(obj.get("name"), str)
+                 and set(obj) <= {"type", "name", "parameters", "arguments"}
+                 and {"parameters", "arguments"} & set(obj))
+        if cut and calls and obj is None and body[at] == "{":
+            return "", calls + [Call("", {}, body[at:], UNREADABLE)]
+        if not whole and begun and calls:
+            break
         if obj is None:
             if calls or not re.match(
                     r'\{\s*("type"\s*:\s*"function"\s*,\s*)?"name"\s*:',
@@ -321,9 +388,7 @@ def _llama(text, tools):
             if known is None or known.group(1) not in tools:
                 return text, []
             return "", [Call("", {}, body, UNREADABLE)]
-        if (not isinstance(obj.get("name"), str)
-                or not set(obj) <= {"type", "name", "parameters", "arguments"}
-                or not {"parameters", "arguments"} & set(obj)):
+        if not whole:
             return text, []
         calls.append(_from_object(obj, body[at:at + end], tools))
         at += end
@@ -332,13 +397,24 @@ def _llama(text, tools):
     return "", calls
 
 
-_READERS = {HERMES: _hermes, XML: _xml, MISTRAL: _mistral, LLAMA: _llama}
+_READERS = {HERMES: _hermes, XML: _xml, MISTRAL: _mistral}
 
 
-def read_calls(text, form, tools):
+# where a call begins that the opening tag is missing of
+_UNTAGGED = re.compile(r'(?=\{\s*"name"\s*:|<function=)')
+
+
+def read_calls(text, form, tools, begun="", cut=False):
     """(what a reply says beside its calls, the calls it asks for). What a
-    model wrote while thinking is neither."""
-    return _READERS[form](protocol.reply_text(text), tools)
+    model wrote while thinking is neither. `begun` is the text the reply
+    was begun with for the model, and a `cut` reply has lost its end."""
+    text = protocol.reply_text(text)
+    if form == LLAMA:
+        return _llama(text, tools, begun, cut)
+    if (form in (HERMES, XML) and "<tool_call>" not in text
+            and text.rstrip().endswith("</tool_call>")):
+        text = _UNTAGGED.sub("<tool_call>", text, count=1)
+    return _READERS[form](text, tools)
 
 
 def finished(calls, form):
@@ -508,6 +584,60 @@ def shown_arguments(arguments, limit=None):
     if limit and len(line) > limit:
         return f"{line[:limit]} ... ({len(line) - limit:,} more characters)"
     return line
+
+
+# ── is a tool needed at all ──────────────────────────────────────────────
+def pick_line(tool, width=90):
+    said = tool.description.split(". ")[0].rstrip(".")
+    if len(said) > width:
+        said = said[:width].rsplit(" ", 1)[0] + " ..."
+    return f"- {tool.name}: {said}" if said else f"- {tool.name}"
+
+
+def pick_question(tools, text=PICK, held=()):
+    """Which of these tools is needed. `held` names the files the
+    conversation has already, which a small model would open again."""
+    names = [" ".join(n.split())[:120] for n in held]
+    line = ", ".join(names[-HELD_NAMES:])
+    if len(names) > HELD_NAMES:
+        line += f" and {len(names) - HELD_NAMES} other files"
+    return text.format(tools="\n".join(pick_line(t) for t in tools.values()),
+                       held=PICK_HELD.format(names=line) if names else "",
+                       other="other " if names else "")
+
+
+def brief(text, words=200):
+    """The beginning and the end of a long message. What it asks for stands
+    in one of them, and what was pasted between them picks no tool."""
+    parts = text.split()
+    if len(parts) <= 2 * words:
+        return text
+    return " ".join(parts[:words] + ["[...]"] + parts[-words:])
+
+
+def offered(message, reply, words=40):
+    """A line on what the last reply asked, for a message as short as an
+    answer to it. "Yes, please" alone names no tool."""
+    end = ""
+    for sentence in reversed(re.split(r"(?<=[.!?])\s+", reply.strip())):
+        if end and len(end.split()) + len(sentence.split()) > words:
+            break
+        end = f"{sentence} {end}".strip()
+    if len(message.split()) > ANSWER_WORDS or not end.endswith("?"):
+        return ""
+    return PICK_OFFERED.format(end=" ".join(end.split()[-words:]))
+
+
+def picked(reply, tools):
+    """The tool a reply names, empty when it names none. One that begins to
+    answer the message names none either."""
+    said = protocol.reply_text(reply).strip().strip("`'\".*[]() \n")
+    word = re.split(r"[\s(,:]", said, maxsplit=1)[0].strip("`'\".*")
+    if word in tools:
+        return word
+    found = [n for n in tools
+             if re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", said)]
+    return found[0] if len(found) == 1 else ""
 
 
 def source_name(tool, arguments):

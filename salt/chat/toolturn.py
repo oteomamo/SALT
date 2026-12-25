@@ -11,11 +11,13 @@ file in the session's folder.
 import json
 import time
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from salt.agents import protocol
+from salt.agents import protocol, thinking
 from salt.chat import tools
-from salt.chat.runner import SPECIAL_KEY, TEMPLATE_KEY, render_prompt
+from salt.chat.asked import is_question
+from salt.chat.runner import (BEGIN_KEY, render_prompt, SPECIAL_KEY,
+                              TEMPLATE_KEY)
 from salt.engine.chat_text import count_words
 from salt.engine.session_trie import TOOL_RESULT
 from salt.mcp.client import can_do
@@ -33,7 +35,14 @@ TOKENS_PER_WORD = 4
 LEAST_ROOM = 64
 NO_ROOM = ("(The tool ran, but the conversation leaves no room for what it "
            "returned. Say that you could not read it.)")
+LEFT_OUT = ("\n\n({} not run, and no more can be made in this turn. Say "
+            "so.)")
+# the most tokens that memory and the calls of old turns leave to a call
+# and its result
+MEMORY_LEAVES = 1024
 ONCE, ALWAYS, NO = "once", "always", "no"
+AUTO, NEVER, FIRST, STEP = "auto", "off", "first", "step"
+PICK_TOKENS = 16
 # what the next prompts still show of the calls of the latest turns
 SEEN_TURNS, SEEN_CALLS, SEEN_WORDS = 3, 2, 40
 
@@ -49,7 +58,8 @@ class ToolDesk:
     """The session's tools: the servers behind them, what may run without
     a question, and which of them the chat model can be offered."""
 
-    def __init__(self, servers, limits=None, may_run=None, scripted=False):
+    def __init__(self, servers, limits=None, may_run=None, scripted=False,
+                 ask=AUTO):
         self.servers = servers
         self.limits = Limits() if limits is None else limits
         # may_run(tool, arguments) -> once, always or no. A scripted run
@@ -57,15 +67,22 @@ class ToolDesk:
         self.may_run = may_run
         self.scripted = scripted
         self.on = True
+        # ask the model for the name of the tool it needs, if any, offer it
+        # that tool alone and begin the call for it: never, before the turn,
+        # before every step of it, or whichever of the two suits the model
+        self.ask = ask
         # the calls of the latest turns stay in the prompts that show those
         # turns: a history of answers without one teaches a model to do
         # without, and to say that things are done
         self.trace = True
         self.seen = []
+        # the number of this turn, and the last turn each call was made in
+        self.turn, self.latest = 0, {}
         self.always = set()
         self.stats = Counter()
         self.listed = {}
         self._forms = {}
+        self._openings = {}
         self._words = {}
         self._cost = None
         self.refresh()
@@ -83,6 +100,7 @@ class ToolDesk:
         """A new conversation: nothing is allowed in it yet and nothing was
         called."""
         self.always.clear()
+        self.latest.clear()
         self.stats.clear()
         self.seen = []
 
@@ -93,17 +111,34 @@ class ToolDesk:
                 turn[:2] == (question, reply) for turn in self.seen)):
             self.seen = (self.seen + [(question, reply, made)])[-SEEN_TURNS:]
 
-    def traced(self, messages):
-        """The messages of a prompt with the calls of the turns in it put
-        back between the question and the reply."""
-        out = []
-        for m in messages:
-            if m["role"] == "assistant" and out:
-                out += next((made for question, reply, made in self.seen
-                             if (out[-1]["content"], m["content"])
-                             == (question, reply)), [])
-            out.append(m)
+    def traced(self, messages, turns=SEEN_TURNS):
+        """The messages of a prompt with the calls of the latest turns in it
+        put back between the question and the reply, the newest first: two
+        turns may have the same words."""
+        out, seen = list(messages), self.seen[-turns:] if turns else []
+        for i in range(len(out) - 1, 0, -1):
+            said = out[i - 1]["content"], out[i]["content"]
+            at = [k for k, turn in enumerate(seen) if turn[:2] == said]
+            if at and out[i]["role"] == "assistant":
+                out[i:i], seen = seen[at[-1]][2], seen[:at[-1]]
         return out
+
+    def asks(self, runner):
+        """When this runner's model is asked for a name. Never when its
+        template has it think in front of every reply. A Llama model answers
+        after a first result in place of naming a second tool, and calls one
+        by itself when it has them in sight, so it is asked once."""
+        if self.ask == NEVER or thinking.template_opens(
+                runner.tokenizer, silent(runner)):
+            return NEVER
+        if self.ask != AUTO:
+            return self.ask
+        return FIRST if self.form(runner)[0] == tools.LLAMA else STEP
+
+    def repeats(self, key):
+        """Whether one of the latest turns made this very call too."""
+        before, self.latest[key] = self.latest.get(key), self.turn
+        return before is not None and self.turn - before <= SEEN_TURNS
 
     def form(self, runner):
         """(form, why not) of the calls this runner's model writes."""
@@ -111,6 +146,14 @@ class ToolDesk:
             self._forms[runner.alias] = tools.form_of(runner.tokenizer,
                                                       template_kwargs(runner))
         return self._forms[runner.alias]
+
+    def opening(self, runner, name):
+        """The text a call of this tool begins with."""
+        if runner.alias not in self._openings:
+            self._openings[runner.alias] = tools.opening_of(
+                runner.tokenizer, self.form(runner)[0],
+                template_kwargs(runner))
+        return self._openings[runner.alias].replace(tools.PROBE, name)
 
     def words(self, runner):
         """The control words of this runner's model."""
@@ -125,7 +168,7 @@ class ToolDesk:
         return {name: t for name, t in self.listed.items()
                 if t.allowed or not self.scripted}
 
-    def settings(self, runner, offer):
+    def settings(self, runner, offer, begun=""):
         """What a call to the runner carries beside the messages."""
         form = self.form(runner)[0]
         out = {}
@@ -133,27 +176,55 @@ class ToolDesk:
             out[TEMPLATE_KEY] = {**template_kwargs(runner),
                                  **tools.template_settings(
                                      form, offer, self.words(runner))}
+        if begun:
+            out[TEMPLATE_KEY].update({thinking.KEY: False, BEGIN_KEY: begun})
         if form == tools.MISTRAL:
             out[SPECIAL_KEY] = False
         return out
 
-    def cost(self, runner):
-        """The tokens the tool list and its guide add to every prompt."""
-        offer = self.offered(runner)
+    def costs(self, runner):
+        """The tokens of the question which tool a turn needs, and those of
+        the whole list and its guide in a prompt that offers it. Either is
+        0 where this runner's model is given none."""
+        offer, when = self.offered(runner), self.asks(runner)
         if not offer:
-            return 0
-        key = (runner.alias, tuple(offer))
+            return 0, 0
+        key = (runner.alias, when, tuple(offer))
         if self._cost is None or self._cost[0] != key:
+            ask = 0 if when == NEVER else len(runner.tokenizer(
+                tools.pick_question(offer), add_special_tokens=False
+                ).input_ids)
             probe = [{"role": "system", "content": "x"},
                      {"role": "user", "content": "x"}]
             with_tools = [{"role": "system", "content": guided("x")},
                           probe[1]]
-            own = template_kwargs(runner)
-            n = (size(runner, with_tools,
-                      self.settings(runner, offer)[TEMPLATE_KEY])
-                 - size(runner, probe, own))
-            self._cost = (key, n)
-        return self._cost[1]
+            listed = 0 if when == STEP else (
+                size(runner, with_tools,
+                     self.settings(runner, offer)[TEMPLATE_KEY])
+                - size(runner, probe, template_kwargs(runner)))
+            self._cost = (key, ask, listed)
+        return self._cost[1:]
+
+    def reserve(self, runner, tail):
+        """The tokens that memory leaves to a turn with tools: for the list
+        where every prompt carries it, for the calls of old turns, and for
+        a call and its result."""
+        ask, listed = self.costs(runner)
+        return (0 if ask else listed) + self.spare(runner, tail)
+
+    def spare(self, runner, tail):
+        """The part of that which a turn without a call does not use."""
+        if not any(self.costs(runner)):
+            return 0
+        told, room = self.traced(tail), leaves(runner)
+        if len(told) > len(tail):
+            room += min(size(runner, told) - size(runner, tail), room)
+        return room
+
+
+def leaves(runner):
+    """The part of a window that is kept for a call and its result."""
+    return min((runner.input_budget() or 0) // 8, MEMORY_LEAVES)
 
 
 def guided(system):
@@ -166,6 +237,11 @@ def guided(system):
 def template_kwargs(runner):
     return dict(((getattr(runner, "cfg", None) or {}).get("gen") or {}).get(
         TEMPLATE_KEY) or {})
+
+
+def silent(runner):
+    """The same with thinking asked off, where a template knows of it."""
+    return {**template_kwargs(runner), thinking.KEY: False}
 
 
 def size(runner, messages, kwargs=None):
@@ -233,7 +309,10 @@ class ToolRound:
         # and answers better with the tools out of its sight
         self.stuck = False
         self.full = False
+        self.picks = []
         self.trace = []
+        # the tools that ran into the time limit
+        self.late = set()
         # (name, call, text) of the results the server file says to remember
         self.kept_results = []
         self.fresh_line = True
@@ -250,11 +329,12 @@ class ToolRound:
         return f"{lead}{text}\n"
 
     # ── one generation ───────────────────────────────────────────────────
-    def _generate(self, runner, form, messages, offer):
+    def _generate(self, runner, form, messages, offer, begun=""):
         screen = tools.Screen(form)
-        pieces, t0 = [], time.monotonic()
-        stream = runner.stream_chat(messages,
-                                    **self.desk.settings(runner, offer))
+        pieces, t0 = [begun], time.monotonic()
+        screen.feed(begun)
+        stream = runner.stream_chat(messages, **self.desk.settings(
+            runner, offer, begun))
         try:
             for piece in stream:
                 pieces.append(self._clean(runner, form, piece))
@@ -314,11 +394,15 @@ class ToolRound:
             yield self._line(f"[tool] {label}: the same call again, not run")
             return self._file(state, record, "repeated", "", self.made[key])
         said = tools.shown_arguments(call.arguments, 300)
+        again = desk.repeats(key) and not tool.allowed
         if tool.allowed:
             answer = "allowed"
-        elif (tool.server, tool.tool) in desk.always:
+        elif (tool.server, tool.tool) in desk.always and not again:
             answer = ALWAYS
         else:
+            if again:
+                yield self._line(f"[tool] {label}: the same call as in a "
+                                 f"turn before")
             if not self.fresh_line:
                 yield self._show("\n")
             answer = (desk.may_run(tool, call.arguments) if desk.may_run
@@ -343,6 +427,7 @@ class ToolRound:
         if out.status == "died":
             desk.refresh()
         if out.status in ("died", "timeout"):
+            self.late.add(call.name)
             yield self._line(f"[tool] {name}: {tools.visible(out.text)}")
             why = tools.harmless(out.text, desk.words(state.runner))
             return self._file(state, record, out.status, "",
@@ -354,9 +439,7 @@ class ToolRound:
             f"{'an error, ' if out.status == 'error' else ''}{words:,} "
             f"word{'' if words == 1 else 's'} in {out.seconds:.1f}s")
         try:
-            given, note = self._given(
-                state, out.text, words, messages + tools.call_messages(
-                    call, len(self.calls), ""), offer)
+            given, note = self._given(state, out.text, words, messages, offer)
         except BaseException:
             self._file(state, record, "interrupted", out.text, "")
             raise
@@ -373,6 +456,68 @@ class ToolRound:
         return self._file(state, record, out.status, out.text,
                           given or "(the tool returned nothing)")
 
+    def _left(self, runner, messages, offer, begun=""):
+        """The tokens a prompt of these messages and tools leaves free, None
+        where the window is not known."""
+        budget = runner.input_budget()
+        return budget and budget - size(
+            runner, messages, self.desk.settings(runner, offer, begun).get(
+                TEMPLATE_KEY))
+
+    def _shorter(self):
+        """The oldest exchange makes room. Memory still has it."""
+        messages = self.prompts[0]
+        end = next((i for i in range(2, self.turn + 1)
+                    if messages[i]["role"] == "user"), 0)
+        for rows in self.prompts:
+            del rows[1:end]
+        self.turn -= max(0, end - 1)
+        return end
+
+    def _fits(self, runner, made):
+        """Whether the window has room for a call and for a short result.
+        Old exchanges make room only where that is enough."""
+        rows = self.prompts[0]
+        left = self._left(runner, rows[:1] + rows[self.turn:] + made, {})
+        if left is None or left < LEAST_ROOM:
+            return left is None
+        while (self._left(runner, rows + made, {}) < LEAST_ROOM
+               and self._shorter()):
+            pass
+        return True
+
+    def _free(self, runner, messages, offer, alone):
+        """The tokens that the prompts after a result leave to it. Before
+        every step the model names one tool, and so it does where the list
+        would take the room away. The question for that name shows this turn
+        alone."""
+        when = self.desk.asks(runner)
+        left = 0 if when == STEP else self._left(runner, messages, offer)
+        if when == STEP or (when == FIRST
+                            and left < runner.input_budget() // 4):
+            name = max(offer, key=lambda n: len(json.dumps(offer[n].spec)))
+            left = min(self._left(runner, messages, {name: offer[name]}),
+                       runner.input_budget(PICK_TOKENS)
+                       - self.desk.costs(runner)[0]
+                       - size(runner, alone, silent(runner)))
+        return left
+
+    def _room(self, runner, messages, offer, need):
+        """The tokens for a result that has `need` of them."""
+        if not runner.input_budget():
+            return None
+        alone = messages[:1] + messages[self.turn:]
+        self.full = (self._free(runner, alone, offer, alone)
+                     < ROOM_RESERVE + LEAST_ROOM)
+        # after the last call the tools stay out of the next prompt
+        last = self.full or len(self.calls) + 1 >= self.desk.limits.calls
+        need = ROOM_RESERVE + min(max(need, LEAST_ROOM), leaves(runner))
+        while True:
+            left = (self._left(runner, messages, {}) if last else
+                    self._free(runner, messages, offer, alone))
+            if left >= need or not self._shorter():
+                return left - ROOM_RESERVE
+
     def _given(self, state, text, words, messages, offer):
         """What of a result the prompt carries: all of it when it is short
         and fits, else the part that answers the question."""
@@ -382,15 +527,13 @@ class ToolRound:
         text = tools.harmless(text, desk.words(runner))
         limit = desk.limits.result_words
         room = limit * TOKENS_PER_WORD
-        budget = runner.input_budget()
-        if budget:
-            kwargs = desk.settings(runner, offer).get(TEMPLATE_KEY)
-            left = budget - ROOM_RESERVE - size(runner, messages, kwargs)
-            room, self.full = min(room, left), left < LEAST_ROOM
         have = state.count_tokens(text) or 0
+        left = self._room(runner, messages, offer, have)
+        if left is not None:
+            room = min(room, left)
         if words <= limit and have <= max(room, LEAST_ROOM):
             return text, ""
-        if self.full:
+        if left is not None and left < LEAST_ROOM:
             return NO_ROOM, ", no room for it"
         self.settle()
         laid = unfolded(text)
@@ -421,26 +564,104 @@ class ToolRound:
             print(f"[tool] recording this call failed: {exc}")
         return given
 
+    # ── is a tool needed at all ──────────────────────────────────────────
+    def _picked(self, state, messages, offer):
+        """The tool the model wants to use next, empty when it wants none,
+        and None when it thinks aloud in place of saying. Before the first
+        call it reads the message alone: with a talk that needed no tool in
+        front of it, a small model says none to everything, and with the
+        last call in front of it, it names that tool again or none. So a
+        message that goes on from a turn with a call is asked about twice.
+        After a call it reads the turn so far."""
+        system = messages[0]
+        if self.calls:
+            return self._choice(state.runner, [system] + messages[self.turn:],
+                                offer, tools.PICK_NEXT)
+        before = messages[:-1][-3:]
+        reply = before[-1]["content"] if len(messages) > 2 else ""
+        offered = tools.offered(self.question, reply)
+        asks = [(offered, tools.PICK if offered or is_question(self.question)
+                 else tools.PICK_TOLD)]
+        if before[0].get("tool_calls"):
+            done = before[0]["tool_calls"][0]["function"]
+            asks.append((tools.PICK_AFTER.format(
+                name=done["name"], arguments=tools.shown_arguments(
+                    done["arguments"], 200)), tools.PICK_ON))
+        held = [*state.trie.attached_sources, *state.full_attachments]
+        for front, text in asks:
+            front = tools.harmless(front, self.desk.words(state.runner))
+            name = self._choice(state.runner, [system, {
+                "role": "user", "content":
+                front + tools.brief(self.question)}], offer, text, held)
+            if name != "":
+                break
+        return name
+
+    def _choice(self, runner, ask, offer, text, held=()):
+        t0 = time.monotonic()
+        said = tools.harmless(tools.pick_question(offer, text, held),
+                              self.desk.words(runner))
+        ask[-1] = dict(ask[-1], content=f"{ask[-1]['content']}\n\n{said}")
+        reply = "".join(runner.stream_chat(
+            ask, max_new_tokens=PICK_TOKENS, do_sample=False,
+            **{TEMPLATE_KEY: silent(runner)}))
+        name = (None if "<think>" in reply and "</think>" not in reply
+                else tools.picked(reply, offer))
+        self.picks.append({
+            "reply": reply, "tool": name, "seconds":
+            round(time.monotonic() - t0, 3), "prompt_tokens":
+            getattr(runner, "last_prompt_tokens", None)})
+        return name
+
     # ── the turn ─────────────────────────────────────────────────────────
+    def _plain(self, runner, messages):
+        """The reply a session without tools gets, prompt and all."""
+        for piece in runner.stream_chat(messages):
+            self.kept += piece
+            yield piece
+
     def __call__(self, state, messages, memory_block=""):
         desk, runner, untouched = self.desk, state.runner, messages
+        desk.turn += 1
         form, every = desk.form(runner)[0], desk.offered(runner)
-        plain = desk.traced(messages)
-        budget = runner.input_budget()
-        if budget and len(plain) > len(untouched) and size(
-                runner, plain, desk.settings(runner, every).get(TEMPLATE_KEY)
-                ) > budget - ROOM_RESERVE:
-            plain = list(untouched)
+        ask, turns = desk.asks(runner), len(desk.seen)
+        told = plain = desk.traced(messages)
+        while len(plain) > len(untouched):
+            left = self._left(runner, plain, every if ask == NEVER else {})
+            if left is None or left >= leaves(runner):
+                break
+            # the calls of old turns make room for those of this one
+            turns -= 1
+            plain = desk.traced(untouched, turns)
         messages = [dict(plain[0], content=guided(plain[0]["content"]))
                     ] + plain[1:]
+        self.prompts, self.turn = (messages, plain), len(plain) - 1
         while True:
             more = (every and not self.stuck and not self.full
                     and len(self.calls) < desk.limits.calls)
-            offer = every if more else {}
+            offer, begun = (every if more else {}), ""
+            if (ask == FIRST and self.calls
+                    and (self._left(runner, messages, offer) or 0) < 0):
+                ask = STEP
+            if more and (ask == STEP or ask == FIRST and not self.calls):
+                name = self._picked(state, plain if self.calls else told,
+                                    every)
+                if name == "" and not self.calls:
+                    yield from self._plain(runner, list(untouched))
+                    return
+                if name:
+                    offer = {name: every[name]}
+                    begun = desk.opening(runner, name)
+                elif name == "":
+                    offer = {}
+            while ((self._left(runner, messages, offer, begun) or 0) < 0
+                   and self._shorter()):
+                pass
             raw, screen = yield from self._generate(runner, form, messages,
-                                                    offer)
-            said, calls = tools.read_calls(raw, form, every)
-            if self.generations[-1]["end"] == "length":
+                                                    offer, begun)
+            cut = self.generations[-1]["end"] == "length"
+            said, calls = tools.read_calls(raw, form, every, begun, cut)
+            if cut:
                 calls = tools.finished(calls, form)
             if not calls:
                 self.kept = raw
@@ -460,15 +681,39 @@ class ToolRound:
                             f"may make")
                     + ("" if said else ", so there is no answer"))
                 return
-            for call in calls:
-                if self.full or len(self.calls) >= desk.limits.calls:
+            for i, call in enumerate(calls):
+                raw = (call.raw if not call.error else
+                       first_tokens(runner, call.raw,
+                                    leaves(runner) or len(call.raw)))
+                made = tools.call_messages(
+                    replace(call, raw=raw), len(self.calls) + 1, "", said,
+                    form)
+                stop = self.full or len(self.calls) >= desk.limits.calls
+                if (i and not stop and call.error == tools.CUT
+                        and form == tools.LLAMA):
+                    # the model writes it again by itself
                     break
-                given = yield from self._run(state, call, every, messages)
-                made = tools.call_messages(call, len(self.calls), given, said,
-                                           form)
+                if self.calls and not stop:
+                    self.full = stop = not self._fits(runner, made)
+                if stop:
+                    rest = len(calls) - i
+                    yield self._line(
+                        f"[tool] {rest} more call{'s' * (rest > 1)} not run: "
+                        + ("the window is full" if self.full else
+                           f"a turn may make {desk.limits.calls}"))
+                    messages[-1]["content"] += LEFT_OUT.format(
+                        "The last call was" if rest == 1 else
+                        f"The last {rest} calls were")
+                    break
+                messages += made
+                plain += made
+                given = tools.harmless((yield from self._run(
+                    state, call, every, messages)), desk.words(runner))
+                made[-1]["content"], said = given, ""
                 if self.calls[-1]["status"] not in ("broken", "repeated"):
                     self.trace = (self.trace + [tools.call_messages(
                         call, len(self.calls), shortened(given))]
                         )[-SEEN_CALLS:]
-                messages, plain, said = messages + made, plain + made, ""
-                every = desk.offered(runner)
+                every = {name: tool for name, tool in every.items()
+                         if name not in self.late
+                         and desk.servers[tool.server].state == "ready"}

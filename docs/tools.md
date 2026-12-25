@@ -28,9 +28,10 @@ most existing files work as they are:
       "args": ["-y", "@modelcontextprotocol/server-filesystem", "/home/ada/notes"],
       "allow": ["read_text_file", "list_directory"]
     },
-    "salt": {
-      "command": "salt-mcp",
-      "args": ["--device", "cpu", "--read-only"]
+    "time": {
+      "command": "uvx",
+      "args": ["mcp-server-time"],
+      "allow": ["get_current_time"]
     }
   }
 }
@@ -53,9 +54,9 @@ A server is given only the basic variables of your shell, such as `HOME`
 and `PATH`. Name what else it needs under `env`, where `${API_KEY}`
 stands for the variable of that name.
 
-The tool list rides in every prompt, so offer only what you need.
-`"includeTools": [...]` names the tools a server may offer, and
-`"excludeTools": [...]` names the ones to leave out.
+A long tool list costs tokens and makes the choice harder, so offer only
+what you need. `"includeTools": [...]` names the tools a server may
+offer, and `"excludeTools": [...]` names the ones to leave out.
 
 `/mcp` lists the servers, their tools and the tokens they add to a turn.
 `/mcp off` answers without tools until `/mcp on`. A server that does not
@@ -64,6 +65,29 @@ Ctrl-C ends the wait earlier. When a first download takes longer, run the
 command of that server once in a shell. `/mcp restart NAME` then reads its
 entry from the file again and starts it anew. A server whose entry is gone
 stays off.
+
+## Who picks the tool
+
+A small model forgets its tools, above all after a talk that needed
+none. So before a turn saltChat asks it which of the tools could help,
+with your message alone in front of it. When it names one, that tool is
+put in front of it, the call is begun and the model fills in the
+arguments. It is asked again after every result. When it says none, it
+writes the reply. A turn that needs no tool has the prompt it would have
+without them, as long as the window is not nearly full.
+
+A short answer such as "yes, please" is shown with the question it
+answers. A message after a turn that used a tool is asked about once
+more with that call named, so "and the second one?" finds its tool.
+The files attached with `salt@` or `attach@` are named too, so that no
+tool opens them again.
+
+`--mcp-pick first` asks for the first call of a turn alone, and a Llama
+model gets that by default. With the tools in sight it goes on by itself
+and does better at tasks of several steps, for a longer prompt.
+`--mcp-pick off` leaves it all to the model, for one that calls its
+tools reliably. Then the whole tool list rides in every prompt. So it does
+with a model that reasons before every reply, which is never asked.
 
 ## The question before a tool runs
 
@@ -76,8 +100,10 @@ stays off.
 
 `y` runs this one call, `a` runs this tool without a question until the
 conversation ends, and `n` or Enter alone runs nothing and tells the
-model so. What you typed while the model was still writing answers no
-question. It stands on the next prompt again.
+model so. After an `a` too, a call that repeats one of the last turns word
+for word is put to you again. A tool on an `allow` list never is. What you
+typed while the model was still writing answers no question. It stands on
+the next prompt again.
 
 The third line appears when a server describes its tool as one that only
 reads or as one that can delete. It is the word of that server, and nobody
@@ -131,8 +157,9 @@ back in later turns.
 
 One turn makes at most six calls (`--mcp-max-calls`), fewer when they fill
 the window of the model, and a tool that has not answered after 60 seconds
-is given up on (`--mcp-timeout`). A call too long for one reply
-(`--max-new-tokens`) is not run, not even in part.
+is given up on (`--mcp-timeout`). Calls beyond that are not run, and the
+screen and the model are told how many. A call too long for one reply
+(`--max-new-tokens`) is not run either, not even in part.
 
 Ctrl-C ends the turn. It asks the server to stop the tool, and so does the
 time limit, after which the model answers without that tool. Many tools
@@ -153,3 +180,37 @@ was trained on. saltChat reads the calls of the Qwen, Llama 3.1 and
 Mistral families. A model whose template has no place for tools, or
 whose calls are written in another form, is told apart at the start and
 answers without them.
+
+How well it goes is a matter of size. Of 48 small tasks over three small
+servers and the two memory tools below, ten of which need no tool, Qwen3
+4B did 18 without tools and 46 with them. Llama 3.1 8B went from 16 to 34,
+and it asks for a tool on some ordinary questions too. Ministral 8B
+(2410), with the three servers alone, went from 15 to 37. Qwen3 0.6B went
+from 13 to 17, which is too little to be of use.
+
+Three or four small servers with a few tools each work best. With more
+tools a small model reaches for one when nobody asked.
+
+## Other conversations
+
+saltChat remembers the conversation you are in. Two tools of
+[SALT's own server](mcp.md) let the model look into the others:
+
+```json
+"memory": {
+  "command": "salt-mcp",
+  "args": ["--tools", "memory", "--device", "cpu"],
+  "includeTools": ["salt_recall", "salt_remember"],
+  "allow": ["salt_recall"]
+}
+```
+
+"What did we decide about the offsite?" is then looked up in every
+conversation kept on this machine, and "Remember that Jonas has the spare
+key" is known in the next one. `salt_remember` asks first, because it
+writes: a text the model has read could leave a line in every later chat.
+`--device cpu` leaves the card to the chat model.
+
+The model does not look every time. Of 24 questions about earlier
+conversations Qwen3 4B answered 14 and Llama 3.1 8B 16, and neither one
+any without the two tools.

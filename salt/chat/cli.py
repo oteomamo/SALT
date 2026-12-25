@@ -3126,7 +3126,7 @@ def prompt_fixed_tokens(state):
         state._fixed_tokens_cache = (key, n)
     fixed = state._fixed_tokens_cache[1]
     if getattr(state, "tools", None) is not None:
-        fixed += state.tools.cost(state.runner)
+        fixed += state.tools.reserve(state.runner, state.tail)
     if not state.tail:
         return fixed
     tail_n = state.count_tokens("\n".join(m["content"] for m in state.tail))
@@ -3234,6 +3234,8 @@ def warn_prompt_budget(state):
     fixed = prompt_fixed_tokens(state)
     if fixed is None:
         return
+    if getattr(state, "tools", None) is not None:
+        fixed -= state.tools.spare(state.runner, state.tail)
     cap_words = memory_word_cap(state)
     if cap_words is not None:
         mem_tokens = int(cap_words * state.tokens_per_word)
@@ -4340,7 +4342,8 @@ def open_tools(state, specs, args, scripted=False):
                                  args.mcp_timeout),
         may_run=lambda tool, arguments: ask_to_run(state, tool, arguments),
         scripted=scripted or not (sys.stdin.isatty()
-                                  and sys.stdout.isatty()))
+                                  and sys.stdout.isatty()),
+        ask=args.mcp_pick)
     print(f"Starting {len(specs)} MCP server"
           f"{'' if len(specs) == 1 else 's'} ...")
     servers.start(slow=say_slow)
@@ -4380,11 +4383,15 @@ def tool_notice(state):
         print("note: there is nobody to ask here, so only tools an allow "
               "list names are offered, and none is.")
     else:
-        cost, room = desk.cost(state.runner), state.runner.input_budget()
+        ask, listed = desk.costs(state.runner)
+        cost, room = max(ask, listed), state.runner.input_budget()
         if room and cost > room / 4:
-            print(f"note: the tool list takes ~{cost:,} of the {room:,} "
-                  f"tokens a prompt of {state.runner.alias} may have, on "
-                  f"every turn. Fewer servers leave more room.")
+            what = "the tool list" if listed else "naming the tools"
+            when = ("once a tool was called" if ask and listed
+                    else "on every turn")
+            print(f"note: {what} takes ~{cost:,} of the {room:,} tokens a "
+                  f"prompt of {state.runner.alias} may have, {when}. Fewer "
+                  f"servers leave more room.")
 
 
 MCP_USAGE = "Usage: /mcp [on | off | restart NAME]"
@@ -4429,10 +4436,15 @@ def mcp_command(state, rest):
     print_table(("server", "state", "tools (* runs without a question)"),
                 rows)
     if state.runner is not None:
-        offer = desk.offered(state.runner)
-        cost = desk.cost(state.runner)
-        print(f"  {len(offer)} offered to {state.runner.alias}, ~{cost} "
-              f"tokens of every prompt" + ("" if desk.on else " (off)"))
+        ask, listed = desk.costs(state.runner)
+        said = f"{len(desk.offered(state.runner))} offered to " \
+               f"{state.runner.alias}"
+        if ask:
+            said += f", ~{ask:,} tokens to ask which one a turn needs"
+        if listed:
+            said += f", ~{listed:,} " + ("more once one was called" if ask
+                                         else "tokens on every turn")
+        print(f"  {said}" + ("" if desk.on else " (off)"))
     tool_notice(state)
     calls = {k: v for k, v in desk.stats.items() if k != "seconds"}
     if calls:
@@ -5691,6 +5703,19 @@ def build_parser():
                         "and one named under allow without a question. A "
                         "scripted run offers the allowed ones alone "
                         "(default: no servers and no tools)")
+    p.add_argument("--mcp-pick", choices=("auto", "step", "first", "off"),
+                   default="auto",
+                   help="who sees to it that a tool is used. A small model "
+                        "forgets its tools, above all after a talk that "
+                        "needed none. step: it is asked before a turn, with "
+                        "the message alone in front of it, which tool could "
+                        "help, and again after every result. The call is "
+                        "begun for it, and when it says none the turn is "
+                        "answered without tools in sight. first: only the "
+                        "first call of a turn is asked for. auto: first for "
+                        "a Llama model and step for the others. off: the "
+                        "model calls tools by itself, for one that does so "
+                        "reliably (default: %(default)s)")
     p.add_argument("--mcp-result-words", type=int, default=1500, metavar="N",
                    help="the most words of one tool result a prompt carries: "
                         "a longer one goes through SALT with the question "

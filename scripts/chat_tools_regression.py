@@ -28,8 +28,9 @@ Groups:
      runs on a yes, an always or the allow list and on nothing else, the
      same call runs once and is the last, the limit ends the turn, a turn
      the model wants no tool for is the plain turn, a scripted run offers
-     the allowed tools alone, a long result arrives as an excerpt, and a
-     result that is remembered takes the place of the one before it.
+     the allowed tools alone, a long result arrives as an excerpt, no
+     prompt outgrows the window, and a result that is remembered takes the
+     place of the one before it.
   I. WITHOUT --mcp - nothing of this is imported and a prompt is the same
      bytes, whether the session has no servers or its tools are off.
   J. THE QUESTION - at a terminal it shows every argument and what the
@@ -116,6 +117,9 @@ MISTRAL_T = HERMES_T.replace(
     "{{ c.function.arguments | tojson }}, \"id\": \"{{ c.id }}\"}]")
 OPENS = "<|im_start|>assistant\n{% endif %}"
 ALWAYS_T = HERMES_T.replace(OPENS, "<|im_start|>assistant\n<think>\n{% endif %}")
+THINK_T = HERMES_T.replace(OPENS, (
+    "<|im_start|>assistant\n<think>\n{% if enable_thinking is defined and not "
+    "enable_thinking %}\n</think>\n\n{% endif %}{% endif %}"))
 OTHER_T = HERMES_T.replace(
     "<tool_call>\n{\"name\": \"{{ c.function.name }}\", \"arguments\": "
     "{{ c.function.arguments | tojson }}}\n</tool_call>",
@@ -154,6 +158,10 @@ def check_forms(tok):
     for template, form in ((HERMES_T, T.HERMES), (XML_T, T.XML),
                            (LLAMA_T, T.LLAMA), (MISTRAL_T, T.MISTRAL)):
         assert T.form_of(with_template(tok, template)) == (form, None), form
+        opens = T.opening_of(with_template(tok, template), form)
+        whole = next(reply for f, reply, _ in GOOD if f == form)
+        assert whole.startswith(opens.replace(T.PROBE, "look_up")), opens
+        assert opens.endswith(("\n", ":"))
     assert "skip_special_tokens" not in GEN_KEYS, "a model's entry sets it"
     form, why = T.form_of(with_template(tok, PLAIN_T))
     assert form is None and "no place for tools" in why
@@ -254,6 +262,26 @@ def check_reading():
             T.read_calls(two, T.HERMES, TOOLS)[1]] == ["salt", "pepper"]
     two = GOOD[4][1] + "; " + GOOD[4][1].replace("salt", "pepper")
     assert len(T.read_calls(two, T.LLAMA, TOOLS)[1]) == 2
+    for more in ("}", "\n```", " I will look.", '; {"name": "look_up", "par',
+                 '{"name": "Ada", "city": "London"}'):
+        assert T.read_calls(GOOD[4][1] + more, T.LLAMA, TOOLS)[1] == []
+        said, calls = T.read_calls(GOOD[4][1] + more, T.LLAMA, TOOLS, "{")
+        assert said == "" and [c.arguments for c in calls] == [CALL], more
+    for begun in ("", "{"):
+        calls = T.finished(T.read_calls(
+            GOOD[4][1] + '; {"name": "look_up", "par', T.LLAMA, TOOLS, begun,
+            True)[1], T.LLAMA)
+        assert [c.error for c in calls] == ["", T.CUT], calls
+    for form, reply, said in GOOD[:4]:
+        bare = reply.split("</think>")[-1].replace("<tool_call>", "")
+        got, calls = T.read_calls(bare.removesuffix("</tool_call>")
+                                  + "</tool_call>\n", form, TOOLS)
+        assert got == said and [c.arguments for c in calls] == [CALL], bare
+    assert [c.arguments for c in T.read_calls(
+        GOOD[7][1] + " I will look.", T.MISTRAL, TOOLS)[1]] == [CALL]
+    assert [bool(c.error) for c in T.read_calls(
+        GOOD[7][1] + '[TOOL_CALLS]look_up[ARGS]{"word": "pep', T.MISTRAL,
+        TOOLS)[1]] == [False, True]
     for form, reply, why in BROKEN:
         _, calls = T.read_calls(reply, form, TOOLS)
         assert len(calls) == 1 and why in calls[0].error, (reply, calls)
@@ -634,17 +662,19 @@ def check_turn(tmp, tok, mdl):
 
     def turn(replies, answers=(), lines=("What does salt mean?",),
              scripted=False, limits=None, template=HERMES_T, servers=servers,
-             **options):
+             window=8192, **options):
         nonlocal made
         made += 1
         state = make_state(tmp, tok, mdl, replies, f"tools-{made}", template)
+        state.runner.max_input_len = window
         asked, answers = [], list(answers)
 
         def ask(tool, arguments):
             asked.append((tool.tool, arguments))
             return answers.pop(0)
 
-        state.tools = toolturn.ToolDesk(servers, limits, ask, scripted)
+        state.tools = toolturn.ToolDesk(servers, limits, ask, scripted,
+                                        toolturn.NEVER)
         for name, value in options.items():
             setattr(state.tools, name, value)
         out = io.StringIO()
@@ -695,8 +725,8 @@ def check_turn(tmp, tok, mdl):
     assert "<tool_call>" not in seen and "It is thing number 2." in seen
 
     state, asked, rows, _ = turn(
-        [ask_for("salt"), "No.", ask_for("salt"), "Yes."], ["no", "always"],
-        ("One?", "Two?"))
+        [ask_for("salt"), "No.", ask_for("salt"), "Yes."],
+        ["no", "always", "no"], ("One?", "Two?"))
     assert [r["status"] for r in rows] == ["refused", "ok"]
     assert T.REFUSED in state.runner.prompts[1]
     assert ("stub", "look_up") in state.tools.always
@@ -704,6 +734,19 @@ def check_turn(tmp, tok, mdl):
     with redirect_stdout(io.StringIO()):
         cli.answer_line(state, "Three?")
     assert len(asked) == 2, "an always asked again"
+    state.runner.replies = [ask_for("pepper"), "Four."]
+    out = io.StringIO()
+    with redirect_stdout(out):
+        cli.answer_line(state, "Thank you.")
+    assert len(asked) == 3, "the call of a turn before ran without a question"
+    assert "the same call as in a turn before" in out.getvalue()
+    for ending in ([KeyboardInterrupt()], [""],
+                   [ask_for("b"), ask_for("c"), "One."]):
+        _, asked, _, seen = turn(
+            [ask_for("a"), *ending, ask_for("a"), "Two."], ["always", "no"],
+            ("One?", "Two?"))
+        assert [a["word"] for _, a in asked] == ["a", "a"], (ending, asked)
+        assert "the same call as in a turn before" in seen
 
     state, asked, rows, _ = turn(
         [ask_for("salt"), ask_for("salt"), "Done."], ["once"])
@@ -721,6 +764,14 @@ def check_turn(tmp, tok, mdl):
     heads = [p.split("<|im_end|>")[0] for p in state.runner.prompts]
     assert ['"look_up"' in h for h in heads] == [True, True, False]
     assert state.tail[-1]["content"] == "It is long."
+    # of a long one the next prompts hold a part, and the question stays
+    half = ask_for("salt and pepper " * 900).split("\", \"limit")[0]
+    for reply in ((half, "length"), half + "</tool_call>"):
+        state, _, _, _ = turn([reply, reply, "Too long."], window=4096)
+        used = [len(tok(p, add_special_tokens=False).input_ids)
+                for p in state.runner.prompts]
+        assert max(used) < 2048 and used[2] > 1024, used
+        assert "What does salt mean?" in state.runner.prompts[2]
 
     limits = toolturn.Limits(calls=2)
     state, _, rows, seen = turn(
@@ -732,6 +783,61 @@ def check_turn(tmp, tok, mdl):
     assert [r["status"] for r in small] == ["ok"] * 2, "a small limit ends it"
     assert '"look_up"' not in state.runner.prompts[2].split("<|im_end|>")[0]
     assert state.tail[-1]["content"] == cli.NO_REPLY
+    for n, lost in ((3, "The last call was"), (5, "The last 3 calls were")):
+        state, _, rows, seen = turn(
+            ["".join(map(ask_for, "abcde"[:n])), "Done."], ["once"] * 2,
+            limits=limits)
+        assert len(rows) == 2 and f"[tool] {n - 2} more call" in seen, seen
+        assert "not run: a turn may make 2" in seen
+        assert f"({lost} not run" in state.runner.prompts[1]
+    # a reply that was cut off in the last of its calls
+    opens = '{"name": "look_up", "parameters": '
+    calls = [opens + json.dumps({"word": w}) + "}" for w in "abc"]
+    both = "; ".join(calls[:2] + [calls[2][:-3]])
+    for ask, pick in ((toolturn.NEVER, []), (toolturn.FIRST, ["look_up"])):
+        for n, more in ((2, []), (6, [calls[2]])):
+            state, _, rows, seen = turn(
+                pick + [(both[len(opens) * len(pick):], "length"), *more,
+                        "Done."], ["once"] * 3, template=LLAMA_T, ask=ask,
+                limits=toolturn.Limits(calls=n))
+            assert [r["status"] for r in rows] == ["ok"] * (2 + len(more))
+            assert ("[tool] 1 more call not run: a turn may make 2"
+                    in seen) == (n == 2), seen
+            assert state.tail[-1]["content"] == "Done."
+    # a server that ends or hangs in the first of two calls of a reply
+    for first, then, status in (
+            (call_of("end"), ask_for("a"), "died"),
+            (call_of("wait", seconds=9), call_of("wait", seconds=8),
+             "timeout")):
+        failing = Servers([stub(allow=["end", "wait"])], tmp / f"mcp_{status}")
+        failing.start()
+        state, asked, rows, seen = turn(
+            [first + then, "Sorry."], servers=failing,
+            limits=toolturn.Limits(seconds=1))
+        failing.close()
+        assert [r["status"] for r in rows] == [status, "broken"] and not asked
+        assert seen.count("gave no answer before") == 1, seen
+        assert "gave no answer before" in state.runner.prompts[1]
+        assert '"wait"' not in state.runner.prompts[1].split("<|im_end|>")[0]
+        assert state.tail[-1]["content"] == "Sorry."
+    # its tool has the name of another server's, which is asked all the same
+    twins = Servers([stub(allow=["end"]), stub("twin", allow=["look_up"])],
+                    tmp / "mcp_twins")
+    twins.start()
+    _, _, rows, seen = turn([call_of("stub_end") + call_of(
+        "twin_look_up", word="a"), "Sorry."], servers=twins)
+    twins.close()
+    assert [r["status"] for r in rows] == ["died", "ok"], seen
+    # two turns with the same words keep a call each
+    for later in ([ask_for("b")], []):
+        state, _, _, _ = turn(
+            [ask_for("a"), "Done.", *later, "Done.", "Bye."], ["once"] * 2,
+            ("The next one.", "The next one.", "Thank you."))
+        told = state.runner.prompts[-1].split(
+            "<|im_start|>user\nThe next one.")
+        assert ['"word": "a"' in t for t in told] == [False, True, False]
+        assert ['"word": "b"' in t for t in told] == [
+            False, False, bool(later)]
 
     state, _, rows, seen = turn(
         [ask_for("a"), f"So:\n{ask_for('b')}\nIt is thing number 2."],
@@ -774,6 +880,245 @@ def check_turn(tmp, tok, mdl):
     state, asked, rows, _ = turn(["Hello."], scripted=True)
     assert '"read_text"' in state.runner.prompts[0]
     assert '"look_up"' not in state.runner.prompts[0]
+
+    begun = ask_for("a").split("arguments\":")[0] + "arguments\":"
+    rest = ask_for("a")[len(begun):]
+    for ask, reply, given, called in (
+            (toolturn.FIRST, "none", ["Hi."], 0),
+            (toolturn.FIRST, "look_up", [rest, "Hi."], 1),
+            (toolturn.FIRST, "Hmm.", ["Hi."], 0),
+            (toolturn.STEP, "look_up", [rest, "none", "Hi."], 1),
+            (toolturn.STEP, "look_up", [rest, "look_up", rest.replace(
+                '"a"', '"b"'), "none", "Hi."], 2)):
+        state, _, rows, seen = turn([reply] + given, ["once"] * 2, (
+            "What does a mean?",), ask=ask)
+        picked, first = state.runner.prompts[:2]
+        assert "- look_up: Look up a word" in picked
+        assert len(rows) == called and not state.runner.replies
+        assert ('"look_up"' in first) == (reply == "look_up")
+        assert '"read_text"' not in first
+        assert first.endswith(begun if reply == "look_up" else "assistant\n")
+        assert "arguments" not in seen
+        assert state.tail[-1]["content"] == "Hi."
+        last = state.runner.prompts[-1].split("<|im_end|>")[0]
+        assert ('"look_up"' in last) == (ask == toolturn.FIRST and called)
+
+    crowd = T.named([("stub", "look_up", "Look up a word.",
+                      TOOLS["look_up"].whole, False)] + [
+        ("stub", f"tool_{i}", "It does one more of many things.", {
+            "type": "object", "properties": {f"value_{j}": {
+                "type": "string", "description": "One more value of it."}
+                for j in range(6)}}, False) for i in range(40)])
+    for ask in (toolturn.STEP, toolturn.FIRST):
+        state, _, rows, seen = turn(
+            ["look_up", rest, "none", "It is thing number 2."], ["once"], (
+                "What does a mean?",), ask=ask, listed=crowd, window=2600)
+        used = [len(tok(p, add_special_tokens=False).input_ids)
+                for p in state.runner.prompts]
+        assert max(used) <= 2600, (ask, used)
+        assert rows[0]["given"] == rows[0]["words"] == 5, seen
+        assert not state.runner.replies, "it went on without being asked"
+    story = "Here is a story: " + "the boat sails on " * 300
+    state, _, _, _ = turn(
+        ["none", "Hi.", "look_up", rest, "none", "It is thing number 2."],
+        ["once"], (story, "What does a mean?"), ask=toolturn.STEP,
+        listed=crowd, window=2900)
+    assert state.tail[-1]["content"] == "It is thing number 2.", "taken as full"
+    hall = tmp / "hall.txt"
+    hall.write_text("\n".join(f"The warehouse in hall {i} keeps crates."
+                              for i in range(400)))
+    state, _, rows, _ = turn(
+        ["read_text", json.dumps({"path": str(hall)}) + "}\n</tool_call>",
+         "none", "Crates."], lines=("What does the warehouse keep?",),
+        ask=toolturn.STEP, window=3200, listed={
+            **crowd, **{f"more_{n}": t for n, t in crowd.items()},
+            "read_text": toolturn.ToolDesk(servers).listed["read_text"]})
+    used = [len(tok(p, add_special_tokens=False).input_ids)
+            for p in state.runner.prompts]
+    assert max(used) <= 3200 and rows[0]["given"] > 200, (used, rows[0])
+    # what the model writes into its calls fills the window too. It stays
+    # whole, and the oldest exchanges make room for it
+    long = [ask_for(f"{i} " + "salt and pepper " * 200) for i in range(5)]
+    for ask, picks, replies in ((toolturn.NEVER, [], long), (
+            toolturn.STEP, ["none"], [part for call in long for part in (
+                "look_up", call[len(begun):])] + ["none"])):
+        for window, n in ((2600, 1 + (ask == toolturn.NEVER)), (9000, 5)):
+            state, _, rows, seen = turn(
+                (picks + ["The sea is wide. " * 200]) * 2 + replies + ["Hi."],
+                ["once"] * 5, ("Is it wide?", "How wide?", "What is salt?"),
+                ask=ask, window=window)
+            used = [len(tok(p, add_special_tokens=False).input_ids)
+                    for p in state.runner.prompts]
+            last = state.runner.prompts[-1]
+            assert max(used) <= window and len(rows) == n, (ask, used)
+            assert all(c.split("\n")[1] in last for c in long[:n]), ask
+            assert "Is it wide?" not in last and "What is salt?" in last
+            assert ("How wide?" in last) == (window > 2600), (ask, window)
+            assert ("1 more call not run: the window is full" in seen) == (
+                n == 1), seen
+            assert T.GUIDE in last.split("<|im_start|>user")[0]
+    state, _, _, _ = turn(
+        ["none", "The sea is wide. " * 200] * 2 + ["look_up", rest, "none",
+                                                   "It is thing number 2."],
+        ["once"], ("Is it wide?", "How wide?", "What is salt?"),
+        ask=toolturn.STEP, window=2600)
+    again = state.runner.prompts[-2]
+    assert "a means thing number 2" in again and "The sea" not in again
+    # and not for a question that shows this turn alone
+    for line, window in (("How wide?", 1630), ("Is it wide?", 1860)):
+        state, _, _, _ = turn(
+            ["", "The sea is wide. " * 40] * 2 + [
+                "look_up", ask_for("a"), "", "It is thing number 2."],
+            ["once"], ("Is it wide?", "How wide?", "What is salt?"),
+            ask=toolturn.STEP, window=window)
+        assert line in state.runner.prompts[-1], "old exchanges gone"
+    # but not for a call that is not run
+    for limits, n in ((toolturn.Limits(calls=1), 400), (None, 900)):
+        state, _, rows, seen = turn(
+            ["The sea is wide. " * 200] * 2 + [
+                ask_for("a") + ask_for("salt and pepper " * n), "Hi."],
+            ["once"], ("Is it wide?", "How wide?", "What is salt?"),
+            limits=limits, window=2900)
+        assert len(rows) == 1 and "1 more call not run" in seen, seen
+        assert "How wide?" in state.runner.prompts[-1], limits
+    # nor where the tools have to go in any case
+    for window, limits in ((1600, None), (1800, toolturn.Limits(calls=1))):
+        state, _, _, _ = turn(
+            ["The sea is wide. " * 20] * 2 + [ask_for("a"), "Hi."], ["once"],
+            ("Is it wide?", "How wide?", "What is salt?"), limits=limits,
+            window=window)
+        *_, first, last = state.runner.prompts
+        assert ['"look_up", "desc' in p for p in (first, last)] == [
+            True, False]
+        assert "Is it wide?" in last, "old exchanges gone for nothing"
+    # the oldest exchange also goes when a result needs its room
+    lots = tmp / "lots.txt"
+    lots.write_text("The boat is blue.\n" * 60)
+    asks = [f"Is it wide {i}?" for i in range(4)]
+    state, _, rows, _ = turn(
+        ["The sea is wide. " * 60] * 4 + [read_file(lots), "Blue."],
+        lines=(*asks, "What colour is the boat?"), window=2850)
+    shown = [q in state.runner.prompts[-1] for q in asks]
+    assert rows[0]["given"] == rows[0]["words"] == 240, rows[0]["given"]
+    assert shown == [False, False, True, True], shown
+    state, _, _, _ = turn([ask_for("a"), "Hi."], ["once"])
+    tight = 100 + len(tok(state.runner.prompts[1],
+                          add_special_tokens=False).input_ids)
+    state, _, rows, _ = turn([ask_for("a") + ask_for("b"), "Hi."], ["once"],
+                             window=tight)
+    assert [r["given"] for r in rows] == [5], "a call more than there is room"
+    assert '"look_up"' not in state.runner.prompts[1].split("<|im_end|>")[0]
+    # the last result has the room of the tools, and a short one is always read
+    lamps, boat = tmp / "lamps.txt", tmp / "boat.txt"
+    lamps.write_text("The lamp is blue.\n" * 50)
+    boat.write_text("The boat is blue.")
+    for path, given in ((lamps, 200), ("/." * 400 + str(boat), 4)):
+        _, _, [row], _ = turn([read_file(path), "Hi."], window=tight)
+        assert row["given"] == row["words"] == given, row
+    _, _, [row], _ = turn([read_file(hall), "Hi."], window=tight)
+    assert 100 < row["given"] < 400 < row["words"], row["given"]
+    state, _, _, _ = turn([ask_for("salt and pepper " * 300), "Hi."],
+                          ["once"], window=tight)
+    assert toolturn.NO_ROOM in state.runner.prompts[1]
+    # an old call is shown whole or not at all, the oldest going first
+    old = ask_for("salt and pepper " * 200)
+    for window, shown in ((8192, True), (2000, False)):
+        state, _, _, _ = turn(
+            [old, "Hi.", ask_for("\u0436" * 900), "Ho.", "Bye."],
+            ["once"] * 2, ("One?", "Two?", "Three?"), window=window)
+        last = state.runner.prompts[-1]
+        assert (old.split("\n")[1] in last) == shown and "One?" in last, window
+        assert last.count("\u0436") == 900 + 320, "a call and what it began"
+    # the question which tool comes next names the last call all the same
+    state, _, _, _ = turn(["look_up", old[len(begun):], "Hi.", "none",
+                           "look_up", rest, "none", "Ho."], ["once"] * 2,
+                          ("What is a?", "And b?"), ask=toolturn.STEP,
+                          window=1550)
+    asked, call = state.runner.prompts[4:6]
+    assert "you used look_up with" in asked and "pepper" not in call
+    assert "What is a?" in call and state.tail[-1]["content"] == "Ho."
+    # and memory leaves room for them, and for a call and its result
+    desk, state.tools = state.tools, None
+    alone, room = cli.prompt_fixed_tokens(state), []
+    state.tools, desk.ask = desk, toolturn.STEP
+    for desk.seen, state.runner.max_input_len in (
+            (desk.seen, 1400), (desk.seen[-1:], 1400), ([], 1400),
+            ([], 100000)):
+        room.append(cli.prompt_fixed_tokens(state) - alone)
+    assert room[0] == 350 and 175 < room[1] < 350, room
+    assert room[2:] == [175, 1024], room
+
+    # what is kept free for a call is no reason to say that a prompt is cut
+    warned = {}
+    for state.tools in (desk, None):
+        for state.runner.max_input_len in range(alone - 20, alone + 170, 10):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                cli.warn_prompt_budget(state)
+            warned.setdefault(state.tools, []).append(bool(out.getvalue()))
+    assert warned[desk] == warned[None], warned
+    assert warned[desk][0] and not warned[desk][-1], warned
+    desk = toolturn.ToolDesk(servers)
+    runner, costs = _FakeRunner(with_template(tok, HERMES_T), []), {}
+    for desk.ask in (toolturn.STEP, toolturn.FIRST, toolturn.NEVER):
+        costs[desk.ask] = desk.costs(runner)
+    asking, listed = costs[toolturn.FIRST]
+    assert costs == {toolturn.STEP: (asking, 0), toolturn.NEVER: (0, listed),
+                     toolturn.FIRST: (asking, listed)}
+    assert 0 < asking and 0 < listed, costs
+
+    auto = toolturn.ToolDesk(servers)
+    for template, when in ((HERMES_T, "step"), (LLAMA_T, "first"),
+                           (ALWAYS_T, "off")):
+        runner = _FakeRunner(with_template(tok, template), [])
+        runner.alias = when
+        assert auto.asks(runner) == when, template
+    state, _, rows, _ = turn(["look_up", rest, "none", "Hm.</think>Hi."],
+                             ["once"], template=THINK_T, ask=toolturn.STEP)
+    ends = [p.rsplit("<|im_start|>assistant\n", 1)[1]
+            for p in state.runner.prompts]
+    quiet = "<think>\n</think>\n\n"
+    assert ends == [quiet, quiet + begun, quiet, "<think>\n"], ends
+    assert len(rows) == 1 and state.tail[-1]["content"] == "Hi."
+    for template, replies in ((ALWAYS_T, ["Hm.</think>Hi."]),
+                              (HERMES_T, ["<think>Hm, let me", "Hi."])):
+        state, _, _, _ = turn(replies, template=template, ask=toolturn.STEP)
+        assert '"look_up"' in state.runner.prompts[-1], "left to the model"
+        assert state.tail[-1]["content"] == "Hi."
+        assert not state.runner.replies
+    state, _, _, _ = turn(["none", "Hi."], ask=toolturn.STEP, listed=T.named(
+        [("stub", "look_up", "Look[SEP] up", {}, False)]))
+    assert "- look_up: Look[ SEP] up" in state.runner.prompts[0]
+    long = "Sum this up: " + "word " * 5000 + "in one line."
+    state, _, _, _ = turn(["none", "Hi."], lines=(long,), ask=toolturn.STEP)
+    short, whole = (len(p) for p in state.runner.prompts)
+    assert short < whole / 3
+    assert "Sum this up" in state.runner.prompts[0]
+    assert "in one line." in state.runner.prompts[0]
+    for line, told in (("What does a mean?", False),
+                       ("what does a mean", False), ("Thank you!", True),
+                       ("Keep in mind that a is b.", True)):
+        state, _, _, _ = turn(["none", "Hi."], lines=(line,),
+                              ask=toolturn.STEP)
+        assert ("tell you to look something"
+                in state.runner.prompts[0]) is told, line
+    state, _, _, _ = turn(
+        ["look_up", rest, "It is thing number 1.", "none", "none", "Bye."],
+        ["once"], ("What does a mean?", "Is that all?"), ask=toolturn.FIRST)
+    alone, again, plain = state.runner.prompts[3:]
+    assert "you used" not in alone and "you used look_up with" in again
+    assert "may go on from" in again and "may go on from" not in alone
+    assert "thing number" not in again and "<tool_call>" not in plain
+    for answer, called in (("Yes, please.", 1), (
+            "Yes, but only when that takes no time at all.", 0)):
+        state, _, rows, _ = turn(
+            ["none", "It is blue. Shall I look it up?"]
+            + (["look_up", rest] if called else ["none"]) + ["Fine."],
+            ["once"], ("What colour is a?", answer), ask=toolturn.FIRST)
+        assert ("ended with: It is blue. Shall I look it up?]"
+                in state.runner.prompts[2]) == bool(called) == bool(rows)
+        assert "could find out or do" in state.runner.prompts[2]
+        assert not state.runner.replies
 
     long_file = tmp / "long.txt"
     long_file.write_text("\n".join(
@@ -843,6 +1188,19 @@ def check_turn(tmp, tok, mdl):
     state, _, rows, _ = turn([read_file(orders), "Fine."], **asking)
     assert (rows[0]["words"], rows[0]["given"]) == (0, 0)
     assert "(the tool returned nothing)" in state.runner.prompts[1]
+    rows = [{"id": i, "city": "Oslo", "total": 3 * i} for i in range(300)]
+    for n, window in ((300, 2400), (5, 8192)):
+        orders.write_text(json.dumps({"result": {"orders": rows[:n]}},
+                                     separators=(",", ":")))
+        _, _, [row], _ = turn([read_file(orders), "Fine."], window=window,
+                              lines=asking["lines"])
+        given = row["given_text"].split("\n")[n > 5:]
+        if n > 5:
+            assert len(given) > 10 and all(
+                ln.startswith('{"result"') and ln.endswith("}}}")
+                for ln in given), "a record is cut"
+        else:
+            assert row["given"] == row["words"] > 20, row
 
     keeper = Servers([stub(allow=["read_text"], remember=("read_text",))],
                      tmp / "mcp3")
@@ -852,6 +1210,13 @@ def check_turn(tmp, tok, mdl):
         lines=("What is the launch code of the lighthouse?",
                "What does the kitchen on floor 7 serve at noon?"),
         limits=toolturn.Limits(result_words=60), servers=keeper)
+    path = f' {{"path": "{long_file}"}}}}\n</tool_call>'
+    picking, _, rows, _ = turn(
+        ["read_text", path, "none", "It is 7731.", "none", "none",
+         "Lentils."], lines=("What is the launch code of the lighthouse?",
+                             "What does the kitchen serve?"),
+        limits=toolturn.Limits(result_words=60), servers=keeper,
+        ask=toolturn.STEP)
     same = "The plants need water on Monday.\nThe keys hang in the hall.\n"
     notes = [tmp / "a-folder-with-quite-a-long-name" / town /
              "another-folder-with-quite-a-long-name" / "notes.txt"
@@ -910,6 +1275,19 @@ def check_turn(tmp, tok, mdl):
     assert both.trie.name_file("notes.txt", str(notes[1]), notes[1].read_text(
         )) == "notes.txt", "a file took the name of a tool's result"
     keeper.close()
+    assert len(rows) == 1 and not picking.runner.replies
+    told = T.source_name("read_text", {"path": str(long_file)})
+    assert [f"already holds {told}. No tool" in p
+            for p in picking.runner.prompts] == [False] * 4 + [True] * 2 + [
+                False]
+    picking.full_attachments["plan.txt"] = "The plan."
+    picking.runner.replies = ["none", "It is a plan."]
+    with redirect_stdout(io.StringIO()):
+        cli.answer_line(picking, "What is the plan?")
+    assert "plan.txt. No tool is needed" in picking.runner.prompts[-2]
+    assert "keeps in other files" in picking.runner.prompts[-2]
+    many = T.pick_question({}, held=[f"{i}\n.txt" for i in range(11)])
+    assert "holds 3 .txt, " in many and "10 .txt and 3 other files" in many
     assert "kept in memory like an attached file" in seen
     assert [x.startswith("read_text ") for x in
             state.trie.attached_sources] == [True]
@@ -1065,7 +1443,7 @@ def check_command(tmp, turn):
                           servers=servers)
     table = said()
     assert all(w in table for w in ("look_up*", "fail*", "1 ok")), table
-    assert "wait*" not in table and "tokens of every prompt" in table
+    assert "wait*" not in table and "tokens on every turn" in table
     state.tools.forget()
     assert "look_up*" not in said() and "1 ok" not in said()
     write("wait")

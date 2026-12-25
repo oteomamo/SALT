@@ -59,6 +59,9 @@ TEMPLATE_KEY = "chat_template_kwargs"
 # whether control tokens are left out of the reply's text. A turn with
 # tools asks for them where a family marks its calls with one
 SPECIAL_KEY = "skip_special_tokens"
+# among the template's settings, and not the template's: the text the reply
+# is begun with, which the model then goes on writing
+BEGIN_KEY = "reply_begins"
 
 # what every backend reads from an entry's generation settings
 GEN_KEYS = ("max_new_tokens", "temperature", "do_sample", "top_p",
@@ -97,6 +100,8 @@ def render_prompt(tokenizer, messages, template_kwargs=None):
     gets that text at the top of the first user message, and for one that
     leaves it out once a tool has answered.
     """
+    template_kwargs = dict(template_kwargs or {})
+    begun = template_kwargs.pop(BEGIN_KEY, "")
     chats, needed = [messages], ""
     if messages and messages[0]["role"] == "system":
         chats.append(_system_in_user(messages))
@@ -111,7 +116,7 @@ def render_prompt(tokenizer, messages, template_kwargs=None):
             except Exception:
                 continue
             if needed in text or chat is not messages:
-                return text, True
+                return text + (begun if kwargs else ""), True
     text = "\n\n".join(f"{m['role']}: {m['content']}" for m in messages)
     return text + "\n\nassistant:", False
 
