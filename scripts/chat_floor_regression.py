@@ -23,7 +23,8 @@ floor raises the first and the hold cuts the second. Groups:
      a block and prints no floor line, and a session launched with it
      raises the block of a young session, says so in the turn's stats
      and prints the floor in /stats. A new conversation measures its own
-     tokens per word, which size its block.
+     tokens per word, which size its block. In a small window the block
+     fits with its labels, also when they take more room than the words.
   D. EVIDENCE - on a hand-built session with known vectors (no
      encoder): the mean cosine of the three closest rows and the share
      of the query's term information found in the rows match
@@ -281,10 +282,25 @@ def check_flag(tmp, tok, mdl, device):
     finally:
         cli.SESSIONS_DIR = sessions
     assert on.tokens_per_word == cli.TOKENS_PER_WORD_SEED, on.tokens_per_word
+
+    for n in range(120):
+        off.trie.add_turn(f"The solar panel {n} gave {n + 90} watts.", "user",
+                          tokenizer=tok, model=mdl, device=device, save=False)
+    room = 700
+    off.budget = 1.0
+    off.runner.max_input_len += room - cli.window_fit_tokens(off, QUERY)
+    for cap, fits in (("auto", True), ("off", False)):
+        off.memory_cap = cap
+        with redirect_stdout(io.StringIO()):
+            cli.chat_turn(off, QUERY, filed_at=ASKED_AT + 3600)
+        sent = off.runner.prompts[-1][-1]["content"]
+        block = off.count_tokens(sent[:sent.rindex(QUERY)])
+        assert (0.6 * room < block <= room) is fits, (cap, block)
     print("C. --memory-floor: off, auto and a word count parse and anything "
           "else is refused at launch; without the flag nothing is raised "
           "or printed; with it a young session's block is raised and "
-          "/stats says so; a new conversation measures its own words")
+          "/stats says so; a new conversation measures its own words; a "
+          "small window holds the block and its labels")
 
 
 def hand_built(tmp):

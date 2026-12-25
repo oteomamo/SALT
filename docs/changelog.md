@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.181
+## 3.0.0 - 3.0.182
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -609,6 +609,9 @@ the details, and the 2.11 section below lists each step.
 - **3.0.181** A message whose reply was stopped before its first word,
   or ended inside its reasoning, stays among the recent messages, so a
   follow-up such as 'answer that in one sentence' is understood.
+- **3.0.182** In a window of 4,096 tokens a long chat of short messages
+  no longer gives the model a prompt without its beginning. The memory
+  block is fitted to the room there is with its labels counted.
 
 ## 2.11.0 - 2.11.123
 

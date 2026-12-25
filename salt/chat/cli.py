@@ -3136,6 +3136,35 @@ def memory_word_cap(state, user_line=""):
     return max(words, MEMORY_CAP_FLOOR_WORDS)
 
 
+def block_room(state, line, runner=None):
+    """Tokens the memory block may take in the window of the model that
+    reads it, or None where the cap is not the one that looks at it."""
+    if state.memory_cap not in ("auto", "window"):
+        return None
+    room = window_fit_tokens(state, line, runner)
+    return None if room is None else max(room, 1)
+
+
+def fitted_block(state, kwargs, room, asked_at, searched=None):
+    """A turn's selection, the block written from it and its tokens. The
+    ceiling of a selection counts the words of its rows, and the labels
+    of many short messages can take more room than those. A block over
+    `room` tokens is selected again with fewer words, twice at most."""
+    trie = state.trie
+    for again in (True, True, False):
+        comp = trie.compress(**kwargs)
+        block = format_memory_block(trie, comp["selected_sent_idx"],
+                                    state.turn_labels, state.conversation_map,
+                                    asked_at, searched)
+        tokens = state.count_tokens(block)
+        words = sum(trie.n_words[i] for i in comp["selected_sent_idx"])
+        if (not again or not room or not tokens or tokens <= room
+                or words <= MEMORY_CAP_FLOOR_WORDS):
+            return comp, block, tokens
+        kwargs = dict(kwargs, max_words=max(
+            int(0.95 * words * room / tokens), MEMORY_CAP_FLOOR_WORDS))
+
+
 def block_words(state, line, sources):
     """How many words this turn's memory block may hold, when it searches
     the conversation and these files, or every file at None."""
@@ -3915,9 +3944,11 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
             line, summary=summary_on,
             windowed=bool(held or (when_rec and when_rec["rows_near"])),
             named=state.scope_mode == scope_module.NAMED)
-        comp = state.trie.compress(
-            **compress_kwargs(state, line, excl, switches, q_vec,
-                              scope_sources, *knobs, hold_ok=hold_ok))
+        comp, memory_block, n_blk = fitted_block(
+            state, compress_kwargs(state, line, excl, switches, q_vec,
+                                   scope_sources, *knobs, hold_ok=hold_ok),
+            block_room(state, line, reply_runner), asked_at,
+            when_rec if held else None)
         selected_idx = comp["selected_sent_idx"]
         commit = comp.get("commit")
         state.last_stats = dict(comp["stats"], tail_sent=n_tail)
@@ -3933,11 +3964,6 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
                                                    comp["stats"])
         if state.summary_mode != "off" or summary_on:
             summary_module.count(state.summary_stats, state.last_summary)
-        memory_block = format_memory_block(state.trie, selected_idx,
-                                           state.turn_labels,
-                                           state.conversation_map, asked_at,
-                                           when_rec if held else None)
-        n_blk = state.count_tokens(memory_block)
         if n_blk:
             tpw = n_blk / max(1, count_words(memory_block))
             state.tokens_per_word = (TPW_EMA_ALPHA * tpw
