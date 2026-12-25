@@ -1733,6 +1733,20 @@ class AgentRound:
         self.results = list(self.results) + list(extra)
         self.rounds = 2
 
+    def answer_directly(self, state, messages, pieces, why):
+        """The turn answered the way it would have been if nobody had
+        planned it, which is the whole fail-closed rule: the session
+        loses the delegation, never the reply."""
+        self.fell_through = True
+        self.say(f"  {why}, so this turn is being answered directly")
+        stream = state.runner.stream_chat(messages)
+        try:
+            for piece in stream:
+                pieces.append(piece)
+                yield piece
+        finally:
+            close_quietly(stream)
+
     def __call__(self, state, messages, memory_block):
         started = time.time()
         endpoint = (orchestrator.orchestrator_endpoint(state)
@@ -1755,8 +1769,13 @@ class AgentRound:
         pieces = []
         try:
             if not directive.subtasks:
-                pieces.append(protocol.reply_text(directive.answer or ""))
-                yield pieces[0]
+                said = protocol.reply_text(directive.answer or "")
+                if said:
+                    pieces.append(said)
+                    yield said
+                else:
+                    yield from self.answer_directly(
+                        state, messages, pieces, "no plan could be read")
                 return
             n = len(directive.subtasks)
             self.say(f"  {n} piece{'' if n == 1 else 's'} to hand out")
@@ -1768,20 +1787,8 @@ class AgentRound:
             if any(r.status == "aborted" for r in self.results):
                 raise KeyboardInterrupt  # it ends the turn, not one piece
             if not orchestrator.usable(self.results):
-                # nothing came back, so there is nothing to write up. The
-                # turn is answered the way it would have been if nobody
-                # had planned it, which is the whole fail-closed rule:
-                # the session loses the delegation, never the reply
-                self.fell_through = True
-                self.say("  nothing came back, so this turn is being "
-                         "answered directly")
-                stream = state.runner.stream_chat(messages)
-                try:
-                    for piece in stream:
-                        pieces.append(piece)
-                        yield piece
-                finally:
-                    close_quietly(stream)
+                yield from self.answer_directly(state, messages, pieces,
+                                                "nothing came back")
                 return
             self.say("  writing it up ...")
             writer = orchestrator.writing_endpoint(state)

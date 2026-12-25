@@ -10753,6 +10753,79 @@ def check_silent_helper(tmp, tok, mdl):
           "holds the way out and the helper takes the next task")
 
 
+def check_unreadable_plan(tmp, tok, mdl):
+    """A plan nobody could read is not an answer: the session's own model
+    gives one instead."""
+    from salt.agents import protocol as P
+
+    # what a small model really sends back, asked for code twice: the
+    # right object with quotes or backslashes that break it
+    fenced = ('```json\n{\n  "version": "salt-agent-directive/1",\n  '
+              '"action": "answer",\n  "answer": "Use ^\\d{4}-\\d{2}$ here"'
+              '\n}\n```')
+    bare = '[{"id": 1, "task": "read quote A", "target": "w"}]'
+    broken = [text for text, _, _ in F.BAD if "{" in text] + [fenced, bare]
+    for text in broken:
+        try:
+            P.parse_directive(text)
+            raise AssertionError(f"this was read after all: {text}")
+        except P.ProtocolError:
+            assert P.fallback(text).answer == "", (
+                f"a broken plan became the answer: {text}")
+            assert P.fallback(f"Here is the plan:\n{text}").answer == "", text
+    for text in ("Quote A is cheaper by 200.", "Use {braces} and a: b.",
+                 '{"name": "Ann", "age": 3}', "f(x) = {x: x > 0}",
+                 "The plan names an action, an id and a target: w."):
+        assert P.fallback(text).answer == text, (
+            f"an answer in the model's own words was dropped: {text}")
+
+    ask = "which of the two quotes is cheaper"
+    direct = "Quote A is the cheaper one by five hundred."
+    with Stub(cards=CARDS, pieces=("the piece",)) as s:
+        state = canned_state(tmp, "unreadable", tok, mdl, [],
+                             delegation_roster(s.url, tmp))
+        try:
+            for name, first, second in (
+                    ("a broken plan", fenced, fenced + " "),
+                    ("a plan cut short", '{"action": "delegate", "subt',
+                     '{"action": "delegate", "subtasks": [{"id": "1"'),
+                    ("reasoning alone", "<think>I could ask w, or",
+                     "<think>so I will ask")):
+                state.runner.canned = CannedReplies([first, second, direct])
+                state.runner.prompts.clear()
+                rows = len(state.trie.texts)
+                out = agent_line(state, f"/agent {ask}")
+                assert "no plan could be read" in out, (name, out)
+                assert direct in out and "{" not in out, (name, out)
+                assert len(state.runner.prompts) == 3, (
+                    f"{name}: {len(state.runner.prompts)} calls instead of "
+                    f"two asks and the answer")
+                assert state.runner.prompts[-1][-1]["content"].endswith(ask), (
+                    "the turn was not answered with its own prompt")
+                assert state.tail[-1]["content"] == direct, state.tail[-1]
+                assert not any("{" in t for t in state.trie.texts[rows:]), (
+                    f"{name} went into memory: {state.trie.texts[rows:]}")
+                rec = TRACE.read(state.trie.cache_dir).rounds[-1]
+                assert (rec["protocol_failures"], rec["fell_back"],
+                        rec["answered_directly"]) == (2, True, True), rec
+            assert s.posts == 0, "a plan nobody could read reached a worker"
+
+            # plain words are still the answer, at no further cost
+            state.runner.canned = CannedReplies(["Quote A.", "Still quote A."])
+            state.runner.prompts.clear()
+            out = agent_line(state, f"/agent {ask}")
+            assert "Still quote A." in out, out
+            assert len(state.runner.prompts) == 2, len(state.runner.prompts)
+            assert state.tail[-1]["content"] == "Still quote A."
+        finally:
+            with redirect_stdout(io.StringIO()):
+                cli.close_ingest(state)
+    print(f"98. an unreadable plan: {len(broken)} ways to break one and a "
+          f"reply that is only reasoning are answered by the session's own "
+          f"model, no JSON reaches the screen, the recent messages or "
+          f"memory, and an answer in plain words is kept as before")
+
+
 def check_lone_piece(tmp, tok, mdl):
     """The time limit ends a piece that runs by itself too, whatever it
     is doing and whoever it runs on."""
@@ -10966,6 +11039,7 @@ def main():
         check_server_and_terminal(tmp, tok_path)
         check_round_context(tmp, tok, mdl)
         check_silent_helper(tmp, tok, mdl)
+        check_unreadable_plan(tmp, tok, mdl)
         check_lone_piece(tmp, tok, mdl)
         check_add_config(tmp)
         print("PASS")

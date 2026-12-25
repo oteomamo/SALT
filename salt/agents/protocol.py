@@ -73,6 +73,10 @@ DIRECTIVE_SCHEMA = {
 }
 _THINK_OPEN = re.compile(r"<think\b[^>]*>", re.I)
 _THINK_CLOSE = re.compile(r"</think\s*>", re.I)
+# an object that opens with one of the keys above is a directive somebody
+# tried to write, however it goes on
+_BROKEN = re.compile(r"\{\W{0,40}(?:%s)\W{0,4}:"
+                     % "|".join(sorted(TOP_KEYS | SUBTASK_KEYS)))
 
 
 class ProtocolError(ValueError):
@@ -496,11 +500,14 @@ def fallback(text):
     and what it said is the answer. Failing closed keeps the turn: the
     session loses the delegation, never the reply.
 
-    Reasoning is not an answer. A reply that is empty once the thinking
-    comes out falls back to nothing, and the caller sees a directive
-    with no answer in it rather than a private trace presented as one.
+    Reasoning is not an answer, and neither is a directive that could
+    not be read. Either one falls back to nothing, and the caller sees a
+    directive with no answer in it rather than a private trace or raw
+    JSON presented as one.
     """
-    return Directive(action="answer", answer=strip_think(text))
+    said = strip_think(text)
+    return Directive(action="answer",
+                     answer="" if _BROKEN.search(said) else said)
 
 
 def ask_directive(send, messages, guided=False):

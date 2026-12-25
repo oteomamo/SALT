@@ -466,9 +466,11 @@ pieces, all refuse.
 A refusal is normal, not exceptional. The model is asked again once,
 with the actual fault quoted back to it, since a model told to try
 harder makes the same mistake and a model told what was wrong usually
-does not. If the second reply is no better, the round stops asking and
-keeps what the model said as the answer. That is the whole failure
-mode: a session loses the delegation, never the reply.
+does not. If the second reply is no better, the round stops asking.
+Plain words are then kept as the answer. A plan that still cannot be
+read, or a reply that is nothing but reasoning, is not shown to you, and
+the session's own model answers the turn the ordinary way. That is the
+whole failure mode: a session loses the delegation, never the reply.
 
 Two things help before any of that. A helper's server is asked once
 whether it will hold a model to a schema at all, because a version
