@@ -53,8 +53,14 @@ and Urdu are cut at their own full stops. Only the reference list of a paper is
 left out. `--query` biases the selection:
 
 ```bash
-salt --doc paper.pdf --query "average accuracy on LongBench?" --output out/paper.jsonl
+salt --doc paper.pdf --query "average accuracy on LongBench?"
 ```
+
+This prints the compressed text itself, a sentence, heading or list item on each
+line, ready to paste into another chatbot or to keep with `> paper.txt`. What the
+command says about its run goes to the error stream. With
+`--output out/paper.jsonl` it writes the JSON record and the statistics that
+`--data` writes for a dataset.
 
 When a sample carries a query, its keywords and proper nouns are matched against
 the document as surprisal-weighted lexical terms (rare, discriminative terms get

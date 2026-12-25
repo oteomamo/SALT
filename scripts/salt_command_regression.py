@@ -57,6 +57,11 @@ Asserts:
  16. --token-budget-pct 20 is 20 percent, and what cannot be a share of
      the text is refused. --max-samples reads no further than it has to.
      Run as a module the command ends with the status of its run.
+ 17. salt --doc without --output prints the compressed text and nothing
+     else on the standard output, and a file gets it in UTF-8 on every
+     system. It has a line for every sentence, heading or
+     item of a list, and minds no reader that stops early. --data asks
+     for --output.
 
 Needs the BGE encoder (downloaded to the HF cache on first use). CPU is
 the default device.
@@ -364,7 +369,7 @@ def check_languages(tmp, device):
     for pct in ("1.0", "0.5"):
         run("--doc", str(doc), "--output", str(out), "--device", device,
             "--token-budget-pct", pct)
-        texts[pct] = rows(out)[0]["context"]
+        texts[pct] = " ".join(rows(out)[0]["context"].split())
     said = [(name, s.replace("https://example.org/tenants/forms", "<url>"))
             for name, sentences in LANGUAGES.items() for s in sentences]
     lost = [pair for pair in said if pair[1] not in texts["1.0"]]
@@ -441,9 +446,9 @@ def check_whole_text(tmp, device):
         stats = got[name]["compression_stats"]
         assert stats["whole_text"] and stats["method"] == "trie_coverage_celf"
         if name != "page":
-            text = " ".join(text.replace("。", "。 ").split())
-            assert got[name]["context"] == text, got[name]["context"]
-    assert got["page"]["context"] == "Lease The rent is 740 euro."
+            assert " ".join(got[name]["context"].split()) == " ".join(
+                text.replace("。", "。 ").split()), got[name]["context"]
+    assert got["page"]["context"] == "Lease\nThe rent is 740 euro."
 
     doc.write_text(STORY + "\n\n" + lease, encoding="utf-8")
     write_records(data, story=doc.read_text(encoding="utf-8"))
@@ -906,6 +911,42 @@ def check_budget(tmp, device):
           "two records are read for --max-samples 2")
 
 
+def check_text(tmp, device):
+    doc, out = tmp / "print.txt", tmp / "print_out.jsonl"
+    doc.write_text(STORY + "\n\n" + "\n".join(NOTES), encoding="utf-8")
+    argv = ("--doc", str(doc), "--query", "Who dried the volumes?",
+            "--device", device)
+    before = sorted(tmp.iterdir())
+    text, said = run(*argv)
+    assert sorted(tmp.iterdir()) == before, "a run without --output wrote one"
+    assert "COMPRESSION SUMMARY" in said and "Saved" not in said, said
+    summary = run(*argv, "--output", str(out))[0]
+    rec, = rows(out)
+    assert text == rec["context"] + "\n", (text, rec["context"])
+    units = set(STORY.replace(". ", ".\n").splitlines()) | set(NOTES)
+    assert set(text.splitlines()) <= units and "dried" in text, text
+    assert "COMPRESSION SUMMARY" in summary and str(out) in summary
+    text, said = run("--doc", str(tmp / "none.txt"), status=1)
+    assert text == "" and "none.txt" in said, said
+    gone, pipe = os.pipe()
+    os.close(gone)
+    with open(pipe, "w") as out_of_reach, \
+            contextlib.redirect_stderr(io.StringIO()), \
+            mock.patch.object(sys, "stdout", out_of_reach):
+        assert salt(argv) == 0
+    doc.write_text("Die Straße ist gesperrt.", encoding="utf-8")
+    kept = io.BytesIO()
+    with contextlib.redirect_stderr(io.StringIO()), \
+            contextlib.redirect_stdout(io.TextIOWrapper(kept, "ascii")):
+        assert salt([*argv, "--token-budget-pct", "1"]) == 0
+        assert "Straße" in kept.getvalue().decode(), kept.getvalue()
+    said = run("--data", str(out), status=2)[1]
+    assert "--data needs --output" in said, said
+    assert "one of --data or --doc is required" in run(status=2)[1]
+    print(f"17. a document comes out as {len(rec['context'].split())} words of "
+          f"text on the standard output")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--device", default="cpu")
@@ -928,6 +969,7 @@ def main():
         check_empty_answers(tmp)
         check_download(tmp)
         check_budget(tmp, args.device)
+        check_text(tmp, args.device)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("PASS")

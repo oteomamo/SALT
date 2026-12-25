@@ -32,10 +32,13 @@ Single-document mode: `--doc paper.pdf` (or .txt/.md) replaces --data,
 routing the file through the chat-grade PDF pipeline (salt.chat.pdfio:
 float re-joins, caption-grouped tables/algorithms, protected headings and
 equations, every sentence kept) before the same trie selection; `--query`
-biases it. The --data dataset path is untouched by this mode.
-    salt --doc paper.pdf --query "average accuracy?" --output OUT.jsonl
+biases it. The --data dataset path is untouched by this mode. Without
+--output the compressed text itself is printed.
+    salt --doc paper.pdf --query "average accuracy?" [--output OUT.jsonl]
 """
 import argparse
+import contextlib
+import os
 import sys
 import time
 
@@ -63,7 +66,9 @@ def build_parser():
                    help="[--data] select from the whole text of each record, "
                         "the way --doc does from a file, without the cleaning "
                         "that was made for English prose")
-    p.add_argument("--output", type=str, required=True)
+    p.add_argument("--output", type=str,
+                   help="where the JSON records go (without it --doc prints "
+                        "the compressed text)")
     p.add_argument("--selector", choices=["coverage", "legacy"],
                    default="coverage",
                    help="coverage: submodular CELF (default). "
@@ -151,6 +156,26 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):   # a sign it lacks ends no run
         sys.stdout.reconfigure(errors="replace")
+    if args.output:
+        return run(parser, args)[0]
+    if args.data:
+        parser.error("--data needs --output, a file for the JSON records.")
+    args.output = os.devnull
+    with contextlib.redirect_stdout(sys.stderr):   # it holds the text alone
+        status, results = run(parser, args)
+        print()
+    if hasattr(sys.stdout, "reconfigure") and not sys.stdout.isatty():
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    try:
+        for r in results:
+            print(r["context"], flush=True)
+    except BrokenPipeError:   # a reader such as head has seen enough
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+    return status
+
+
+def run(parser, args):
+    """Returns (exit status, the records)."""
     if args.code and args.selector != "coverage":
         parser.error("--code is coverage-only; drop --selector legacy "
                      "(or drop --code).")
@@ -174,7 +199,7 @@ def main(argv=None):
             text, n_pages = read_document(Path(args.doc).expanduser())
         except (ExtractionError, OSError) as exc:
             print(exc)
-            return 1
+            return 1, []
         samples = [(args.doc, {"context": text,
                                "input": compressor.encodable(args.query),
                                "dataset": "doc", "_id": Path(args.doc).name})]
@@ -186,7 +211,7 @@ def main(argv=None):
             samples = compressor.load_samples(args.data, args.max_samples)
         except (OSError, ValueError) as exc:
             print(exc, file=sys.stderr)
-            return 1
+            return 1, []
         print(f"Loaded {len(samples)} samples")
 
     print(f"Loading {args.model}...")
@@ -266,7 +291,7 @@ def main(argv=None):
         orig_words = len(context.split())
         word_budget = int(orig_words * args.token_budget_pct)
         delim = DATASET_JOIN.get(dataset_name, " ")
-        if args.mode == "code":
+        if args.mode == "code" or whole:
             delim = "\n"   # line records must reassemble as lines
 
         # --- Dataset mode: --synthetic (paragraph-unit adapters). Must come
@@ -431,7 +456,7 @@ def main(argv=None):
         compressor.print_summary(results, metadata, args, total_raw,
                                  total_kept, args.output, meta_path)
     compressor.print_left_out(cleaned, results, failed)
-    return int(bool(failed))
+    return int(bool(failed)), results
 
 
 if __name__ == "__main__":

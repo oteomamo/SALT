@@ -784,8 +784,9 @@ def print_summary(results, metadata, args, total_raw, total_kept,
                                        in zip(toks, metadata) if t])
                 print(f"  Avg actual tokens (GPT-4 BPE): {np.mean(toks):.0f}, "
                       f"tokens/word: {tk_per_word:.2f}")
-    print(f"  Saved: {output_path}")
-    print(f"  Metadata: {meta_path}")
+    if output_path != os.devnull:
+        print(f"  Saved: {output_path}")
+        print(f"  Metadata: {meta_path}")
 
 
 def count_cleaned(context, sentences):

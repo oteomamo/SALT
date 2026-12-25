@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.114
+## 3.0.0 - 3.0.115
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -383,6 +383,9 @@ the details, and the 2.11 section below lists each step.
 - **3.0.114** `--token-budget-pct 20` means 20 percent, as in
   `saltChat`, and a number that cannot be a share is refused.
   `--max-samples` no longer reads the whole file.
+- **3.0.115** `salt --doc FILE` without `--output` prints the compressed
+  text itself, ready to paste into another chatbot, with a sentence,
+  heading or list item on each line.
 
 ## 2.11.0 - 2.11.123
 

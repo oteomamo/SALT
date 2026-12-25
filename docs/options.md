@@ -164,7 +164,7 @@ One shot compression of a dataset or a single document.
 | `--doc PATH` | none | single document instead of `--data` |
 | `--query Q` | empty | question to bias a `--doc` selection |
 | `--whole-text` | off | select from the whole text of each `--data` record, the way `--doc` reads a file, without the cleaning made for English prose |
-| `--output FILE` | required | where the compressed records go, with the run's statistics beside them in `<name>_metadata.jsonl` |
+| `--output FILE` | required with `--data` | where the compressed records go, with the run's statistics beside them in `<name>_metadata.jsonl`. Without it `--doc` prints the compressed text |
 | `--selector coverage\|legacy` | `coverage` | CELF coverage selection or the legacy heuristic |
 | `--token-budget-pct P` | `0.20` | share of the document kept, as `0.20` or as `20` for 20% |
 | `--model NAME` | BGE small | encoder |
