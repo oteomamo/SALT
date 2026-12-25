@@ -407,8 +407,10 @@ alone, and so does a question about nothing but a time gone by, such as
 hand. A day or a month without a year takes the conversation's own
 years, latest first. Attached files are never held out, since their rows
 are filed when they are attached and a date on the line says nothing
-about them, and a window that holds no conversation rows, or only ones
-still among the recent messages, is not applied. The budget is not
+about them. A window that holds no conversation rows is not applied, and
+neither is one whose rows are all still among the recent messages,
+unless you ask for a summary of that time or pinned it by hand: that
+turn is given those messages again and no others. The budget is not
 resized, so a day that fits inside it is handed over whole. `--when off`
 searches every row as before.
 

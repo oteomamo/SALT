@@ -857,6 +857,14 @@ def tail_resident_sent_idx(trie, tail):
     return idx
 
 
+def rows_left(trie, excl, sources):
+    """Whether a turn that searches these sources, or every one at None,
+    has a row to select once these are held out."""
+    return any(trie.alive[i] and i not in excl
+               and (sources is None or trie.sources[i] in sources)
+               for i in range(trie.n_sentences))
+
+
 def attachment_inventory(trie, full_attachments):
     """One system-prompt line per attached file, so the model knows a file
     exists even on turns when none of its sentences were selected."""
@@ -3566,7 +3574,6 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
     if state.trie.n_sentences > 0 and not skipped:
         excl = (tail_resident_sent_idx(state.trie, state.tail)
                 if switches["tail_exclude"] else None)
-        n_tail = None if excl is None else len(excl)
         rows, q_vec = branch_query(state, line, switches)
         asked = f"{asked_part(line)} {dated_part(line)}"
         scope_sources, scope_note = scope_module.decide(
@@ -3579,6 +3586,10 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
             state.when_mode, dated_part(line), state.trie, anchor=asked_at,
             pinned=state.when_pinned, vector=None if strict else q_vec,
             hidden=excl or (), budget=block_words(state, line, scope_sources))
+        if held and excl and not rows_left(state.trie, excl | held,
+                                           scope_sources):
+            excl = set()    # a time all on the screen is still the one asked
+        n_tail = None if excl is None else len(excl)
         if held:
             excl = set(excl or ()) | held
         state.last_when = when_rec

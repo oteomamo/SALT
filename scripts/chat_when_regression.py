@@ -38,8 +38,9 @@ the conversation rows a window holds out. Groups:
      block holds that day's rows and the attached file's, records the
      window and carries it into the ledger; a question that names a day
      also reaches the closest rows of the other days, and "today" finds
-     what was said weeks earlier; a time with no rows selects as off
-     does and says so; under off a dated line selects as before.
+     what was said weeks earlier; a summary of today keeps to today
+     while all of it is on the screen; a time with no rows selects as
+     off does and says so; under off a dated line selects as before.
   D. THE COMMAND AND THE CENSUS - /when shows, sets and pins; a pinned
      window holds out under off and clears on a mode; a pinned "today"
      is the day of each turn; a time that does not read, or that no
@@ -548,7 +549,8 @@ def check_flag(tmp, tok, mdl, device):
           "a summary of one day under auto holds the other day out and keeps "
           "the file, records the window and ledgers it, a question that names "
           "a day also reaches the closest row of the other, today finds what "
-          "was said weeks earlier, a time with no rows selects as off and "
+          "was said weeks earlier, a summary of today keeps to today while "
+          "all of it is on the screen, a time with no rows selects as off and "
           "says so, and under off a dated line selects as before")
 
 
@@ -578,6 +580,14 @@ def check_today(tmp, tok, mdl, device):
     assert 1 < rec["rows_near"] < W.NEAREST, "more rows than the block has room for"
     assert rec["rows_out"] == len(told) - rec["rows_near"], rec
     assert "5 mg of amlodipine" in block_of(st.runner.prompts[-1])
+    # all of today is still on the screen, and the older rows are not today
+    st.tail = [{"role": "user", "content": trie.texts[len(told)]},
+               st.tail[1]] + st.tail
+    with redirect_stdout(io.StringIO()):
+        cli.chat_turn(st, "Summarize what I told you today.", filed_at=ANCHOR)
+    assert st.last_when["rows_out"] == len(told), st.last_when
+    block = block_of(st.runner.prompts[-1])
+    assert "slept badly" in block and "meeting moved" not in block, block
 
 
 def check_command_census(tmp, tok, mdl, device):

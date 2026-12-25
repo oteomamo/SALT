@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.150
+## 3.0.0 - 3.0.151
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -485,6 +485,9 @@ the details, and the 2.11 section below lists each step.
   left out for being on screen, not those of other days a time window
   held out. A new conversation or chat model no longer starts with the
   old one's measure of tokens per word.
+- **3.0.151** A summary of today, or a time you pinned with /when, no
+  longer brings in older days while everything from that time is still
+  among the recent messages.
 
 ## 2.11.0 - 2.11.123
 
