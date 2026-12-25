@@ -32,7 +32,8 @@ DATA_DIR="${DATA_DIR:-$REPO_ROOT/salt/datasets/longbench/data}"
 OUT_DIR="${OUT_DIR:-$REPO_ROOT/runs/run_$(date +%Y%m%d_%H%M%S)}"
 BUDGET="${BUDGET:-0.20}"
 GPU_ASKED="${GPU:-}"
-GPU="${GPU:-0}"                          # default GPU 0; set GPU=1 if 0 drives your display
+GPU="${GPU:-${CUDA_VISIBLE_DEVICES-0}}"  # the first card this shell may use, or GPU=1 for another
+GPU="${GPU%%,*}"
 SALT_DEVICE="${SALT_DEVICE:-}"            # cuda | cpu, empty = cuda when there is a card
 MAX_SAMPLES="${MAX_SAMPLES:-}"            # empty = full dataset
 SALT_ENV="${SALT_ENV:-salt}"

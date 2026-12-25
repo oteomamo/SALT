@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.187
+## 3.0.0 - 3.0.188
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -625,6 +625,9 @@ the details, and the 2.11 section below lists each step.
 - **3.0.187** `/offload` and planned pieces hand over at least 400 words
   of the conversation, or all of a shorter one. In a young chat a helper
   got nothing before.
+- **3.0.188** `scripts/run_datasets.sh` takes the first card that
+  `CUDA_VISIBLE_DEVICES` allows. `GPU=1` in front of the command still
+  picks one by hand.
 
 ## 2.11.0 - 2.11.123
 
