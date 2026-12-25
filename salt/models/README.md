@@ -70,6 +70,9 @@ entry removes the folder too.
 
 `max_new_tokens` is the longest reply. `saltChat --max-new-tokens N`
 raises it for one session, and a reply that stops at the limit says so.
+Beside the four settings above, `gen` may hold `chat_template_kwargs`, a
+map of options for the model's chat template. Any other setting there
+changes nothing, and a line names it when the model loads.
 
 The input length is not configurable here: `saltChat` reads the model's own
 context window from its config and truncates only past that ceiling (minus

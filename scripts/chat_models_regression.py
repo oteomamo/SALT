@@ -56,6 +56,9 @@ CPU only, no model weights. Asserts:
  14. The two suites on a GPU test the smallest registered chat model that
      has weights, in the window the card has room for, and exit with code
      77 and one line when there is none.
+ 15. A generation setting in an entry that the backend does not read is
+     named in one line when the model loads, and nothing is said of those
+     it does read.
 
 Usage:
     python scripts/chat_models_regression.py
@@ -97,7 +100,8 @@ import _gpu_model
 from salt.chat import runner as runner_mod
 from salt.agents import provision
 from salt.agents.roster import RosterError, load_roster
-from salt.chat import cli, registry, serve, support, tokload
+from salt.chat import (cli, registry, runner_serve, runner_vllm, serve,
+                       support, tokload)
 from salt.chat.registry import fetch_config, list_models
 from salt.chat.runner import (NEXT_SPEAKER, ChatRunner, dtype_keyword,
                               eos_union, render_prompt, until_next_speaker)
@@ -1160,6 +1164,30 @@ def check_pick():
           "with code 77")
 
 
+def check_settings():
+    read = {"max_new_tokens": 9, "temperature": 0, "do_sample": False,
+            "top_p": 0.5, "chat_template_kwargs": {}}
+    with mock.patch.object(runner_mod, "ChatRunner"), \
+            mock.patch.object(runner_vllm, "VLLMChatRunner"), \
+            mock.patch.object(runner_serve, "VLLMServeChatRunner"):
+        def said(backend, gen):
+            return said_by(runner_mod.make_runner,
+                           {"alias": "mine", "gen": gen}, "cpu", backend)
+
+        for backend in ("hf", "vllm", "vllm-serve"):
+            for gen in (read, {}, None):
+                assert said(backend, gen) == "", (backend, gen)
+            unread = "top_k, seed"
+            if backend != "vllm-serve":
+                unread = "response_format, " + unread
+            note = said(backend, {**read, "response_format": {}, "top_k": 3,
+                                  "seed": 1})
+            assert note.count("\n") == 1 and f"'mine': {unread}. " in note, (
+                backend, note)
+    print("15. settings: what an entry sets and its backend does not read is "
+          "named in one line when the model loads")
+
+
 def main():
     check_fixtures()
     check_registered()
@@ -1174,6 +1202,7 @@ def main():
     check_remove()
     check_format()
     check_pick()
+    check_settings()
     print("PASS")
 
 

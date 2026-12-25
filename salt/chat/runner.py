@@ -56,6 +56,10 @@ def _model_input_limit(config, tokenizer):
 # every backend renders its prompt locally
 TEMPLATE_KEY = "chat_template_kwargs"
 
+# what every backend reads from an entry's generation settings
+GEN_KEYS = ("max_new_tokens", "temperature", "do_sample", "top_p",
+            TEMPLATE_KEY)
+
 # how the plain format opens a turn. A model that writes one of these has
 # ended its own reply and goes on as somebody else
 NEXT_SPEAKER = ("\n\nuser:", "\n\nassistant:", "\n\nsystem:")
@@ -189,7 +193,20 @@ def hf_placement(gpus, device, fraction, total_memory=_cuda_total_memory):
     return "balanced", max_memory
 
 
+def note_unread(cfg, backend):
+    """Name the generation settings of an entry that change nothing."""
+    read = GEN_KEYS
+    if backend == "vllm-serve":
+        from salt.chat.runner_serve import BODY_EXTRAS
+        read += BODY_EXTRAS
+    unread = [key for key in cfg.get("gen") or {} if key not in read]
+    if unread:
+        print(f"note: not used from the config.json of {cfg['alias']!r}: "
+              f"{', '.join(unread)}. Under gen it can set {', '.join(read)}")
+
+
 def make_runner(cfg, device="cuda", backend="hf", **backend_opts):
+    note_unread(cfg, backend)
     if backend == "hf":
         return ChatRunner(cfg, device=device, **backend_opts)
     if backend == "vllm":
