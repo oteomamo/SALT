@@ -66,6 +66,7 @@ The table it wraps, for reference:
 | If you touched | Run |
 |---|---|
 | `salt/chat/ingest.py`, `salt/chat/cli.py`, `salt/engine/session_trie.py` | `python scripts/chat_ingest_regression.py` and `python scripts/chat_theme_regression.py` |
+| A flag of any command, or `docs/options.md` | `python scripts/options_regression.py` |
 | `salt/engine/chat_text.py` (chat ingest cleaning) | `python scripts/chat_textclean_regression.py` |
 | What is typed or pasted at the prompt (`repl` in `salt/chat/cli.py`, `salt/chat/asked.py`) | `python scripts/chat_prompt_regression.py` |
 | Cross-turn coverage keys (`salt/engine/session_trie.py`, `salt/engine/celf.py`) | `python scripts/chat_keystab_regression.py` |

@@ -20,6 +20,8 @@ plain install stays green.
 - `selection_regression.py` covers the text `salt --data` selects: seven
   small records through each selector that takes them, every text
   compared with a stored one.
+- `options_regression.py` covers the options page: every flag of the
+  four commands, and the default beside it.
 - `chat_dedup_regression.py` covers the near-duplicate memory gate
   (`--dedup-cos`).
 - `chat_pdf_regression.py` covers PDF and text ingestion.

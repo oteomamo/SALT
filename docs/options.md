@@ -124,7 +124,7 @@ Backends and hardware:
 | Flag | Default | What it does |
 |---|---|---|
 | `--backend hf\|vllm\|vllm-serve` | `hf` | how the chat model runs |
-| `--server-url URL` | localhost 8000 | the `vllm-serve` backend's server |
+| `--server-url URL` | `http://127.0.0.1:8000` | the `vllm-serve` backend's server |
 | `--device D` | `cuda`, or `cpu` without a GPU | device for the chat model |
 | `--gpu LIST` | none | card index or comma list, several cards shard the model |
 | `--bge-device D` | same as model | device for the encoder, which takes four threads on a CPU of its own |
@@ -167,9 +167,9 @@ One shot compression of a dataset or a single document.
 | `--output FILE` | required with `--data` | where the compressed records go, with the run's statistics beside them in `<name>_metadata.jsonl`. Without it `--doc` prints the compressed text |
 | `--selector coverage\|legacy` | `coverage` | CELF coverage selection or the legacy heuristic |
 | `--token-budget-pct P` | `0.20` | share of the document kept, as `0.20` or as `20` for 20% |
-| `--model NAME` | BGE small | encoder |
+| `--model NAME` | `BAAI/bge-small-en-v1.5` | encoder |
 | `--device D` | `cuda`, or `cpu` without a GPU | encoder device |
-| `--theme-percentile P` | mode default | frequency cutoff for theme keywords |
+| `--theme-percentile P` | `0.9`, lower under `--synthetic` and `--code` | frequency cutoff for theme keywords |
 | `--lam L` | `0.5` | coverage discount between ranking and set cover |
 | `--query-mass R` | `1.0` | query weight as a ratio of document mass |
 | `--synthetic` | off | paragraph unit adapter for enumerated tasks |
