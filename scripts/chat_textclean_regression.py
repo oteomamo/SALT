@@ -13,7 +13,9 @@ Pure functions only - no encoder, runs in under a second. Asserts:
      punctuation) and drops only url-dominated lines.
   4. is_protected_chat_unit protects table rows, pipelines, rescued
      link sentences and code-shaped lines, and nothing else. It and
-     keep_chat_unit answer at once on long lines too.
+     keep_chat_unit answer at once on long lines too. The latter keeps
+     what was said: a number alone may be an answer, and a sentence that
+     reads like a cross reference or a citation says something too.
   5. join_short_units puts a list number or a label with the unit after
      it, a value with what stands before it, a title with its sentence
      and a lone short unit with its heading. A date goes with what stands
@@ -198,10 +200,14 @@ def main():
     picture = "data:image/png;base64," + "iVBOR" * 60
     assert join_short_units(["Logo:", picture], is_protected_chat_unit) == [
         "Logo:", picture]
-    for t in ("Door code: 4471", "2. Salt", "Marina", code):
+    for t in ("Door code: 4471", "2. Salt", "Marina", code, "42", "1.",
+              "(2003)", "10/12/2025", "$1,500", "+355 69 123 4567",
+              "1200 1350 1400", "[10:30]", "٤٢", long,
+              "For more information call Ana on 0151 998877.",
+              "Google (2019 - 2023), engineer", "17.5 for the big room",
+              "(The spare key is under the mat by the back door.)"):
         assert keep_chat_unit(t), f"dropped: {t!r}"
-    for t in ("42", "[3]", "1.", "```python", "https://example.com/a", long,
-              picture):
+    for t in ("?!", "---", "```python", "https://example.com/a", picture):
         assert not keep_chat_unit(t), f"kept: {t!r}"
     assert without_small_talk(["Great question!", "Rent: 740!", long]) == [
         "Rent: 740!", long]
@@ -214,8 +220,8 @@ def main():
                             is_protected_chat_unit)[0] == (
         "The total is: 1,234.50"), "a value left the label over its code block"
     print(f"join_short_units: {len(joined)} shapes joined as they should "
-          "be, list rows stop at the word limit, bare values, fences and "
-          "pictures drop")
+          "be, list rows stop at the word limit, a number alone stays, "
+          "fences and pictures drop")
 
     # group 6: dates, and words without spaces
     for t in ("26.05.2026", "Friday, 26 May", "[10:30]", "2026-05-26 10:30",

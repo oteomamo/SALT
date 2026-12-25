@@ -629,12 +629,17 @@ async def drive(sessions):
             listing = payload(await session.call_tool(
                 "session_list", {"random_string": ""}))
             assert "warnings" not in listing, listing["warnings"]
-            print(f"6. turns and memory: 1 message, a 3 turn exchange and "
-                  f"a message of three words, also as one of four, "
-                  f"remembered, 3 malformed rows refused, a read after "
-                  f"an unsynced write saw all {mem['stats']['n_sentences']} "
-                  f"sentences in a labeled block, and null, `content` and a "
-                  f"misspelt argument did what a client expects of them")
+            short = payload(await session.call_tool("session_add_turn", {
+                "conversation_id": "mcp-short", "text": "10/12/2025",
+                "sync": True}))
+            assert short["new_sentences"] == 1, short
+            print(f"6. turns and memory: 1 message, a 3 turn exchange, "
+                  f"a message of three words, also as one of four, and a "
+                  f"date alone remembered, 3 malformed rows refused, a read "
+                  f"after an unsynced write saw all "
+                  f"{mem['stats']['n_sentences']} sentences in a labeled "
+                  f"block, and null, `content` and a misspelt argument did "
+                  f"what a client expects of them")
 
             doc = sessions / "notes.txt"
             doc.write_text(DOC, encoding="utf-8")

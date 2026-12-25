@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.125
+## 3.0.0 - 3.0.126
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -404,6 +404,10 @@ the details, and the 2.11 section below lists each step.
   names half a character can be attached too.
 - **3.0.125** pypdf moves from 6.14.2 to 6.21.4, which is no longer held
   up by many crafted PDFs. Install the requirements again to get it.
+- **3.0.126** An answer that is only a number, a date, an amount or a
+  phone number is remembered now, and so is a sentence that reads like a
+  cross reference, such as "For more information call Mr Abels on 0151
+  998877".
 
 ## 2.11.0 - 2.11.123
 

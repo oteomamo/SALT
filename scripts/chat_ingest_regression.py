@@ -24,7 +24,8 @@ worker mirroring chat_turn's order - and asserts:
      per-call-saved direct run. An error turn stays dirty until the
      boundary save persists it.
  12. The stored corpus is faithful to what was typed: generics, table
-     rows and rescued link sentences appear in trie.texts verbatim.
+     rows and rescued link sentences appear in trie.texts verbatim, and
+     so does a message or a reply that is only a number.
  13. A torn save (embeddings.npy vs state.pkl length mismatch) is
      repaired on load: orphan rows drop byte-exact, a sentence without a
      vector stays and gets it back, a message stored in part goes with
@@ -1081,10 +1082,34 @@ def main():
         print("short turns: add_turn keeps the decision under keep=, "
               "drops it by default")
 
-        # fuse through the real add_to_trie wiring: an ack is stored fused
-        # with its question, a non-ack short turn stays verbatim
+        # an answer that is only a number, from either side
         import types
         from salt.chat.cli import add_to_trie
+        answers = SessionTrie("answers", cache_dir=tmp, model_name=BGE_MODEL)
+        ns = types.SimpleNamespace(trie=answers, bge_tok=tok, bge_model=mdl,
+                                   bge_device=args.device, dedup_cos=None,
+                                   max_sentences=None, short_turns="keep")
+        said = [("user", "42"), ("user", "$1,500"), ("assistant", "740"),
+                ("user", "+355 69 123 4567")]
+        for role, text in said:
+            add_to_trie(ns, text, role, save=False)
+        add_to_trie(ns, "No, it is 41\n10/12/2025\n12 14 19", "user",
+                    save=False)
+        assert list(zip(answers.roles, answers.texts)) == said + [
+            ("user", t) for t in ("No, it is 41", "10/12/2025", "12 14 19")
+        ], answers.texts
+        call = "For more information call Mr Abels on 0151 998877."
+        assert add_to_trie(ns, call, "assistant", save=False)["added"]
+        assert add_to_trie(ns, f"({call})", "user", save=False)["added"]
+        ns.short_turns = "off"
+        assert not add_to_trie(ns, "43", "user", save=False)["added"], (
+            "--short-turns off keeps a number")
+        print("short turns: a number, a date, an amount and a phone number "
+              "are kept as they were said, and so is a sentence that reads "
+              "like a cross reference")
+
+        # fuse through the real add_to_trie wiring: an ack is stored fused
+        # with its question, a non-ack short turn stays verbatim
         ns = types.SimpleNamespace(trie=st, bge_tok=tok, bge_model=mdl,
                                    bge_device=args.device, dedup_cos=None,
                                    max_sentences=None, short_turns="fuse")

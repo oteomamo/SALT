@@ -133,8 +133,13 @@ def without_small_talk(rows):
 
 
 def keep_chat_unit(text):
-    """keep= predicate for conversation text: structural and short units."""
-    return is_short_unit(text) or is_protected_chat_unit(text)
+    """keep= predicate for conversation text: all that has a letter or a
+    digit in it, but for a link, a picture and a fence. The junk filter
+    was written for reports and encyclopedia pages."""
+    t = text.strip()
+    return is_protected_chat_unit(t) or (
+        any(c.isalnum() for c in t)
+        and not (_BLOB_RE.search(t) or contains_url(t) or _FENCE_RE.match(t)))
 
 
 def _joins(text):

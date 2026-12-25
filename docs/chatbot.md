@@ -484,12 +484,13 @@ rows of a small table.
 
 Messages are stored the way you typed them. Code keeps its generics,
 tables and pipelines keep their pipes, and short decisive turns like "go
-with option B" are kept rather than filtered as fragments. The short
+with option B" are kept rather than filtered as fragments. So is an answer
+that is only a number, a date, an amount or a phone number. The short
 lines of a reply are kept too: a few items of a list share one entry,
 and a list number or a label such as "Rent:" stays with the text after
 it. Only whitespace is normalized, a link becomes `<url>`, and lines
-that are mostly URL or pure junk still drop, as does a "Great question!"
-that opens a reply or a "Good luck!" that closes it. Sessions from
+that are mostly URL or hold no letter or digit drop, as does a "Great
+question!" that opens a reply or a "Good luck!" that closes it. Sessions from
 before this behavior keep their previously stored text as is.
 
 ## What the model sees

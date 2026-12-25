@@ -396,7 +396,7 @@ A short message such as "Door code: 4471" is remembered like any other.
 In the reply `added` counts the messages the call took in, and
 `new_sentences` the sentences of theirs that are stored so far, which is
 the final number when `sync` was set. It is 0 for a message that has no
-words in it or is mostly a link.
+word or number in it or is mostly a link.
 
 A sentence its speaker says again moves to where it was said last, so
 after "we deploy on Monday", "on Thursday" and "on Monday" again, Monday
