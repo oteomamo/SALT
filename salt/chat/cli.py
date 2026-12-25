@@ -3050,6 +3050,10 @@ def handle_command(line, state):
         else:
             switch_model(state, rest[0])
     elif cmd == "/add":
+        try:    # a folder can have spaces, and a refusal names --alias
+            rest = [w for w in shlex.split(line)[1:] if w != "--alias"]
+        except ValueError:      # a quote in the name itself
+            pass
         if not rest:
             print("Usage: /add <hf_id> [alias]")
         else:
@@ -4304,7 +4308,9 @@ def build_parser():
                    help="registered alias or HF id to chat with (default: "
                         "the single registered model, if there is one)")
     p.add_argument("--add", metavar="HF_ID",
-                   help="download + register a model by HuggingFace id, then exit")
+                   help="download + register a model by HuggingFace id, or "
+                        "register the one in a local folder by its path, "
+                        "then exit")
     p.add_argument("--alias", help="short name for --add (default: repo name, lowercased)")
     p.add_argument("--dtype", choices=["bfloat16", "float16", "float32"],
                    help="dtype recorded by --add (default: bfloat16)")

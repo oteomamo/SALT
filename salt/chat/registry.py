@@ -4,7 +4,8 @@
 Each registered chat model lives under ``salt/models/<alias>/``:
 
     config.json   loading + generation settings for the model
-    weights       symlink to the resolved snapshot in the user's HF cache
+    weights       symlink to the resolved snapshot in the user's HF cache,
+                  or to a model folder of the user's own
 
 Weights are never copied: ``register_model`` downloads through
 ``huggingface_hub.snapshot_download`` (which reuses the normal HF cache, so a
@@ -23,6 +24,8 @@ import shutil
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
+
+from salt.chat.support import read_config
 
 MODELS_DIR = Path(__file__).resolve().parents[1] / "models"
 
@@ -61,7 +64,8 @@ def missing_weights(cfg):
     """What to tell the user of an entry whose weights are not there."""
     hf_id, alias = cfg["hf_id"], cfg["alias"]
     said = f"Weights for {alias!r} are missing or not complete."
-    folder = _placed_by_hand(_entry_dir(alias))
+    folder = (hf_id if os.path.isabs(hf_id)
+              else _placed_by_hand(_entry_dir(alias)))
     if folder:
         return f"{said} They belong in the folder {folder}"
     return f"{said} Fetch them with: {add_command(hf_id, alias)}"
@@ -129,6 +133,17 @@ def _download_error(hf_id, exc):
     return msg
 
 
+def local_folder(name):
+    """The model folder a name points at, None for a HuggingFace id."""
+    path = os.path.realpath(os.path.expanduser(name))
+    if name and os.path.isfile(os.path.join(path, "config.json")):
+        return path
+    if name.startswith(("/", "~", "./", "../")):
+        raise RegistryError(f"There is no model folder {path}. It would "
+                            f"hold a config.json and the weights.")
+    return None
+
+
 def fetch_config(hf_id):
     """The repo's own config.json, or None when it has none."""
     from huggingface_hub import constants, hf_hub_download
@@ -165,23 +180,36 @@ def _fetch(hf_id, skip):
 
 
 def _fetch_weights(hf_id):
-    """The snapshot of a repo with its weights in one form, all of them."""
+    """The snapshot of a repo with its weights in one form."""
     path = _fetch(hf_id, UNUSED_WEIGHTS + SPARE_WEIGHTS)
     if not _weight_files(path)[0]:
         path = _fetch(hf_id, UNUSED_WEIGHTS)
-    held, needed = _weight_files(path)
+    return path
+
+
+def _check_weights(name, folder):
+    """Refuse a folder that no backend could load a model from."""
+    held, needed = _weight_files(folder)
+    local = os.path.isabs(name)
     if not held:
         raise RegistryError(
-            f"{hf_id!r} has no weights that can be loaded here. That "
+            f"{name!r} has no weights that can be loaded here. That "
             f"takes the .safetensors or .bin files of a whole model, not "
-            f"GGUF files or an adapter alone. If the network was off, run "
-            f"the same command again with a connection.")
+            f"GGUF files or an adapter alone."
+            + ("" if local else " If the network was off, run the same "
+               "command again with a connection."))
     if held < needed:
         raise RegistryError(
-            f"Only {held} of the {needed} weight files of {hf_id!r} are on "
-            f"this machine. Run the same command again with a network "
-            f"connection, it goes on where it stopped.")
-    return path
+            f"Only {held} of the {needed} weight files of {name!r} are "
+            + ("in that folder." if local else "on this machine. Run the "
+               "same command again with a network connection, it goes on "
+               "where it stopped."))
+    files = (list(Path(folder).glob("*.safetensors"))
+             or Path(folder).glob("*.bin"))
+    if local and any(f.is_file() and f.stat().st_size < 200 for f in files):
+        raise RegistryError(
+            f"The weights in {name} are pointers, not the files themselves. "
+            f"Run `git lfs pull` in that folder first.")
 
 
 def register_model(hf_id, alias=None, *, dtype=None,
@@ -190,23 +218,27 @@ def register_model(hf_id, alias=None, *, dtype=None,
                    temperature=0.7, force=False, on_config=None):
     """Download ``hf_id`` (into the normal HF cache) and register it.
 
-    Creates ``salt/models/<alias>/`` with a ``weights`` symlink to the cached
-    snapshot plus a ``config.json``. Returns the entry dict (with ``path``).
-    ``force`` on the model the alias already holds keeps the settings in its
-    config.json, all but a dtype or attention named here. ``on_config`` is
-    handed the repo's own config.json before the download.
+    ``hf_id`` may also be the path of a model folder, which is used where it
+    is. Creates ``salt/models/<alias>/`` with a ``weights`` symlink to the
+    model's files plus a ``config.json``. Returns the entry dict (with
+    ``path``). ``force`` on the model the alias already holds keeps the
+    settings in its config.json, all but a dtype or attention named here.
+    ``on_config`` is handed the model's own config.json before the download.
     """
     hf_id = (hf_id or "").strip()
+    alias = alias or default_alias(os.path.abspath(hf_id))
+    folder = local_folder(hf_id)
+    hf_id = folder or hf_id
     if "/" not in hf_id:
         raise RegistryError(
             f"{hf_id!r} is not a full HuggingFace id (expected 'org/name', "
-            f"e.g. meta-llama/Llama-3.1-8B-Instruct).")
+            f"e.g. meta-llama/Llama-3.1-8B-Instruct) or a model folder.")
     if dtype and dtype not in VALID_DTYPES:
         raise RegistryError(f"dtype must be one of {VALID_DTYPES}, got {dtype!r}")
-    alias = alias or default_alias(hf_id)
     if not _ALIAS_RE.fullmatch(alias):
         raise RegistryError(
-            f"alias {alias!r} may only contain letters, digits, '.', '_', '-'.")
+            f"alias {alias!r} may only contain letters, digits, '.', '_', "
+            f"'-'. Pick one with --alias.")
     entry = _entry_dir(alias)
     if entry.exists() and not entry.is_dir():
         raise RegistryError(
@@ -224,8 +256,9 @@ def register_model(hf_id, alias=None, *, dtype=None,
             f"alias, or replace it with: {add_command(hf_id, alias)}")
 
     if on_config is not None:
-        on_config(fetch_config(hf_id))
-    snapshot_path = _fetch_weights(hf_id)
+        on_config(read_config(folder) if folder else fetch_config(hf_id))
+    source = folder or _fetch_weights(hf_id)
+    _check_weights(hf_id, source)
 
     if old.get("hf_id", "").lower() != hf_id.lower():
         old = {}
@@ -250,7 +283,7 @@ def register_model(hf_id, alias=None, *, dtype=None,
     entry.mkdir(parents=True, exist_ok=True)
     draft = entry / f".draft-{os.getpid()}"
     try:
-        os.symlink(snapshot_path, draft)
+        os.symlink(source, draft)
         os.replace(draft, entry / "weights")
         draft.write_text(json.dumps(cfg, indent=2))
         os.replace(draft, entry / "config.json")

@@ -44,6 +44,8 @@ CPU only, no model weights. Asserts:
      keeps the settings edited in the entry, all but a named dtype. A
      weights folder placed by hand is ready and --add leaves it alone, and
      an entry that cannot be read is named with the reason.
+ 11. --add takes the path of a model folder, links to it without a
+     download, and names what a folder it refuses lacks.
 
 Usage:
     python scripts/chat_models_regression.py
@@ -874,6 +876,42 @@ def check_entries():
           "alone, and an entry that cannot be read is named")
 
 
+def check_local():
+    with scratch_hub() as (root, run), mock.patch.object(
+            huggingface_hub, "snapshot_download", side_effect=AssertionError):
+        mine = model_folder(root / "My Model", "model.safetensors")
+        code, said = run("--add", str(mine))
+        assert code == 1 and "--alias" in said, said
+        assert run("--add", os.path.relpath(mine) + "/",
+                   "--alias", "own")[0] == 0
+        own = registry.resolve_model("own")
+        assert own["downloaded"] and own["hf_id"] == str(mine), own
+        assert os.readlink(own["path"]) == str(mine)
+        assert registry.resolve_model(str(mine)) == own
+        assert run("--add", own["path"], "--alias", "own", "--force")[0] == 0
+        assert os.readlink(own["path"]) == str(mine)
+        said = said_by(cli.handle_command, f'/add "{mine}" --alias typed',
+                       SimpleNamespace(backend="hf"))
+        assert f"{mine} as 'typed'" in said, said
+        for folder, words in (
+                (root / "nothing", "no model folder"),
+                (model_folder(root / "empty"), "no weights"),
+                (model_folder(root / "part", SPLIT[2]),
+                 "1 of the 2 weight files"),
+                (model_folder(root / "lfs", "model.safetensors", size=130),
+                 "git lfs pull"),
+                (model_folder(root / "lfsbin", *BIN, size=130),
+                 "git lfs pull")):
+            code, said = run("--add", str(folder))
+            assert code == 1 and words in said, said
+        shutil.rmtree(mine)
+        said = run("--model", "own")[1]
+        assert f"in the folder {mine}" in said, said
+        assert [m["alias"] for m in list_models()] == ["own", "typed"]
+    print("11. a model in a local folder: --add takes its path, links to it "
+          "without a download, and names what an unusable folder lacks")
+
+
 def main():
     check_fixtures()
     check_registered()
@@ -884,6 +922,7 @@ def main():
     check_start()
     check_add()
     check_entries()
+    check_local()
     print("PASS")
 
 

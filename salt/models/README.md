@@ -5,7 +5,8 @@ Chat models registered for `saltChat` live here, one directory per model:
 ```text
 salt/models/<alias>/
   config.json   loading + generation settings
-  weights       symlink to the snapshot in your HuggingFace cache
+  weights       symlink to the snapshot in your HuggingFace cache,
+                or to a model folder of your own
   tokenizer     only when needed, see below
 ```
 
@@ -20,8 +21,12 @@ Register a model:
 ```bash
 saltChat --add meta-llama/Llama-3.1-8B-Instruct
 saltChat --add Qwen/Qwen2.5-0.5B-Instruct --alias qwen05
+saltChat --add ~/models/my-model --alias mine
 saltChat --list
 ```
+
+`--add` takes a HuggingFace name or the path of a folder that holds a
+model, its `config.json` and its weights.
 
 Before the download, `--add` fetches the model's own `config.json` and
 prints a warning when this environment cannot load that model, then

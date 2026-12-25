@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.134
+## 3.0.0 - 3.0.135
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -436,6 +436,8 @@ the details, and the 2.11 section below lists each step.
   command shown for missing weights repairs that entry and keeps the
   settings you edited. A weights folder you put in place yourself is
   never deleted.
+- **3.0.135** `saltChat --add /path/to/folder` registers a model that is
+  already on this machine, without a copy or a network.
 
 ## 2.11.0 - 2.11.123
 

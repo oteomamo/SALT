@@ -40,7 +40,7 @@ Models:
 | Flag | Default | What it does |
 |---|---|---|
 | `--model NAME` | the single registered model, if there is one | load a registered model and start the REPL |
-| `--add HF_ID` | none | download and register a model |
+| `--add HF_ID` | none | download and register a model, or register the one in a local folder by its path |
 | `--alias NAME` | derived | short name for `--add` |
 | `--dtype T` | `bfloat16`, or the one already set | weight dtype at registration |
 | `--force` | off | re-register over an existing alias, the same model keeps its settings |
