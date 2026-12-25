@@ -211,14 +211,15 @@ def compress_text(engine, text, budget_pct=None, query=None,
     budget in words."""
     from salt.engine.chat_text import as_encoded, count_words
     from salt.engine.compressor import build_prose_sent_data, count_tokens
-    from salt.mcp.text import asked_for, pick, prepare_text
+    from salt.mcp.text import asked_for, coded, pick, prepare_text
 
     text = need_text("salt_compress", text, max_chars)
     budget = need_budget(budget_pct, DEFAULT_BUDGET_PCT)
     engine = engine.ready()
 
+    codes = coded(query)
     sentences, orig_words, beside = prepare_text(text, engine.tokenizer,
-                                                 links)
+                                                 links, codes)
     if links:       # a link is one word and many tokens
         orig_words = sum(map(count_words, sentences))
     word_budget = max(int(orig_words * budget), least)
@@ -253,17 +254,9 @@ def compress_text(engine, text, budget_pct=None, query=None,
     if links:
         for row in rows:
             row["n_words"] = count_words(sentences[row["sent_idx"]])
-    # what a JSON text says beside its records, such as the units of a table,
-    # comes along where it is short
-    held = {row["sent_idx"]: row["n_words"] for row in rows
-            if sentences[row["sent_idx"]] in beside}
-    if 10 * sum(held.values()) > word_budget:
-        held = {}
     chosen, word_budget, coverage = pick(
-        engine, [row for row in rows if row["sent_idx"] not in held],
-        asked_for(engine, query), word_budget - sum(held.values()))
-    chosen, word_budget = (sorted([*held, *chosen]),
-                           word_budget + sum(held.values()))
+        engine, rows, asked_for(engine, query, codes), word_budget, codes,
+        {i for i, sentence in enumerate(sentences) if sentence in beside})
     compressed = delim.join(sentences[i] for i in chosen)
     used_words = sum(rows[i]["n_words"] for i in chosen)
 

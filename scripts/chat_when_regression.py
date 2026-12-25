@@ -18,7 +18,8 @@ the conversation rows a window holds out. Groups:
      another time beside them. A modal "may", a bare month that is a
      verb, a "since" that gives a reason, and an ordinary question name
      nothing. A question with a word of the calendar in it is told from
-     any other line.
+     any other line. For a text with dates in it, a line names its days,
+     those to come too.
   B. THE ROWS - on a hand-built session with timestamps (no encoder):
      a day window holds out the other days' conversation rows and
      never a file row or a row without a time; a day without a year
@@ -726,6 +727,51 @@ def check_own_time(tmp, tok, mdl, device):
           "and the block opens with the day and the time that was searched")
 
 
+def check_days():
+    named = {
+        "What is on 26 November?": {"26 November": (None, 11, 26)},
+        "And on November 26, 2025?": {"26 November": (2025, 11, 26)},
+        "What is on tomorrow?": {"tomorrow": (2026, 9, 11)},
+        "and the day after tomorrow": {"day after tomorrow": (2026, 9, 12)},
+        "What came yesterday and today?": {"yesterday": (2026, 9, 9),
+                                           "today": (2026, 9, 10)},
+        "Will it rain in 21 days?": {"in 21 days": (2026, 10, 1)},
+        "What broke two days ago?": {"two days ago": (2026, 9, 8)},
+        "What is on Monday?": {"a Monday": (2026, 9, 14)},
+        "What did I do last Monday?": {"a Monday": (2026, 9, 7)},
+        "Who comes next Thursday?": {"a Thursday": (2026, 9, 17)},
+        "on 29 February": {"29 February": (None, 2, 29)}}
+    for line, want in named.items():
+        found, alone = W.days(line, ANCHOR)
+        assert {words: tuple(day) for words, *day in found} == want and (
+            alone), (line, found)
+    assert {day for *_, day in W.days("on Thursday", ANCHOR)[0]} == {3, 10, 17}
+    for line, first, last, n in (
+            ("this week", (2026, 9, 7), (2026, 9, 13), 7),
+            ("next weekend", (2026, 9, 19), (2026, 9, 20), 2),
+            ("from 28 September to 2 October", (None, 9, 28), (None, 10, 2),
+             5), ("since 3 September", (None, 9, 3), (None, 9, 10), 8),
+            ("What was sold in February 2024?", (2024, 2, 1),
+                  (2024, 2, 29), 29), ("in August", (None, 8, 1),
+                                       (None, 8, 31), 31)):
+        found, alone = W.days(line, ANCHOR)
+        found = sorted(tuple(day) for _, *day in found)
+        assert (found[0], found[-1], len(found), alone) == (
+            first, last, n, True), found
+    # a day that something else is told from is not what is asked about
+    for line in ("What did we say before 3 May?", "What is due by tomorrow?",
+                 "And until the day before yesterday?", "since 3 May",
+                 "What was sold from 3 May to 17 August?"):
+        found, alone = W.days(line, ANCHOR)
+        assert found and not alone, (line, found)
+    for line in ("What did we do this year?", "in 2025", "he sat in the sun",
+                 "What broke 999999 days ago?", "in 80000 days",
+                 "What is new?", "", None):
+        assert W.days(line, ANCHOR) == ([], False), line
+    print("A. days: a line names the days gone by and to come, each with what "
+          "to call it, and a time of up to a month is all its days")
+
+
 def main():
     import shutil
     import tempfile
@@ -735,6 +781,7 @@ def main():
     tmp = Path(tempfile.mkdtemp(prefix="salt_when_"))
     try:
         check_parser()
+        check_days()
         check_rows(tmp)
         from salt.engine.compressor import load_bge
         print(f"Loading BGE encoder {BGE_MODEL} on {args.device} ...")

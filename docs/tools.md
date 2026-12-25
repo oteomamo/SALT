@@ -139,14 +139,20 @@ or delete.
 A file or a page is often longer than what a local model reads well. A
 result of more than `--mcp-result-words` words (1,500 by default) goes
 through SALT with your question first, and the model reads the excerpt
-together with a note that it is one. The whole result stays on disk, up to
-a million characters. A result in JSON is read record by record, so a
-value that is picked keeps its name. A long record, such as a mail, is
-read in parts, and each of them says which mail it is from. The hours of
-a forecast and their temperatures, which come as two lists, are read as
-the rows of one table. What stands beside the records, such as a total or
-the units of that table, comes along when it is short. Addresses stay in
-the excerpt.
+together with a note that it is one. The whole result stays on disk, up
+to a million characters.
+
+A result in JSON is read record by record, so a value that is picked
+keeps its name. A long record, such as a mail, is read in parts, and
+each of them says which mail it is from. The hours of a forecast and
+their temperatures, which come as two lists, are read as the rows of one
+table. What stands beside the records, such as a total or the units of
+that table, comes along when it is short. Addresses stay in the excerpt.
+
+A number, a version, a file or a day that your question names is looked
+for, and the lines that hold it come first. A day is found however the
+result writes it, `tomorrow` and `last Friday` too, and the model is
+told how it is written there.
 
 ## What is remembered
 

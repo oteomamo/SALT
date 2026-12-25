@@ -56,7 +56,7 @@ _NUMBERS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4,
             "ten": 10, "couple": 2, "couple of": 2, "few": 3}
 _M = "|".join(sorted(_MONTHS, key=len, reverse=True))
 _W = "|".join(sorted(_WEEKDAYS, key=len, reverse=True))
-_N = r"\d+|" + "|".join(sorted(_NUMBERS, key=len, reverse=True))
+_N = r"\d{1,4}|" + "|".join(sorted(_NUMBERS, key=len, reverse=True))
 _BEFORE = r"(?:in|on|during|of|since|from|until|till|through|early|late|mid|last|this|for|around|about)"
 # "since May" runs on from May and "until May" up to it, May included
 _EDGE = re.compile(r"\b(since|after|until|(?<!the )till|up to|as of|before)"
@@ -99,6 +99,16 @@ _REASON = r"(?!\s+(?:is|was|are|were|will|would|can|has|had|does|works|suits)\b)
 _MODAL_NEXT = {"be", "have", "not", "also", "still", "never", "well", "need",
                "want", "get", "come", "go", "take", "make", "seem", "only",
                "just", "even", "already", "as", "or", "and"}
+
+# a day told from today, with how far it is
+_NEAR = {"day before yesterday": -2, "last night": -1, "yesterday": -1,
+         "this morning": 0, "this afternoon": 0, "this evening": 0,
+         "today": 0, "tonight": 0, "tomorrow": 1, "day after tomorrow": 2}
+_NEARBY = re.compile(
+    rf"\b(?:(?P<near>{'|'.join(sorted(_NEAR, key=len, reverse=True))})"
+    rf"|in\s+(?P<ahead>{_N})\s+days?|(?P<ago>{_N})\s+days?\s+ago"
+    rf"|(?P<which>last|this|next)\s+(?P<week>weekend|week){_ALONE}"
+    rf"|(?:(?P<word>last|this|next|on)\s+)?(?P<name>{_W}))\b")
 
 
 _PAST = re.compile(r"\b(?:did|was|were|been|had|came|went|kept|happened"
@@ -398,6 +408,62 @@ def window(spec, year=None):
     if edge in ("until", "before"):
         return None, e.timestamp(), f"until {_label(e - day, e)}"
     return s.timestamp(), e.timestamp(), _label(s, e)
+
+
+def days(line, anchor=None):
+    """The days a line names, gone by or to come, for a text that writes
+    them in its own way: [(what to call it, year or None, month, day)], and
+    whether it asks about these alone. A time of up to a month is all its
+    days, which have no name each. A weekday is the last one and the next,
+    unless the line says which."""
+    now = datetime.fromtimestamp(time.time() if anchor is None else anchor)
+    today, spec, found = _day(now), parse(line, anchor) or {}, {}
+    start, end, _ = spec and window(spec, now.year) or (None, None, "")
+    if start and not end:           # "since Monday" is up to today
+        end = (today + timedelta(days=1)).timestamp()
+    short = bool(start and end and end - start < 32 * 24 * 3600)
+    alone = short or bool(spec.get("listed")) or (
+        spec.get("kind") == "day" and "edge" not in spec)
+    if short and not spec.get("listed"):
+        known = spec["kind"] == "span" or spec.get("year")
+        day, last = map(datetime.fromtimestamp, (start, end))
+        while day < last:
+            found[day.year if known else None, day.month, day.day] = ""
+            day += timedelta(days=1)
+    for one in (spec, spec.get("first", {}), spec.get("last", {})):
+        if one.get("kind") == "day":
+            found[one["year"], one["month"], one["day"]] = (
+                f"{one['day']} {calendar.month_name[one['month']]}")
+
+    def name(words, offset):
+        day = today + timedelta(days=offset)
+        found[day.year, day.month, day.day] = words
+
+    text = " ".join((line or "").lower().replace(",", " ").split())
+    for m in _NEARBY.finditer(text):
+        if m["near"]:
+            name(m["near"], _NEAR[m["near"]])
+        elif m["ahead"]:
+            name(m[0], _num(m["ahead"]))
+        elif m["ago"]:
+            name(m[0], -_num(m["ago"]))
+        elif m["week"]:
+            monday = {"last": -7, "this": 0, "next": 7}[
+                m["which"]] - today.weekday()
+            for i in range(5 if m["week"] == "weekend" else 0, 7):
+                name("", monday + i)
+        elif m["word"] or len(m["name"]) > 3:
+            which = _WEEKDAYS[m["name"]]
+            ahead = (which - today.weekday()) % 7
+            for offset in {"last": {ahead - 7}, "this": {ahead - 7, ahead},
+                           "next": {ahead or 7, ahead + 7}}.get(
+                               m["word"], {ahead - 7, ahead, ahead or 7}):
+                name(f"a {calendar.day_name[which]}", offset)
+        else:
+            continue
+        alone = spec.get("edge") is None and not re.search(
+            r"\b(?:until|till|before|by|after) (?:the )?$", text[:m.start()])
+    return [(words, *day) for day, words in found.items()], alone
 
 
 def rows_outside(trie, start, end):

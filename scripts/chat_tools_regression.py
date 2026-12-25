@@ -71,6 +71,7 @@ import tempfile
 import threading
 import time
 from contextlib import redirect_stdout
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -81,7 +82,7 @@ if not __debug__:
     sys.exit("run without -O: this harness is assert-based")
 
 from salt.agents.thinking import tagged                       # noqa: E402
-from salt.chat import tools as T                               # noqa: E402
+from salt.chat import tools as T, when as W                    # noqa: E402
 from salt.chat.runner import GEN_KEYS, render_prompt           # noqa: E402
 from salt.mcp.client import (READS, REMOVES, ConfigError,    # noqa: E402
                              Server, ServerSpec, Servers, _keyless, _stays,
@@ -1406,7 +1407,7 @@ def check_turn(tmp, tok, mdl):
         limits=toolturn.Limits(result_words=60))
     assert not asked and rows[0]["asked"] == "allowed"
     given = state.runner.prompts[1].split("<tool_response>")[1]
-    assert "7731" in given and "An excerpt" in given
+    assert "7731" in given and "[SALT picked these" in given
     assert len(given.split()) < 160 and rows[0]["words"] > 1200
     assert "7731" in rows[0]["result"]
     assert not state.trie.attached_sources
@@ -1458,6 +1459,57 @@ def check_turn(tmp, tok, mdl):
         part = toolturn.excerpt(state, orders.read_text(), asked, 120)
         assert 100 < len(part.split()) <= 120, part
         assert '{"hourly": {"time": "May 3 18:00", "wind": 6.6}}' in given
+    # a line is found by the day that a question names, however it says it,
+    # and the model is told how the result writes that day
+    days = [f"2026-{m:02}-{d:02}" for m in range(1, 13) for d in range(1, 29)]
+    table = [f"{day}\t{'Oslo Kyoto Quito'.split()[i % 3]}\t{i % 17 + 0.5}"
+             for i, day in enumerate(days)]
+    with mock.patch.object(W, "time", SUNDAY):
+        for asked, day, name in (
+                ("How warm was it on 2026-10-01?", "2026-10-01", ""),
+                ("How warm was it on 26 November?", "2026-11-26",
+                 " 26 November is written 2026-11-26 here."),
+                ("And on April 10, 2026?", "2026-04-10",
+                 " 10 April is written 2026-04-10 here."),
+                ("How warm will it be tomorrow?", "2026-05-04",
+                 " Tomorrow is written 2026-05-04 here.")):
+            orders.write_text("\n".join(table))
+            _, _, rows, _ = turn([read_file(orders), "Fine."], lines=(
+                asked,), limits=asking["limits"])
+            given = rows[0]["given_text"]
+            assert f"\n{day}\t" in given, given
+            assert re.match(r"\[SALT picked these [\d,]+ of [\d,]+ words for "
+                            rf"the question\.{name}\]\n", given), given
+            # a short result is told of too
+            at = days.index(day)
+            orders.write_text("\n".join(table[at - 5:at + 5]))
+            _, _, rows, _ = turn([read_file(orders), "Fine."], lines=(asked,))
+            assert rows[0]["given_text"] == (
+                name and f"[{name.strip()}]\n") + orders.read_text(), rows
+        orders.write_text("\n".join(table))
+        for asked, held in (("How warm was it last week?", days[103:110]),
+                            ("How warm was it in August?", days[196:224])):
+            _, _, rows, _ = turn([read_file(orders), "Fine."], lines=(
+                asked,), limits=asking["limits"])
+            assert all(f"\n{day}\t" in rows[0]["given_text"]
+                       for day in held), (asked, rows[0]["given_text"])
+        # its lines come before those of other days
+        orders.write_text("\n".join(
+            f"{day} {hour}:15 the {'hall quay mill'.split()[hour % 3]} was "
+            "cleaned again" for day in days[110:130] for hour in range(10)))
+        _, _, rows, _ = turn([read_file(orders), "Fine."], lines=(
+            "What went wrong yesterday?",), limits=asking["limits"])
+        assert rows[0]["given_text"].count("\n2026-05-02 ") == 10, rows[0]
+    # and by the number of the long record that it is from
+    orders.write_text(json.dumps([{
+        "title": f"The hall {i} and the ladder behind it that nobody in this "
+        "house has moved", "user": {"login": f"ada{i}"}, "number": 4400 + i,
+        "body": "The ladder stands behind the hall. " * 40}
+        for i in range(9)]))
+    _, _, rows, _ = turn([read_file(orders), "Fine."], lines=(
+        "What does issue #4407 say?",), limits=asking["limits"])
+    assert any('"number": 4407' in ln and '"body"' in ln for ln in
+               rows[0]["given_text"].split("\n")), rows[0]["given_text"]
     orders.write_text("\n \t" * 50000)
     state, _, rows, _ = turn([read_file(orders), "Fine."], **asking)
     assert (rows[0]["words"], rows[0]["given"]) == (0, 0)
@@ -1747,8 +1799,55 @@ def check_command(tmp, turn):
         "hello world\nok")
 
 
+CODES = (
+    ("How warm was it on 2 January 2027 at 12:00?",
+     "2027-01-02T12:00:00Z|Jan 2|2nd January|2.1.2027|01/02/27|T12:00:30|"
+     "2 Jan, 2028 at 12:00|20270102T0800|2-Jan-2027|2nd of January",
+     "2028-02-10|2028-01-22|2.1 km|1.2|January 21|10:12:00|2028-01-02|"
+     "2.1.28|Jan 2, 2028|2 Jan 2028|20280102|2 janitors|1.2.1.7|"
+     "2028-02-01"), ("And on 1 October?", "2026-10-01|10/1|1/10/2026",
+                     "2026-01-10|2026-10-010|2026-11-01"),
+    ("What was told tomorrow?", "2026-05-04|4 May|5/4/26", "2027-05-04|5 May"),
+    ("What did we sell last week?", "2026-04-20|2026-04-26", "2026-04-19|"
+     "2026-04-27|2025-04-22"), ("And in May?", "2026-05-31|1 May", "1 June"),
+    ("What does issue #1234 say?", '"number": 1234,|issues/1234|GH-1234.',
+     "12345|91234|1234.5|1.1234|1234:56|ada1234"),
+    ("Is V3.0.10 out?", "tag v3.0.10:|(V3.0.10)", "v3.0.104|v3.0.1|v3.0.10.2"),
+    ("And 3.0.10?", "v3.0.10", "13.0.10"),
+    ("What is in `src/hall.yaml`?", "see src/hall.yaml:3", "src/hall.yamls"),
+    ("Who moved 3,000 crates?", "3000|3,000", "13,000|3,0001"),
+    ("Did look_up find ada@example.org?", "look_up(x)|ada@example.org",
+     "look_ups|look up"),
+    ("订单4471的状态", "4471", "44712"),
+    ("What's a well-known man of 7, don't you say?", "", "7|well-known|don't"),
+    ("", "", "a1"), (None, "", "a1"))
+
+
+# a Sunday, for the days that are told from today
+SUNDAY = mock.Mock(time=lambda: datetime(2026, 5, 3, 10).timestamp())
+# a question, a text and what a model is told of the days in it
+NOTES = (
+    ("What is on 26 November?", "2025-11-26, 2026-11-26T10:00:00Z, 2026-11-27",
+     "26 November is written 2025-11-26 and 2026-11-26 here."),
+    ("What is on 26 November 2026?", "11/26/25, 11/26/26, 26.11.2026",
+     "26 November is written 11/26/26 and 26.11.2026 here."),
+    ("What was new yesterday?", "DTSTART:20260502T100000Z\n2025-05-02",
+     "Yesterday is written 20260502 here."),
+    ("What do I have on Friday?", "2026-05-01, 2026-05-08, 2026-05-15",
+     "2026-05-01 is a Friday. 2026-05-08 is a Friday."),
+    ("What happened from 3 to 5 May?", "2026-05-03, 2026-05-04, 2026-05-05",
+     "3 May is written 2026-05-03 here. 5 May is written 2026-05-05 here."),
+    ("What is on 1 October?", "2026-01-10, 10/01/2026, 1.10.2026",
+     "1 October is written 1.10.2026 here."),
+    ("What is on 2 January?", "1/2 of it, Jan 2, 2 January 2026", ""),
+    ("What is on 2026-05-03?", "2026-05-03", ""),
+    ("What is on tomorrow?", "2025-05-04, 2026-05-05", ""),
+    ("What is new?", "2026-05-03", ""), (None, "2026-05-03", ""))
+
+
 def check_records(tok):
-    from salt.mcp.text import by_record, prepare_text, unfolded, words_in
+    from salt.mcp.text import (by_record, coded, day_note, holding,
+                               prepare_text, unfolded, words_in)
     long = "The ladder stands behind the hall and nobody has moved it. " * 12
 
     def lines(value):
@@ -1773,6 +1872,37 @@ def check_records(tok):
     head, *own = lines([{**twice, "text": long}])
     assert head == json.dumps(twice) and own and all(ln.startswith(
         '{"author": {"name": "Ada"}, "text": ') for ln in own), own
+    # what a question names by a number or by a day
+    with mock.patch.object(W, "time", SUNDAY):
+        for question, text, note in NOTES:
+            assert day_note(question, text) == note, (question, text)
+        asked = [(question, coded(question).values(), held, other)
+                 for question, held, other in CODES]
+    for question, codes, held, other in asked:
+        for lines_, wanted in ((held, True), (other, False)):
+            for line in filter(None, lines_.split("|")):
+                assert any(code.search(line.lower()) for code in codes
+                           ) == wanted, (question, line)
+    assert holding(dict(enumerate((
+        "Rope, e.g. 12 m", "Order 4711 of 2026", "at 5 p.m. on 4 May",
+        "see hall.py", "12 of them, 2026"))), coded(
+            "Is 4711 in hall.py, e.g. in 2026, or 12 on 4 May at 5 p.m.?")
+        ) == ({1, 3}, {2})
+    pasted = coded(f"Is it 4471? {' '.join(map(str, range(9999)))} Or 4472?")
+    assert {"4471", "4472"} <= set(pasted) and len(pasted) <= 200
+    # stands on every line of the record that has it
+    issues = [{"title": f"The hall {i} and the ladder behind it that nobody "
+               "in this house has moved",
+               "user": {"login": f"ada{i}", "id": 77000 + i, "type": "User"},
+               "number": 4400 + i, "made": f"2026-05-{i:02}T10:00:00Z",
+               "body": long} for i in range(10, 14)]
+    for question, said in (("Who wrote issue #4412?", '"number": 4412'),
+                           ("What came on 12 May?", '"made": "2026-05-12')):
+        for codes, wanted in ((coded(question), True), ({}, False)):
+            own = [ln for ln in prepare_text(
+                json.dumps(issues), tok, True, codes)[0] if "hall 12 " in ln]
+            assert len(own) > 3 and all(said in ln for ln in own[1:]
+                                        ) == wanted, own
     # a text that is blank, or only pictures, takes nothing with it
     shop = [{"from": "The shop", "id": 4471, "text": text} for text in (
         " \n" * 400, "<a><img></a>\n" * 200,

@@ -7,6 +7,7 @@ unit of its own. What stands between angle brackets is text ("< 2 mg/l",
 an address, a placeholder), unless the whole thing is a web page.
 """
 
+import calendar
 import html
 import json
 import re
@@ -75,6 +76,8 @@ _DATA_RE = re.compile(r"data:[\w.+/;=-]*;base64,[\w+/=%-]+")
 _END_RE = re.compile(r"(?<=[.!?])\s+")
 # writing that needs neither a capital nor a space after a full stop
 _STOP_RE = re.compile(r"[。！？।۔][」』”’）)]*")
+# where a word of a question ends, also in writing without spaces
+_WRITTEN_RE = re.compile(r"[\s\u3000-\u9fff\uac00-\ud7af\uff00-\uffef]+")
 # between two items of a list
 _ITEM_RE = re.compile(r"(?<=[,;،؛]) ")
 # no word is this long: data without spaces
@@ -237,23 +240,103 @@ def _plain(value, piece):
     return value
 
 
-def _names(record, most=None):
-    """The short values that a record is told by: who and what it is about
-    before other words, and those before numbers and codes. A record inside
-    it gives the first of its own, as a user their name, unless there is
-    little but records in it, as in a list of users by their numbers."""
+class Day:
+    """Finds a day in a text, in whatever way it is written there, but not
+    where it stands with another year."""
+
+    def __init__(self, year, month, day):
+        d, m, y = f"0?{day}", f"0?{month}", r"(?:19|20)\d\d"
+        name = (rf"(?:{calendar.month_name[month]}|"
+                rf"{calendar.month_abbr[month]}t?)\b\.?").lower()
+        self.day, self.year, self.written = str(day), year, re.compile(
+            rf"(?<!\d)({y})[-/]{m}[-/]{d}(?!\d)|(?<!\d)(?<!\d[-/])"
+            rf"(?:{m}[-/]{d}|{d}[-/]{m})(?:[-/]((?:19|20)?\d\d))?(?!\d)"
+            rf"|(?<![\d.]){d}\.{m}\.((?:19|20)?\d\d)?(?!\d)"
+            rf"|(?<!\d)({y}){month:02}{day:02}(?!\d)"
+            rf"|\b{name} {d}(?:st|nd|rd|th)?\b(?:,? ({y}))?"
+            rf"|(?<!\d){d}(?:st|nd|rd|th|\.)?(?: of)?[ -]{name}"
+            rf"(?:,?[ -]({y}))?")
+
+    def every(self, text):
+        for found in self.written.finditer(text) if self.day in text else ():
+            year = next(filter(None, found.groups()), "")
+            if not (year and self.year) or str(self.year).endswith(year):
+                yield found.group().strip(" .")
+
+    def search(self, text):
+        return next(self.every(text), None)
+
+
+def _asked(question):
+    """The question in small letters. A long message asks at its beginning
+    or at its end."""
+    said = (question or "").lower().split()
+    return " ".join(said if len(said) < 200 else said[:100] + said[-100:])
+
+
+def coded(question):
+    """What a question names that is no word, each with what finds it in a
+    line: a number, a version, a file, and a day in any writing of it."""
+    from salt.chat.when import days
+    said, found = _asked(question), {}
+    for word in _WRITTEN_RE.split(said):
+        code = re.sub(r"^\W+|(?:['\u2019]s)?\W*$", "", word[:300])
+        if len(code) > 1 and _ODD_RE.search(code):
+            # no part of a longer number or word, but 12:00 may be told as
+            # T12:00:00 and 3.0.1 as v3.0.1
+            before = (r"(?<!\d)" if code[0].isdigit() and not code.isdigit()
+                      else r"(?<![^\W_])") + r"(?<!\d[.:])"
+            after = (r"(?!\d|\.\d)" + r"(?!:\d)" * (":" not in code)
+                     if code[-1].isdigit() else r"(?![^\W_])")
+            found[code] = re.compile(
+                before + re.escape(code).replace(",", ",?") + after)
+    named, alone = days(said)
+    for _, *day in named:
+        # what is asked about "before 3 May" stands on other days
+        found[f"{'day' if alone else 'edge'} {day}".lower()] = Day(*day)
+    return found
+
+
+def day_note(question, text):
+    """How a text writes the days that a question names, told to a model:
+    a small one does not see that 2026-11-26 is the 26 November it was
+    asked about. Empty where none of them is written in numbers."""
+    from salt.chat.when import days
+    said, text, notes = _asked(question), text.lower(), []
+    for words, *day in days(said)[0]:
+        # 1/2 can be a half, and 5/4/2026 is in April or in May
+        written = " and ".join(list(dict.fromkeys(
+            found for found in Day(*day).every(text)
+            if words and found not in said and not re.search("[a-z]", found)
+            and re.search(r"\d{4}|[-/.]\d+[-/.]", found)
+            and not (day[2] < 13 and re.match(r"\d\d?[-/]", found))))[:3])
+        if written:
+            notes.append(f"{written} is {words}." if words[:2] == "a " else
+                         f"{words[0].upper()}{words[1:]} is written "
+                         f"{written} here.")
+    return " ".join(notes[:3])
+
+
+def _names(record, most=None, codes={}):
+    """The short values that a record is told by: what a question names it
+    by, then who and what it is about before other words, and those before
+    numbers and codes. A record inside it gives the first of its own, as a
+    user their name, unless there is little but records in it, as in a list
+    of users by their numbers."""
     kinds = Counter(map(type, record.values()))
     many = most is None and kinds[dict] > 8 * (kinds[int] + kinds[str])
     short, names = {}, {}
     for k, v in record.items():
         if isinstance(v, dict):
-            v = {} if many else _names(v, 1)
+            v = {} if many else _names(v, 1, codes)
         if (type(v) in (int, str, dict) and v not in ("", "<data>", {})
                 and len(str(v)) < NAME_WIDTH and "://" not in str(v)):
             short[k] = v
 
     def rank(k):
         said = str(short[k])
+        if any(code.search(said.lower()) for code in codes.values()):
+            return -1
         return 0 if _WHO_RE.search(k) else 1 + bool(
             _ID_RE.search(k) or 4 * sum(map(str.isdigit, said)) >= len(said)
             or max(map(len, said.split()), default=0) > 30)
@@ -308,7 +391,7 @@ def _columns(record):
             {k: v for k, v in record.items() if k not in table})
 
 
-def _pieces(text, width=RECORD_WIDTH):
+def _pieces(text, width=RECORD_WIDTH, codes={}):
     """A text in its order, each piece with whether it is a line of JSON, or
     HEAD for one in no record, and None for a text that stood in some. Every
     record of a JSON document is a line, so that what is picked keeps a
@@ -345,7 +428,7 @@ def _pieces(text, width=RECORD_WIDTH):
         else:
             if isinstance(value, list):     # a row, told by its columns
                 value = {str(i): v for i, v in enumerate(value)}
-            names = _names(value) if record else {}
+            names = _names(value, codes=codes) if record else {}
             rows, value = _columns(value)
             near, far, place = [], {}, {k: i for i, k in enumerate(value)}
             for k, v in value.items():
@@ -496,11 +579,12 @@ def _with_links(units):
     return out
 
 
-def prepare_text(text, tokenizer, links=False):
+def prepare_text(text, tokenizer, links=False, codes={}):
     """The units a selection picks from, in their order: every line and
     sentence with a letter or a digit in it, and every record of a JSON
     document. A link becomes <url> and leaves the sentence around it, unless
-    `links` are wanted.
+    `links` are wanted. Each line of a long record says which of the
+    `codes` of a question it is told by.
 
     Returns (units, the number of words that came in, those of the units
     that stand beside the records of a JSON document).
@@ -511,7 +595,7 @@ def prepare_text(text, tokenizer, links=False):
     from salt.engine.sentence_filter import _url_placeholder
 
     units, words, read, beside = [], 0, False, set()
-    for record, part in _pieces(text):
+    for record, part in _pieces(text, codes=codes):
         read = read or record is not False
         part = _LINK_RE.sub(
             lambda m: (m[0] if links and len(m[0]) < LINK_WIDTH
@@ -542,19 +626,47 @@ def prepare_text(text, tokenizer, links=False):
     return units, max(words, sum(len(u.split()) for u in units)), set()
 
 
-def asked_for(engine, question):
-    """What the selection looks for, from a question or from none."""
+def asked_for(engine, question, codes={}):
+    """What the selection looks for, from a question or from none. The
+    `codes` of the question are words to look for like its others."""
     from salt.engine.compressor import enrich_query
+    from salt.engine.trie_core import clean_text_words, expand_with_stems
     keywords, vector, nouns, _ = enrich_query(
         question, engine.tokenizer, engine.model, engine.device,
         engine.args.extended_stopwords, engine.args.bge_prefix)
-    return {"query_keywords": keywords, "query_embedding": vector,
-            "query_proper_nouns": nouns}
+    asked = {"query_keywords": keywords, "query_embedding": vector,
+             "query_proper_nouns": nouns}
+    if codes:
+        asked["query_proper_nouns"] = {*nouns, *codes}
+        asked["token_fn"] = lambda line: expand_with_stems(
+            clean_text_words(line)) | {code for code, held in codes.items()
+                                       if held.search(line.lower())}
+    return asked
 
 
-def pick(engine, rows, asked, word_budget):
+def holding(texts, codes):
+    """The places of the texts, a dict, that hold what a question names:
+    those with a number, a version or a file, and those with a day. Two
+    digits, a year or an "e.g." tell too little apart."""
+    texts = {i: text.lower() for i, text in texts.items()}
+    numbered, dated = set(), set()
+    for name, code in codes.items():
+        if name.startswith("day "):
+            found = dated
+        elif not re.fullmatch(r"edge .*|..?|\D{3}|(?:19|20)\d\d", name):
+            found = numbered
+        else:
+            continue
+        found.update(i for i, text in texts.items() if code.search(text))
+    return numbered, dated
+
+
+def pick(engine, rows, asked, word_budget, codes={}, beside=()):
     """The sentences of a text that serve a question best, or that cover
-    the text best without one.
+    the text best without one. Those with a number that the question names
+    come first, up to half of the budget, then those of its days, up to
+    three quarters. Those at the places `beside` the others, such as the
+    units of a table, come along where they are short.
 
     A budget too small for any whole sentence is raised to one, so a short
     text comes back as its best sentence rather than as nothing.
@@ -565,9 +677,17 @@ def pick(engine, rows, asked, word_budget):
     from salt.engine.celf import coverage_select
     from salt.engine.chat_text import is_short_unit
     from salt.engine.trie_core import profile_themes
-    sizes = [row["n_words"] for row in rows]
-    if sum(sizes) <= word_budget:
-        return [row["sent_idx"] for row in rows], word_budget, 1.0
+    sizes = {row["sent_idx"]: row["n_words"] for row in rows}
+    if sum(sizes.values()) <= word_budget:
+        return sorted(sizes), word_budget, 1.0
+
+    def words(places):
+        return sum(sizes[i] for i in places)
+
+    held = {i for i in sizes if i in beside}
+    held = held if 10 * words(held) <= word_budget else set()
+    word_budget -= words(held)
+    rows = [row for row in rows if row["sent_idx"] not in held]
     args = engine.args
     kw_df, themes = profile_themes(rows, args.theme_percentile)
 
@@ -575,8 +695,26 @@ def pick(engine, rows, asked, word_budget):
         return coverage_select(rows, kw_df, themes, words, lam=args.lam,
                                query_mass_ratio=args.query_mass, **asked)
 
-    whole = [n for n, row in zip(sizes, rows)
-             if not is_short_unit(row["text"])] or sizes
+    def best(places, room):
+        if words(places) > room:
+            places = {sr.sent_idx for sr in select([
+                row for row in rows if row["sent_idx"] in places], room)[0]}
+        return places
+
+    numbered, dated = holding(
+        {row["sent_idx"]: row["text"] for row in rows}, codes)
+    first = best(numbered, word_budget // 2)
+    first |= best(dated - first, 3 * word_budget // 4 - words(first))
+    if first:
+        first |= best({row["sent_idx"] for row in rows} - first,
+                      word_budget - words(first))
+        covered = themes & {word for row in rows if row["sent_idx"] in first
+                            for word in row["keyword_weights"]}
+        return (sorted(held | first), word_budget + words(held),
+                round(len(covered) / max(len(themes), 1), 4))
+
+    whole = [row["n_words"] for row in rows if not is_short_unit(row["text"])
+             ] or [row["n_words"] for row in rows]
     wanted, tight = word_budget, word_budget < min(whole)
     if tight:
         word_budget = max(whole)
@@ -590,5 +728,5 @@ def pick(engine, rows, asked, word_budget):
         # a short line serves best, and others fit beside it
         word_budget = wanted
         selected, stats = select(rows, word_budget)
-    return (sorted(sr.sent_idx for sr in selected), word_budget,
-            stats.get("theme_coverage_pct", 0))
+    return (sorted(held | {sr.sent_idx for sr in selected}),
+            word_budget + words(held), stats.get("theme_coverage_pct", 0))

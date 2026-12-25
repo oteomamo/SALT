@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.199
+## 3.0.0 - 3.0.200
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -646,6 +646,10 @@ the details, and the 2.11 section below lists each step.
   name, and each part of a long record says which one it is from.
 - **3.0.198** A file or a paste that holds the words a chat format uses
   between messages can no longer open a message of its own.
+- **3.0.200** `salt_compress` and the excerpts of a chat's tool results
+  give the lines that hold a number, a version, a file or a day of the
+  question first. A day is found however the text writes it, `tomorrow`
+  and `last Friday` too.
 
 ## 2.11.0 - 2.11.123
 

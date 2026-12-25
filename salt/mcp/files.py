@@ -15,7 +15,7 @@ import numpy as np
 from salt.mcp.errors import ToolError
 from salt.mcp.memory import (Book, closeness, count_tokens, says_all,
                              shared_words, terms_of)
-from salt.mcp.text import asked_for, pick
+from salt.mcp.text import asked_for, coded, holding, pick
 
 # how many files stay ready, and how long one question reads on in a file.
 # The parts that share words with it go first, and the next question goes
@@ -99,15 +99,16 @@ class File(Book):
         self.read = {}          # what the encoder found in a row
         self.warnings = warnings
 
-    def encode(self, engine, question):
-        """Read on for ENCODE_S seconds."""
+    def encode(self, engine, question, named=frozenset()):
+        """Read on for ENCODE_S seconds, first where the `named` rows are."""
         from salt.engine.compressor import build_prose_sent_data
         shared, _ = shared_words([self], terms_of(question))
         parts = [range(a, min(a + BATCH, len(self.texts)))
                  for a in range(0, len(self.texts), BATCH)]
         end = time.monotonic() + ENCODE_S
         for part in sorted((p for p in parts if p[0] not in self.read),
-                           key=lambda p: -shared[p].max()):
+                           key=lambda p: (named.isdisjoint(p),
+                                          -shared[p].max())):
             found, *_ = build_prose_sent_data(
                 [self.texts[i] for i in part], engine.tokenizer,
                 engine.model, engine.device, engine.args.max_keywords_ratio,
@@ -147,19 +148,21 @@ def ask(engine, path, question, budget, max_chars, doc_root, least, most):
     room = room if most is None else min(room, most)
     rows, note, coverage = book.rows, "", 1.0
     if total > room:
+        codes = coded(question)
+        named = set().union(*holding(dict(enumerate(book.texts)), codes))
         with engine.lock:
-            book.encode(engine, question)
-            asked = asked_for(engine, question)
+            book.encode(engine, question, named)
+            asked = asked_for(engine, question, codes)
         ready = [book.read[i] for i in sorted(book.read)]
         left = len(book.texts) - len(ready)
         if left:
             note = (f"{left} of {len(book.texts)} sentences were not read "
                     f"yet, asking again goes on with them")
-        elif (closeness([book], asked["query_embedding"]).max() < FAR
-              and not says_all([book], terms_of(question))):
+        elif (not named and not says_all([book], terms_of(question))
+              and closeness([book], asked["query_embedding"]).max() < FAR):
             note = ("no sentence of this file is close to the question, so "
                     "the answer may not be in it")
-        rows, room, coverage = pick(engine, ready, asked, room)
+        rows, room, coverage = pick(engine, ready, asked, room, codes)
     parts = []
     for n, i in enumerate(rows):
         if n and rows[n - 1] == i - 1:

@@ -319,6 +319,14 @@ async def check_texts(session):
     some = await ask(f"{rack}\n{long}\n{rack.upper()}", 0.3)
     assert some["stats"]["kept_words"] > 0.2 * some["stats"]["orig_words"], (
         "a long sentence left a budget of short lines unused", some)
+    # a row is found by the number that the question names
+    sold = "\n".join(f"{4000 + i}, {'rope sail lamp'.split()[i % 3]}, "
+                     f"{i % 7 + 1} pieces" for i in range(150))
+    for n in (4007, 4081, 4142):
+        kept = payload(await session.call_tool("salt_compress", {
+            "text": sold, "budget_pct": 0.05,
+            "query": f"What was sold as number {n}?"}))["compressed"]
+        assert f"{n}, " in kept, (n, kept)
     none = await ask("---\n* * *\n", 1.0)
     assert not none["compressed"] and none["note"], none
     assert set(none["stats"]) == STAT_KEYS, none
@@ -2635,6 +2643,7 @@ def check_hooks(root):
 
 def check_file_questions(root):
     from salt.engine import compressor
+    from salt.mcp import files
     from salt.mcp.errors import ToolError
     from salt.mcp.server import Engine, compress_call
     engine = Engine("cpu").ready()
@@ -2686,6 +2695,19 @@ def check_file_questions(root):
                     encoding="utf-8")
     whole = ask(question)
     assert whole["compressed"] == page.read_text(), whole
+
+    # a row is found by the day or the number that a question names, and
+    # what holds it is read first
+    table, sold = root / "sales.txt", [
+        f"{4000 + i}, 2026-{i // 28 + 1:02}-{i % 28 + 1:02}, "
+        f"{i % 7 + 1} pieces" for i in range(336)]
+    table.write_text("\n".join(sold), encoding="utf-8")
+    with mock.patch.object(files, "ENCODE_S", 0):
+        for asked, row in (("How many pieces went on 26 November?", sold[305]),
+                           ("What was sold as number 4111?", sold[111])):
+            out = ask(asked, table, budget_pct=0.05)
+            assert row in out["compressed"], (asked, out)
+            assert "were not read yet" in out["note"], out
 
     page.write_text(" ".join(rules + [fact]), encoding="utf-8")
     shorter = ask()["stats"]

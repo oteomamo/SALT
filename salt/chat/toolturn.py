@@ -21,7 +21,7 @@ from salt.chat.runner import (BEGIN_KEY, render_prompt, SPECIAL_KEY,
 from salt.engine.chat_text import count_words
 from salt.engine.session_trie import TOOL_RESULT
 from salt.mcp.client import can_do
-from salt.mcp.text import unfolded, words_in
+from salt.mcp.text import day_note, unfolded, words_in
 
 RESULT_WORDS = 1500
 MAX_CALLS = 6
@@ -532,7 +532,8 @@ class ToolRound:
         if left is not None:
             room = min(room, left)
         if words <= limit and have <= max(room, LEAST_ROOM):
-            return text, ""
+            day = day_note(self.question, text)
+            return f"[{day}]\n{text}" if day else text, ""
         if left is not None and left < LEAST_ROOM:
             return NO_ROOM, ", no room for it"
         self.settle()
@@ -545,7 +546,9 @@ class ToolRound:
             excerpt(state, text, self.question, want) or laid,
             desk.words(runner)), room)
         given = min(words, count_words(picked))
-        return (tools.EXCERPT.format(full=words, given=given) + picked,
+        day = day_note(self.question, picked)
+        return (tools.EXCERPT.format(full=words, given=given, day=day and
+                                     f" {day}") + picked,
                 f", {given:,} of them given to the model")
 
     def _file(self, state, record, status, result, given):

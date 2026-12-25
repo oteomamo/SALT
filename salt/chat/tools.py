@@ -52,9 +52,8 @@ REWORDED = (
      "  When the user asks about a file or an earlier turn and it is not "
      "covered,\n  call the tool that can look it up. Only when none can, say "
      "that the\n  selected sentences don't show it."))
-EXCERPT = ("[An excerpt. The full result has {full:,} words, and SALT picked "
-           "these {given:,} for the question. If the answer is not in them, "
-           "say so.]\n")
+EXCERPT = ("[SALT picked these {given:,} of {full:,} words for the "
+           "question.{day}]\n")
 _KNOWN = (
     "What the user keeps in {other}files, notes or other places, and what "
     "you do not know about the user, their people and their plans, can only "
