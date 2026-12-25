@@ -71,10 +71,11 @@ Reports about these areas are especially valuable:
   no port.
 - **`saltChat --mcp`.** The file names programs, and saltChat starts them
   with your rights, so read a file somebody else wrote before you use it.
-  A tool runs after a yes at the prompt, or without one when the `allow`
-  list of that file names it. What a tool returns is text from outside.
-  Anything in it that starts a tool you did not allow, or that passes for a
-  message of yours, is a vulnerability.
+  It can also name addresses, and what the model writes into a call goes
+  there. A tool runs after a yes at the prompt, or without one when the
+  `allow` list of that file names it. What a tool returns is text from
+  outside. Anything in it that starts a tool you did not allow, or that
+  passes for a message of yours, is a vulnerability.
 - **Roster files.** An entry of a roster can name any command to start
   (`spawn.command`), and `/worker start` or `--workers-autostart` runs it.
   Read a roster somebody else wrote before you pass it to `--roster`, as

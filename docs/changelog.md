@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.198
+## 3.0.0 - 3.0.199
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -632,14 +632,15 @@ the details, and the 2.11 section below lists each step.
 - **3.0.188** `scripts/run_datasets.sh` takes the first card that
   `CUDA_VISIBLE_DEVICES` allows. `GPU=1` in front of the command still
   picks one by hand.
-- **3.0.193, 3.0.196, 3.0.197** `saltChat --mcp FILE` gives the chat
-  model the tools of MCP servers, from the same JSON file that other
-  clients read. A tool runs after your yes, or without a question when
-  the file's `allow` list names it. A long result is read as an excerpt
-  chosen for your question, and the whole of it stays on disk. Before
-  each turn the model is asked which tool could help, and `--mcp-pick`
-  changes who picks. The results of the tools that a server's `remember`
-  list names stay in memory like an attached file.
+- **3.0.193, 3.0.196, 3.0.197, 3.0.199** `saltChat --mcp FILE` gives the
+  chat model the tools of MCP servers, from the same JSON file that
+  other clients read. A tool runs after your yes, or without a question
+  when the file's `allow` list names it. A long result is read as an
+  excerpt chosen for your question, and the whole of it stays on disk.
+  Before each turn the model is asked which tool could help, and
+  `--mcp-pick` changes who picks. The results of the tools that a
+  server's `remember` list names stay in memory like an attached file. A
+  server that runs already is named by its `url`.
 - **3.0.194** JSON given to `salt_compress` or returned by a tool of the
   chat is read record by record, so a value that is picked keeps its
   name, and each part of a long record says which one it is from.

@@ -12,9 +12,10 @@ The file that names them is the one other clients read:
 question. `remember` is the other: what these tools return is kept in the
 conversation's memory like an attached file. includeTools and excludeTools
 choose which tools of a server are offered at all, and ${NAME} stands for
-a variable of the shell. Everything else in an entry that is not known here
-is left alone, so one file serves several clients, and what another client
-was told to run without a question is asked about here.
+a variable of the shell. A server that runs already has a `url`, and may
+have `headers`, in place of the command. Everything else in an entry that
+is not known here is left alone, so one file serves several clients, and
+what another client was told to run without a question is asked about here.
 
 The SDK is asynchronous and the prompt is not, so one background thread
 owns an event loop and every server lives in one task of it, from its
@@ -48,6 +49,7 @@ GIVEN_UP = "given up on with Ctrl-C"
 CLOSED, TIMEOUT_CODES = "Connection closed", (408, -32001)
 # ${NAME}, ${NAME:-what else}, and ${env:NAME} as some editors write it
 _VARIABLE = re.compile(r"\$\{(?:env:)?(\w+)(?::-([^}]*))?\}")
+_ADDRESS = re.compile(r"(\w+://)(?:[^\s/'\"]*@)?([^\s/?#'\"]+)([^\s'\"]*)")
 
 
 class ConfigError(ValueError):
@@ -75,6 +77,9 @@ class ServerSpec:
     only: tuple = None
     without: tuple = ()
     remember: tuple = ()
+    url: str = ""
+    headers: dict = field(default_factory=dict)
+    sse: bool = False
 
     def offers(self, tool):
         return ((self.only is None or tool in self.only)
@@ -154,12 +159,12 @@ def load_config(path):
         missing = []
         entry = _filled(entry, missing)
         command = entry.get("command") or ""
-        if entry.get("url") and not command:
-            missing.insert(0, "it is reached over a URL, and only servers "
-                              "started by a command are supported")
-        elif not isinstance(command, str) or not command.strip():
-            command = ""
-            missing.append("it has no command in the file")
+        url = "" if command else (entry.get("url") or entry.get("httpUrl")
+                                  or entry.get("serverUrl") or "")
+        if not (isinstance(command, str) and command.strip()
+                or isinstance(url, str) and url.strip()):
+            command, url = "", ""
+            missing.append("it has no command and no url in the file")
         if entry.get("disabled"):
             missing.insert(0, "disabled in the file")
         cwd = entry.get("cwd") or None
@@ -170,7 +175,10 @@ def load_config(path):
             None if entry.get("includeTools") is None
             else _texts(entry, "includeTools", name),
             _texts(entry, "excludeTools", name),
-            _texts(entry, "remember", name)))
+            _texts(entry, "remember", name), url,
+            {k: v.strip() for k, v in _pairs(entry, "headers", name).items()},
+            entry.get("type", "sse" if re.split("[?#]", url)[0].endswith(
+                "/sse") else "") == "sse"))
     return out
 
 
@@ -187,6 +195,8 @@ class Server:
         self.client = None
         self.task = None
         self.leave = None
+        self.status = None
+        self.forgot = False
         self.log_at = 0
         self.settled = threading.Event()
 
@@ -212,6 +222,20 @@ class Server:
         while len(lines) > 1 and lines[-1].startswith("    "):
             lines[-2:] = [f"{lines[-2]} {lines[-1].strip()}"]
         return lines[-1].strip()[:200]
+
+
+def _keyless(text):
+    """A text whose addresses lost what may hold a key: the user in them,
+    and all that stands behind the host."""
+    return _ADDRESS.sub(lambda m: m[1] + m[2] + (
+        "/..." if m[3].strip("/") else m[3]), text)
+
+
+def _stays(home, there):
+    """Whether a redirect may take the headers of an entry along: to the
+    same host, and never out of https."""
+    return (there.host == home.host
+            and (there.scheme == "https" or home.scheme == "http"))
 
 
 def _root(exc):
@@ -281,20 +305,64 @@ class Servers:
         return next(s for s in self.servers if s.name == name)
 
     # ── the loop's side ──────────────────────────────────────────────────
+    @staticmethod
+    @contextlib.asynccontextmanager
+    async def _lines(server, log):
+        """What is written to a server and read from it."""
+        spec = server.spec
+        if not spec.url:
+            from mcp import StdioServerParameters
+            from mcp.client.stdio import stdio_client
+            async with stdio_client(StdioServerParameters(
+                    command=spec.command, args=list(spec.args),
+                    env=dict(spec.env), cwd=spec.cwd,
+                    encoding_error_handler="replace"), errlog=log) as lines:
+                yield lines
+            return
+        from mcp.client.sse import sse_client
+        from mcp.client.streamable_http import (create_mcp_http_client,
+                                                streamable_http_client)
+
+        async def note(response):
+            # what a tool asks while it runs is answered in the session too
+            server.status, asked = response.status_code, response.request
+            if (server.status in (400, 404) and asked.method == "POST"
+                    and "mcp-session-id" in asked.headers
+                    and b'"method":"tools/' in asked.content):
+                server.forgot = True
+
+        async def at_home(request):
+            if not _stays(type(request.url)(spec.url), request.url):
+                for name in spec.headers:
+                    request.headers.pop(name, None)
+
+        def web(*args, **kwargs):
+            http = create_mcp_http_client(*args, **kwargs)
+            http.event_hooks = {"request": [at_home], "response": [note]}
+            # quiet for long is no reason to end: a start and a call have
+            # their own limits
+            http.timeout = type(http.timeout)(START_SECONDS, read=None)
+            return http
+
+        if spec.sse:
+            async with sse_client(spec.url, headers=dict(spec.headers),
+                                  httpx_client_factory=web) as lines:
+                yield lines
+        else:
+            async with web(headers=dict(spec.headers)) as http:
+                async with streamable_http_client(
+                        spec.url, http_client=http) as lines:
+                    yield lines
+
     async def _live(self, server):
         spec = server.spec
         server.leave = asyncio.Event()
         try:
-            from mcp import Client, StdioServerParameters
-            from mcp.client.stdio import stdio_client
-            params = StdioServerParameters(
-                command=spec.command, args=list(spec.args),
-                env=dict(spec.env), cwd=spec.cwd,
-                encoding_error_handler="replace")
+            from mcp import Client
             _log_folder(self.log_dir)
             with open(server.log_path, "a", encoding="utf-8") as log:
                 server.log_at = os.fstat(log.fileno()).st_size
-                async with Client(stdio_client(params, errlog=log)) as client:
+                async with Client(self._lines(server, log)) as client:
                     tools, cursor = [], None
                     while True:
                         page = await client.list_tools(cursor=cursor)
@@ -323,7 +391,20 @@ class Servers:
 
     @staticmethod
     def _reason(server, exc):
-        spec = server.spec
+        spec, status = server.spec, server.status or 0
+        said = " ".join(_keyless(str(exc)).split())[:200]
+        if spec.url:
+            if status in (401, 403):
+                return (f"it asks for a login (HTTP {status}): a key for it "
+                        f"goes into its \"headers\"")
+            if status >= 400:
+                return f"HTTP {status}: {said}" + (
+                    '. An older server needs "type": "sse" in its entry'
+                    if status in (404, 405) and not spec.sse else "")
+            if "header value" in said or isinstance(exc, UnicodeEncodeError):
+                return "a value in its \"headers\" cannot be sent"
+            host = re.match(r"(\w+://)?(?:[^/?#]*@)?([^/?#]*)", spec.url)
+            return f"no MCP server at {host[1] or ''}{host[2]}: {said}"
         if isinstance(exc, FileNotFoundError):
             if spec.cwd and not os.path.isdir(spec.cwd):
                 return f"there is no folder {spec.cwd!r}"
@@ -337,7 +418,7 @@ class Servers:
         if str(exc) == CLOSED:
             last = server.last_words()
             return "it ended at once" + (f": {last}" if last else "")
-        return f"{type(exc).__name__}: {' '.join(str(exc).split())[:200]}"
+        return f"{type(exc).__name__}: {said}"
 
     # ── the prompt's side ────────────────────────────────────────────────
     def start(self, only=None, slow=None):
@@ -354,7 +435,7 @@ class Servers:
                  if s.state != OFF and s.state != READY
                  and (only is None or s.name == only)]
         for s in fresh:
-            s.state, s.why, s.tools = STARTING, "", []
+            s.state, s.why, s.tools, s.status = STARTING, "", [], None
             s.settled.clear()
             s.task = asyncio.run_coroutine_threadsafe(self._live(s),
                                                       self.loop)
@@ -411,10 +492,29 @@ class Servers:
             log.propagate = False
 
     def call(self, name, tool, arguments, seconds):
-        """Run one tool and wait for it. Ctrl-C cancels the call on the
-        server's side too and goes on to the caller."""
+        """Run one tool and wait for it. A server at an address that was
+        started anew does not know this session and refuses the call before
+        it runs, so it is asked once more in a new one. A tool's own error
+        can look the same, but then the server still lists its tools."""
         server = self[name]
-        t0 = time.monotonic()
+        out = self._call(server, tool, arguments, seconds)
+        if server.forgot and out.status == "error":
+            server.forgot = False
+            self.look()
+            if not server.forgot:
+                return out
+            self.stop(name)
+            self.start(only=name)
+            if server.why == GIVEN_UP:
+                raise KeyboardInterrupt
+            if server.state == READY:
+                out = self._call(server, tool, arguments, seconds)
+        return out
+
+    def _call(self, server, tool, arguments, seconds):
+        """Ctrl-C cancels the call on the server's side too and goes on to
+        the caller."""
+        t0, server.status, server.forgot = time.monotonic(), None, False
         if server.state != READY or server.client is None:
             return Outcome("died", self._gone(server))
         future = asyncio.run_coroutine_threadsafe(
@@ -437,7 +537,9 @@ class Servers:
                     or isinstance(exc, concurrent.futures.CancelledError)):
                 self._ended(server)
                 return Outcome("died", self._gone(server), took)
-            return Outcome("error", str(exc)[:1000], took)
+            refused = server.spec.url and server.status in (401, 403)
+            return Outcome("error", self._reason(server, exc) if refused
+                           else str(exc)[:1000], took)
         return Outcome("error" if result.is_error else "ok",
                        result_text(result), time.monotonic() - t0)
 

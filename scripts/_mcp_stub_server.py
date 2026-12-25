@@ -2,7 +2,8 @@
 """A small MCP server for the tool suite: one tool that answers, one that
 fails, one that refuses, one that waits, one that ends the server, and one
 that returns the text of a file. `refuse` as the first argument makes it end
-at once.
+at once, and `streamable-http PORT` or `sse PORT` lets it answer at an
+address.
 
 A test helper, not a tool: nothing here is installed.
 """
@@ -59,4 +60,7 @@ def read_text(path: str) -> str:
         return fh.read()
 
 
-server.run("stdio")
+if sys.argv[1:]:
+    server.run(sys.argv[1], port=int(sys.argv[2]))
+else:
+    server.run("stdio")

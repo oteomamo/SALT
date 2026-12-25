@@ -46,13 +46,26 @@ saltChat starts every program of the file with your rights, and `npx` and
 somebody else wrote before you use it.
 
 `allow` is saltChat's own key. The tools it names run without a
-question, so it is the place for tools that only read. A server that is
-reached over a URL is left out with a note, since only servers started
-as a program are supported.
+question, so it is the place for tools that only read.
 
 A server is given only the basic variables of your shell, such as `HOME`
 and `PATH`. Name what else it needs under `env`, where `${API_KEY}`
 stands for the variable of that name.
+
+A server that runs already, on this machine or elsewhere, is named by
+its address, with the key it asks for:
+
+```json
+"issues": {
+  "url": "https://example.org/mcp",
+  "headers": {"Authorization": "Bearer ${ISSUES_TOKEN}"}
+}
+```
+
+An older server that answers with an event stream needs `"type": "sse"` in
+its entry too, unless its address ends in `/sse`. What the model writes
+into a call leaves your machine when the server is elsewhere. A server
+that wants you to log in through a browser does not work here.
 
 A long tool list costs tokens and makes the choice harder, so offer only
 what you need. `"includeTools": [...]` names the tools a server may
