@@ -45,8 +45,10 @@ Reports about these areas are especially valuable:
 
 - **Document ingestion.** PDFs and text files are parsed by
   `salt/chat/pdfio.py` (built on pypdf) through `salt@`, `attach@`, `/doc`,
-  and `salt --doc`. A malicious document should at worst fail to ingest,
-  never execute code or escape the session directory.
+  `salt --doc` and the `salt_ingest_document` tool of `salt-mcp`. A
+  document must never run code or write outside the session folder. One
+  made to use up the time or the memory of the machine is worth a report
+  as well.
 - **Saved sessions.** A conversation under `salt/chat/sessions/` keeps its
   state in a pickle file (`state.pkl`), a format that can run code while it
   is read. SALT takes only numbers, text and lists of them from it and
@@ -59,6 +61,24 @@ Reports about these areas are especially valuable:
 - **Path handling.** Conversation ids and staged file names resolve to
   directories and files under the repository. Anything that lets them
   escape those directories is a vulnerability.
+- **`salt-mcp`.** The client of this server is often a model that acts on
+  text from elsewhere. It can read and add to every conversation in the
+  sessions folder. By default it can also have any `.pdf`, `.txt`, `.md`,
+  `.rst` or `.text` file read that your account can read. `--doc-root`
+  limits those to one folder and `--read-only` refuses every change. A way
+  around either flag is a vulnerability. The server talks to the program
+  that started it and opens no port.
+- **Roster files.** An entry of a roster can name any command to start
+  (`spawn.command`), and `/worker start` or `--workers-autostart` runs it.
+  Read a roster somebody else wrote before you pass it to `--roster`, as
+  you would read a script.
+- **Model replies.** What a model says is printed without the control codes
+  a terminal obeys, such as the ones that clear the screen or fill the
+  clipboard.
+- **File access.** A conversation folder holds what was said and the text
+  of the attached files. SALT creates it for your account alone. Folders
+  made by earlier versions keep the rights they had, and
+  `chmod 700 salt/chat/sessions` closes them all to other accounts.
 - **Model loading.** Model weights are fetched from Hugging Face and run
   locally through transformers or vLLM.
 
