@@ -524,6 +524,21 @@ class SessionTrie:
         self._kw_df_drop(self.keyword_weights[row])
         self._lex.pop(self.texts[row], None)
 
+    def mask_rows(self, rows):
+        """Take rows out of memory for good and say how many there were.
+        The verbatim-dedupe hash of one goes with it unless a living row
+        still says the same, so that saying it again stores it again."""
+        rows = [i for i in rows if self.alive[i]]
+        for i in rows:
+            self._retire(i)
+        if rows:
+            self._seen_hashes -= (
+                {self._norm_hash(self.texts[i]) for i in rows}
+                - {self._norm_hash(t) for t, on in zip(self.texts, self.alive)
+                   if on})
+            self.dirty = True
+        return len(rows)
+
     def _lines_of(self, source):
         """The hashes of what a file's branch holds."""
         return {self._norm_hash(t) for t, s, on
@@ -845,20 +860,7 @@ class SessionTrie:
         n_evict = len(live_conv) - int(cap)
         if n_evict <= 0:
             return 0
-        for i in live_conv[:n_evict]:
-            # Derived state follows the row out of memory, or the cap
-            # would bound what selection reads while the tokens of every
-            # sentence ever said stayed resident.
-            self._retire(i)
-        # The verbatim-dedupe hash goes with it: a masked sentence that no
-        # living row holds must be judged afresh when it is sent again, not
-        # dropped against a dead row (the near-dup path withdraws for the
-        # same reason).
-        self._seen_hashes -= (
-            {self._norm_hash(self.texts[i]) for i in live_conv[:n_evict]}
-            - {self._norm_hash(t) for t, on in zip(self.texts, self.alive)
-               if on})
-        return n_evict
+        return self.mask_rows(live_conv[:n_evict])
 
     # ── compression ───────────────────────────────────────────────────────
     def _sent_data(self):
@@ -1893,7 +1895,10 @@ class SessionTrie:
             self._disk = self._stamp()
             return self
         n, turn = self._synced
-        if self._in_common(whole):
+        same = self._in_common(whole)
+        # what either side took out of memory stays out
+        whole.mask_rows([i for i in range(min(n, same)) if not self.alive[i]])
+        if same:
             if self._n_compress > whole._n_compress:
                 whole.drift_ema = self.drift_ema
             have = set(whole.kw_order)
@@ -1952,7 +1957,7 @@ class SessionTrie:
         if save and kept and not set(disk.texts).issuperset(mine):
             # a program that knows of no other one saved over these rows
             self._synced = kept, self.turns[kept]
-        if save and self.n_sentences > self._synced[0]:
+        if save and (self.dirty or self.n_sentences > self._synced[0]):
             try:
                 self.save()
             except OSError:

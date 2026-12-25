@@ -49,6 +49,9 @@ salt/chat/cli.py, outside this harness. Asserts:
      gate off (the default path), ingests again and lands in a living
      row. Masking withdraws the row's verbatim-dedupe hash, so the
      always-on dedupe no longer drops the re-send against a dead row.
+ 13. A row taken out by its number is masked the same way: it is in no
+     selection, stays out when another program that still had it saves
+     last, and its words can be said again.
 
 Needs the BGE encoder (downloaded to the HF cache on first use). CPU is
 the default device; the run takes well under a minute. The checks are
@@ -354,6 +357,33 @@ def main():
             "the re-sent masked sentence did not land in a living row")
         print(f"verbatim re-send: masked row {masked_row} re-ingested with "
               f"the near-dup gate off (stale hash discarded on masking)")
+
+        # 13. one row taken out, and another program saves after that
+        ours, _, _ = build(tmp, "gone", None, tok, mdl, args.device)
+        ours.save()
+        theirs = SessionTrie("gone", cache_dir=tmp, model_name=BGE_MODEL)
+        row = conv_rows(ours)[0]
+        text = ours.texts[row]
+        assert (ours.mask_rows([row]), ours.mask_rows([row])) == (1, 0)
+        ours.save()
+        theirs.dirty = True
+        theirs.save()
+        theirs = SessionTrie("gone", cache_dir=tmp, model_name=BGE_MODEL)
+        assert not theirs.alive[row] and theirs.n_alive == ours.n_alive
+        comp = theirs.compress(query=text, budget_pct=BUDGET, tokenizer=tok,
+                               model=mdl, device=args.device)
+        assert row not in comp["selected_sent_idx"], "it is still shown"
+        rec = theirs.add_turn(text, role="user", tokenizer=tok, model=mdl,
+                              device=args.device)
+        assert rec["added"] == 1, "it cannot be said again"
+        # taken out while the disk was full, and the other one saves first
+        row = conv_rows(ours)[1]
+        ours.mask_rows([row])
+        theirs.save()
+        ours.refresh()
+        assert not ours.alive[row] and not ours.dirty, "it came back"
+        print("by number: a row is in no selection, stays out when another "
+              "program saves before or after it, and can be said again")
 
         print("PASS")
     finally:
