@@ -29,6 +29,16 @@ for hybrid attention models such as Qwen3.5. To turn it off, for
 example while chasing a server error, end the command with
 `-- --no-enable-prefix-caching`.
 
+The server answers programs on this machine, but not web pages. Left
+alone, vLLM lets any website you have open in a browser send it prompts
+and read the replies, so `saltServe` only lets in pages of
+`http://localhost`. `saltChat` is no web page and is not affected. To use
+a web interface with the server, name its address:
+
+```bash
+saltServe qwen05 -- --allowed-origins '["http://localhost:3000"]'
+```
+
 ## Connect a chat
 
 ```bash

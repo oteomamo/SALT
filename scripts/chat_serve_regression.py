@@ -24,7 +24,9 @@ the serve seam end to end:
      names a --max-model-len that fits and the server starts all the same.
      Nothing is said when it fits, when --max-model-len already does, or
      when the model's config does not tell. A card that is too full
-     already is named instead.
+     already is named instead. Of all web pages only those of
+     http://localhost may call the server, unless --allowed-origins is
+     passed, which comes last and wins.
   4. Launcher refusals: unknown model, bad --vllm-bin, a bad port, and a
      bad --gpu token fail with actionable messages before anything starts.
   5. Stub fault injection (a local fake server, no GPU): mid-stream error
@@ -33,7 +35,8 @@ the serve seam end to end:
      request server-side, and an over-window prompt sends exactly the
      last budget token ids.
   6. saltServe boots the server: /v1/models answers under the alias and
-     carries the context window.
+     carries the context window, and a page of another website is turned
+     away.
   7. Client errors: a dead port and a wrong model fail with messages that
      name the fix.
   8. Prompt parity: the serve client's post-truncation token counts match a
@@ -239,6 +242,8 @@ def check_launch():
         solo = serve.build_cmd("vllm", fake, "h", 1, "bfloat16", 0.9, None,
                                0, [])
         assert solo.count("--enable-prefix-caching") == 1, solo
+        assert json.loads(solo[solo.index("--allowed-origins") + 1]) == [
+            "http://localhost"], solo
         multi = serve.build_cmd("vllm", fake, "h", 1, "bfloat16", 0.8,
                                 ["0", "1"], 4096, ["--trust-remote-code"])
         assert (multi.index("--enable-prefix-caching")
@@ -276,6 +281,9 @@ def check_launch():
                     seen["cmd"])
                 assert "--tokenizer" not in seen["cmd"], seen["cmd"]
                 plain = seen["cmd"]
+                own = ["--allowed-origins", '["http://localhost:3000"]']
+                serve.main(["m", "--", *own])
+                assert seen["cmd"][-2:] == own, seen["cmd"]
                 engine["/w"] = "/fixed"
                 serve.main(["m", "--", "--no-enable-prefix-caching"])
                 at = seen["cmd"].index("--tokenizer")
@@ -404,7 +412,8 @@ def main():
           "before the passthrough, the command unchanged when no tokenizer "
           "needs correcting, --vllm-bin's bin directory and its resolved "
           "target's lead PATH, PATH untouched without it, a window too long "
-          "for the card noted with a length that fits, and a full card named")
+          "for the card noted with a length that fits, a full card named, "
+          "and only this machine's own web pages let in")
 
     cfg, cap, share = pick_model(args.gpu)
     model = cfg["alias"]
@@ -504,8 +513,13 @@ def main():
         assert card, ("server never became ready; log tail:\n"
                       + Path(log.name).read_text()[-2000:])
         assert card["id"] == model and card.get("max_model_len")
+        asked = requests.options(f"{url}/v1/completions", timeout=5, headers={
+            "Origin": "https://a-website.example",
+            "Access-Control-Request-Method": "POST"})
+        assert "Access-Control-Allow-Origin" not in asked.headers, (
+            "any website may use the server")
         print(f"6. saltServe serves {card['id']} "
-              f"(window {card['max_model_len']})")
+              f"(window {card['max_model_len']}), and not to every website")
 
         try:
             make_runner(cfg, "cuda", "vllm-serve",

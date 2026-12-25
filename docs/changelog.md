@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.144
+## 3.0.0 - 3.0.145
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -462,6 +462,9 @@ the details, and the 2.11 section below lists each step.
 - **3.0.144** When a model's context window is too long for the card,
   `saltChat --backend vllm` and `saltServe` name a `--max-model-len`
   that should fit. A card that something else has filled is named too.
+- **3.0.145** `saltServe` no longer lets every website open in a browser
+  use the server. Pass `-- --allowed-origins` with the address of a web
+  interface to let it in.
 
 ## 2.11.0 - 2.11.123
 

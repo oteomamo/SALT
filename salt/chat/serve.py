@@ -152,9 +152,11 @@ def build_cmd(vllm_bin, cfg, host, port, dtype, gpu_mem_util, gpus,
               max_model_len, extra, tokenizer=None):
     """The ``vllm serve`` argv. Several cards add --tensor-parallel-size so
     vLLM shards the weights across them; one card adds nothing (the flag
-    defaults to 1). A tokenizer directory adds --tokenizer. Everything in
-    ``extra`` is appended unchanged, after --enable-prefix-caching, so a
-    passed --no-enable-prefix-caching or --tokenizer wins."""
+    defaults to 1). A tokenizer directory adds --tokenizer. Left alone,
+    vLLM lets every website a browser has open call the server, so only
+    this machine's own pages are named. Everything in ``extra`` is appended
+    unchanged and last, so a passed --no-enable-prefix-caching, --tokenizer
+    or --allowed-origins wins."""
     cmd = [vllm_bin, "serve", cfg["path"],
            "--served-model-name", cfg["alias"],
            "--enable-prompt-tokens-details",
@@ -168,7 +170,8 @@ def build_cmd(vllm_bin, cfg, host, port, dtype, gpu_mem_util, gpus,
         cmd += ["--max-model-len", str(max_model_len)]
     if tokenizer:
         cmd += ["--tokenizer", tokenizer]
-    return cmd + ["--enable-prefix-caching"] + list(extra)
+    return cmd + ["--allowed-origins", '["http://localhost"]',
+                  "--enable-prefix-caching"] + list(extra)
 
 
 def build_env(base_env, gpus, vllm_bin=None):
