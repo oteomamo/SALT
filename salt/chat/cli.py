@@ -2908,22 +2908,27 @@ def switch_model(state, name):
                                    backend=state.backend,
                                    **state.backend_opts)
         warn_prompt_budget(state)  # new model may have a smaller window
+        return
     except (Exception, KeyboardInterrupt) as exc:
         support.report_failure(cfg, exc, state.backend)
-        gc.collect()  # drop the failed load's partial allocations first
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-        if prev_cfg is None or prev_cfg["alias"] == cfg["alias"]:
-            print("No model loaded - use /model <name> when ready.")
-            return
-        print(f"Reloading previous model {prev_cfg['alias']} ...")
-        try:
-            state.runner = make_runner(prev_cfg, device=state.device,
-                                       backend=state.backend,
-                                       **state.backend_opts)
-        except (Exception, KeyboardInterrupt) as exc2:
-            print(support.failure_line(prev_cfg["alias"], exc2))
-            print("No model loaded - use /model <name> when ready.")
+        if state.runner is not None:    # a key pressed right after it loaded
+            state.runner.unload()
+            state.runner = None
+    # out here the error is gone, and with it what the failed load held
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+    if prev_cfg is None or prev_cfg["alias"] == cfg["alias"]:
+        print("No model loaded - use /model <name> when ready.")
+        return
+    print(f"Reloading previous model {prev_cfg['alias']} ...")
+    try:
+        state.runner = make_runner(prev_cfg, device=state.device,
+                                   backend=state.backend,
+                                   **state.backend_opts)
+    except (Exception, KeyboardInterrupt) as exc:
+        print(support.failure_line(prev_cfg["alias"], exc))
+        print("No model loaded - use /model <name> when ready.")
 
 
 def warn_unloadable(config, backend):

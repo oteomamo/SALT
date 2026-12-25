@@ -64,7 +64,8 @@ speaker itself.
 
 When a model cannot load, the start ends with one line naming the
 error, plus a hint line when the model's config shows the cause, and
-leaves no empty session behind.
+leaves no empty session behind. When `/model` cannot load the new model,
+the one you had comes back.
 
 Some model repositories bring Python code of their own, which would run
 with your account's rights. `saltChat` leaves that code alone, and a

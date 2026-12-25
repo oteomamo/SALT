@@ -69,6 +69,9 @@ CPU only, no model weights. Asserts:
  17. Python code that a model brings along does not run, and nothing asks
      about it, on either backend and in eval.py. The refusal names
      --trust-remote-code, which lets it run and reaches every loader.
+ 18. What a failed load had put on the card is gone before the previous
+     model is loaded again, and unloading a model also drops the error of
+     its last turn, whose traceback holds it.
 
 Usage:
     python scripts/chat_models_regression.py
@@ -90,6 +93,7 @@ import sys
 import tempfile
 import threading
 import time
+import weakref
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from multiprocessing import resource_tracker
 from pathlib import Path
@@ -1519,6 +1523,67 @@ def check_own_code(root):
           "flag reaches every loader")
 
 
+class Weights:
+    """What a load keeps on the card."""
+
+
+def check_let_go():
+    held = []
+
+    def fail():
+        weights = Weights()
+        held.append(weakref.ref(weights))
+        raise RuntimeError("CUDA out of memory")
+
+    def make(cfg, **opts):
+        assert not [ref for ref in held if ref()], "the card is still full"
+        if cfg["alias"] == "big":
+            fail()
+        return SimpleNamespace(alias=cfg["alias"], cfg=cfg,
+                               unload=lambda: None)
+
+    state = SimpleNamespace(runner=make({"alias": "small"}),
+                            max_new_tokens=None, device="cpu", backend="hf",
+                            backend_opts={})
+    out = io.StringIO()
+    with mock.patch.object(cli, "make_runner", make), \
+            mock.patch.object(cli, "resolve_model",
+                              lambda name: {"alias": name}), \
+            contextlib.redirect_stdout(out):
+        cli.switch_model(state, "big")
+    assert "Reloading previous model small" in out.getvalue(), out.getvalue()
+    assert state.runner and state.runner.alias == "small", out.getvalue()
+
+    loaded = ["small"]
+
+    def one_at_a_time(cfg, **opts):
+        assert not loaded, f"{cfg['alias']} beside {loaded}"
+        loaded.append(cfg["alias"])
+        return SimpleNamespace(alias=cfg["alias"], cfg=cfg,
+                               unload=loaded.clear)
+
+    state.runner.unload = loaded.clear
+    with mock.patch.object(cli, "make_runner", one_at_a_time), \
+            mock.patch.object(cli, "resolve_model",
+                              lambda name: {"alias": name}), \
+            mock.patch.object(cli, "warn_prompt_budget",
+                              side_effect=KeyboardInterrupt), \
+            contextlib.redirect_stdout(out):
+        cli.switch_model(state, "other")
+    assert loaded == [state.runner.alias] == ["small"], loaded
+
+    runner = ChatRunner.__new__(ChatRunner)
+    try:
+        fail()
+    except RuntimeError as exc:
+        runner._gen_error = exc
+    assert held[-1]()
+    runner.unload()
+    assert not held[-1](), "the failed turn kept its model"
+    print("18. letting go: a model that failed to load is off the card before "
+          "the previous one returns, and so is one whose last turn failed")
+
+
 def main():
     check_fixtures()
     check_registered()
@@ -1537,6 +1602,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         check_ctrl_c(tmp)
         check_own_code(Path(tmp))
+    check_let_go()
     print("PASS")
 
 

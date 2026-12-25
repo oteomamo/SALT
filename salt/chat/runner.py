@@ -355,6 +355,7 @@ class ChatRunner:
         """Free the GPU before loading a different model."""
         self.model = None
         self.tokenizer = None
+        self._gen_error = None      # its traceback holds the model as well
         gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()

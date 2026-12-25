@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.142
+## 3.0.0 - 3.0.143
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -457,6 +457,8 @@ the details, and the 2.11 section below lists each step.
   its own. A model that cannot do without it is refused with a sentence
   that names the new `--trust-remote-code`, in `saltChat` and in
   `eval.py`.
+- **3.0.143** When `/model` cannot load a model because the card is too
+  small, the one you had comes back.
 
 ## 2.11.0 - 2.11.123
 
