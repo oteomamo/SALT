@@ -969,6 +969,45 @@ def extract_pdf_text(path, say=print):
     return text, len(pages)
 
 
+# the charsets old web pages name, and what browsers read under five of them
+_CHARSET_RE = re.compile(
+    rb"(?:charset|encoding)\s*=\s*[\"']?(windows-125[0-8]"
+    rb"|iso-8859-(?:1[013-6]|[1-9])|koi8-[ru]|(?:shift_|x-s)jis"
+    rb"|euc-(?:jp|kr)|gb(?:2312|k|18030)|big5)\b", re.IGNORECASE)
+_READ_AS = {"iso-8859-1": "cp1252", "shift_jis": "cp932",
+            "x-sjis": "cp932", "gb2312": "gb18030", "gbk": "gb18030"}
+
+
+def _read_text(path, say):
+    """The text of a file in the coding its first bytes show, else UTF-8.
+    Where that fits few of its letters, the one a web page names, or the
+    one of older Windows programs."""
+    raw = path.read_bytes()
+
+    def read(coding):
+        # a file may have been saved with "\ufffd" for a letter lost before
+        text = raw.decode(coding, "replace")
+        saved = raw.decode(coding, "ignore").count("\ufffd")
+        return text, text.count("\ufffd") - saved
+
+    # a log cut while it was written may open with zeros
+    coding = "utf-8" if raw[:2] == b"\0\0" else json.detect_encoding(raw)
+    text, lost = read(coding)
+    foreign = len(text) - len(text.encode("ascii", "ignore"))
+    if coding == "utf-8" and b"\0" not in raw and 2 * lost > foreign:
+        named = (path.suffix.lower() in PAGE_SUFFIXES
+                 and _CHARSET_RE.search(raw[:4096]))
+        name = named[1].decode().lower() if named else "cp1252"
+        text, lost = read(_READ_AS.get(name, name))
+        if not named:
+            say(f"note: {path.name} is not saved as UTF-8 and was read as "
+                f"Western European text. If its letters look wrong, save it "
+                f"as UTF-8 first.")
+    if lost:
+        say(f"note: {lost:,} characters of {path.name} could not be read.")
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def read_document(path, say=print):
     """Dispatch by suffix: (text, n_pages|None). Raises ExtractionError.
     `say` is told what had to be left out."""
@@ -982,10 +1021,12 @@ def read_document(path, say=print):
             f".pdf, .html or plain text "
             f"({', '.join(sorted(PLAIN_SUFFIXES))}).")
     try:
-        text = p.read_text(encoding="utf-8", errors="replace")
+        text = _read_text(p, say)
     except OSError as exc:
         raise ExtractionError(f"Could not read {p}: {exc}") from exc
     if suffix in PAGE_SUFFIXES:
         from salt.mcp.text import page_text
         text = page_text(f"<html>{text}")   # also when it is a piece of one
+    if not text.strip():
+        raise ExtractionError(f"{p}: there is no text in it.")
     return text, None

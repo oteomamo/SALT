@@ -487,6 +487,11 @@ with its date. The lines of an entry in an address book stay in one
 piece, with or without a blank line between the entries, and so do the
 rows of a small table.
 
+A text file does not have to be UTF-8. UTF-16 is recognized, an old web
+page is read in the charset it names, and any other file is read as
+Western European text, which a note says. A second note says how many
+characters could not be read. A file without any text is refused.
+
 ## What conversation text keeps
 
 Messages are stored the way you typed them. Code keeps its generics,

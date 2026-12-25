@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.128
+## 3.0.0 - 3.0.129
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -415,6 +415,10 @@ the details, and the 2.11 section below lists each step.
   written for papers no longer drop what stands below "References" in a
   CV or a line such as "15 end users", and one very long message no
   longer runs a chat export together.
+- **3.0.129** Text files that are not saved as UTF-8 are read right:
+  UTF-16 as Windows Notepad writes it, old web pages in the charset they
+  name, and other files as Western European text with a note. A file
+  without any text is refused in a clear sentence.
 
 ## 2.11.0 - 2.11.123
 

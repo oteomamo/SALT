@@ -36,6 +36,9 @@ following invariants hold:
   pages     a web page, or a piece of one, is read without its tags,
             scripts and comments: a row of a table is a line, a link
             keeps its words, and a text file keeps every sign
+  codings   a text file or a web page is read in the coding it was saved
+            in, a note says where that is a guess and how much could not be
+            read, and a file without text is refused
   time      a line of any length and a file of any number of lines take
             time by their length: values with no space between them, long
             runs of dots, dashes, spaces or digits, a paragraph and a
@@ -445,6 +448,55 @@ def page_checks():
                                 "here."])
 
 
+def coding_checks():
+    note = "The café opens at seven.\r\nMüller keeps the key, it costs 40 €."
+    rows = note.split("\r\n")
+
+    def read(name, raw):
+        said = []
+        (Path(tmp) / name).write_bytes(raw)
+        try:
+            text = read_document(Path(tmp) / name, said.append)[0]
+        except ExtractionError as exc:
+            return str(exc)
+        return stored(text), said
+
+    with tempfile.TemporaryDirectory() as tmp:
+        check("UTF-8, UTF-16 and UTF-32 are read, with a mark or without",
+              all(read("note.txt", note.encode(coding)) == (rows, [])
+                  for coding in ("utf-8", "utf-8-sig", "utf-16", "utf-16-le",
+                                 "utf-16-be", "utf-32")))
+        got, said = read("note.txt", note.encode("cp1252"))
+        check("so are the accents of older Windows programs, with a note",
+              got == rows and len(said) == 1 and "not saved as UTF-8" in
+              said[0] and "note.txt" in said[0])
+        old = (("windows-1251", "cp1251", "Гавань открывается в семь."),
+               ("ISO-8859-1", "cp1252", "The café’s key costs 40 €."),
+               ("Shift_JIS", "cp932", "港は七時に開きます①"),
+               ("x-sjis", "cp932", "鍵は受付にあります"),
+               ("gb2312", "gb18030", "港口早上七點開放"))
+        check("a web page is read in the charset it names",
+              all(read("old.html", f'<meta content="text/html; charset={name}"'
+                       f"><p>{text}</p>".encode(coding)) == ([text], [])
+                  for name, coding, text in old))
+        got, said = read("cut.txt", (note + "\n").encode() * 3
+                         + b"The rest \xff\xfe is gone.")
+        check("damage in a UTF-8 file is counted and the rest stays",
+              rows[0] in got and rows[1] in got and said ==
+              ["note: 2 characters of cut.txt could not be read."])
+        lost = "The caf\ufffd opens at seven, M\ufffdller has a key for Jörg."
+        check("a letter that was lost before the file was saved is no damage",
+              read("note.txt", lost.encode()) == ([lost], []))
+        check("a log that opens with zeros is read",
+              read("log.txt", b"\0" * 64 + b"10:30 the pump starts\n")[0]
+              == ["10:30 the pump starts"])
+        check("a file without text is refused",
+              all("there is no text in it" in read(name, raw)
+                  for name, raw in (("a.txt", b""), ("a.md", b" \r\n\n"),
+                                    ("a.html", b"<body><script>go()</script>"
+                                               b"</body>"))))
+
+
 def late(*_):
     raise TimeoutError("this should have come to an end")
 
@@ -664,6 +716,7 @@ def main():
     synthetic_checks()
     line_checks()
     page_checks()
+    coding_checks()
     time_checks()
     damaged_checks()
     real_pdf_checks()
