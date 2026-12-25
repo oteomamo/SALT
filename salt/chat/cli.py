@@ -76,7 +76,7 @@ from salt.chat import scoring
 from salt.chat import support
 from salt.chat.serve import (check_gpus, default_gpu_mem_util,
                              parse_gpu_list)
-from salt.chat.asked import (TEXT_SHARE, asked_part, dated_part,
+from salt.chat.asked import (LONG_WORDS, TEXT_SHARE, asked_part, dated_part,
                              search_part)
 from salt.chat.shortturn import acknowledgement_only, fuse_with_question
 from salt.engine.chat_text import as_stored, count_words, keep_chat_unit
@@ -2768,7 +2768,7 @@ def add_to_trie(state, text, role, source=None, origin=None, sentences=None,
     if keep is None and role == "user" and state.short_turns != "off":
         keep = keep_chat_unit
         if (state.short_turns == "fuse" and context
-                and acknowledgement_only(text)):
+                and context != NO_REPLY and acknowledgement_only(text)):
             text = fuse_with_question(text, context)
             # A fused ack quotes the SAME question on both sides, so "yes
             # [in reply to: Q]" and "no [in reply to: Q]" score near
@@ -3755,6 +3755,8 @@ def compress_kwargs(state, line, excl, switches, query_embedding=None,
             "exclude_sent_idx": excl}
 
 
+# what stands among the recent messages for a reply that came to nothing
+NO_REPLY = "(The reply was cut off before it began.)"
 THINK_HINT = ("note: the reply ended inside its reasoning, so it was not "
               "kept - raise {knob}{toggle}")
 THINK_TOGGLE = (" or set gen.chat_template_kwargs {{\"enable_thinking\": "
@@ -4074,10 +4076,13 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
     if reply:
         submit_ingest(state, reply, "assistant", save=state.sync_ingest,
                       filed_at=filed_at)  # seam: --no-assistant-memory
-        # tail only grows in pairs so strict chat templates always see
-        # alternating roles (a replyless user turn still reaches the trie)
+    # tail only grows in pairs so strict chat templates always see
+    # alternating roles, and out of view the line of a replyless turn
+    # would come back as a memory block of its own. A long text that was
+    # stopped would fill every prompt, so it is only remembered
+    if reply or not interrupted or count_words(line) <= LONG_WORDS:
         state.tail.append({"role": "user", "content": line})
-        state.tail.append({"role": "assistant", "content": reply})
+        state.tail.append({"role": "assistant", "content": reply or NO_REPLY})
         state.compact_tail()
         submit_tail_save(state)
     if not state.sync_ingest:

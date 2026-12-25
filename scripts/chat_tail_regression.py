@@ -35,10 +35,13 @@ exclusion seam end to end. Groups:
      the recent messages hold every row, under --memory-floor as well,
      and has one again when a row left them, when they are longer than
      the model's window, for a question about one of the days they were
-     said on, for a line that names some day while a row is from another
+     said on, for a question about some day while a row is from another
      one, with a file, which it is then drawn from alone, and under
-     --no-tail-exclude. Without a block a line that names some day has
-     the day of the turn in front of it, and any other line nothing.
+     --no-tail-exclude. Without a block a question about some day has
+     the day of the turn in front of it, and any other line nothing. A
+     line whose reply came to nothing stays in view, unless it is a long
+     text that was stopped, and a "yes" after it is not stored as an
+     answer to it.
 
 Needs the BGE encoder (downloaded to the HF cache on first use). CPU is
 the default device; the run takes about a minute.
@@ -302,6 +305,29 @@ def check_all_on_screen(tmp, tok, mdl, device):
     block = ask(st, question)
     assert "rooftop solar" in block and "twenty panels" not in block, block
 
+    st = chat("lost", "--short-turns", "fuse")
+    st.runner.replies = [""]
+    lost = "Does a string inverter need a room of its own?"
+    ask(st, lost)
+    assert ask(st, question) == "", "a line without a reply made a block"
+    assert st.runner.prompts[-1][-3:-1] == [
+        {"role": "user", "content": lost},
+        {"role": "assistant", "content": cli.NO_REPLY}], st.tail
+    st.runner.replies = [""]
+    ask(st, lost)
+    assert ask(st, "sure") == "" and "sure" in st.trie.texts, st.trie.texts
+
+    def stopped(messages, **overrides):
+        raise KeyboardInterrupt
+        yield
+
+    st.runner.stream_chat = stopped
+    text = " ".join(f"Panel {i} came off the old roof." for i in range(50))
+    for line, stays in ((lost, True), (text, False)):
+        with redirect_stdout(io.StringIO()):
+            cli.chat_turn(st, line, filed_at=DAY_TWO)
+        assert (st.tail[-2]["content"] == line) is stays, st.tail[-2]
+
     st = chat("filed")
     st.trie.add_turn(DOC_TEXT, role="doc", tokenizer=tok, model=mdl,
                      device=device, source=DOC_NAME)
@@ -312,8 +338,9 @@ def check_all_on_screen(tmp, tok, mdl, device):
     assert ask(chat("floor", "--memory-floor", "auto"), question) == ""
     assert "rooftop solar" in ask(chat("over", "--no-tail-exclude"), question)
     print("all on the screen: no memory block while the recent messages hold "
-          "every row, only the day of the turn in front of a line that names "
-          "one, and a block again for a row that left them, a window too "
+          "every row, a line without a reply among them, only the day of the "
+          "turn in front of a line that names one, and a block again for a "
+          "row that left them, a window too "
           "small for them, a question about one of their days, a file, and "
           "under --no-tail-exclude")
 

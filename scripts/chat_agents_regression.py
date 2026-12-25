@@ -10538,11 +10538,12 @@ def check_template_opened(tmp, tok, mdl):
         try:
             templated(ALWAYS_TEMPLATE, state.worker("w").opened().tokenizer)
             templated(TOGGLE_TEMPLATE, state.worker("w2").opened().tokenizer)
-            tail = list(state.tail)
             ask = "what size battery does that argue for"
             said = worker_turn_line(state, f"@w {ask}")
             assert capped in said and said.count(hint) == 1, said
-            assert state.tail == tail, (
+            assert state.tail[-2:] == [
+                {"role": "user", "content": ask},
+                {"role": "assistant", "content": cli.NO_REPLY}], (
                 "a reply that never left its reasoning entered the tail")
             assert any(ask in t for t in state.trie.texts), state.trie.texts
             assert not any("size the bank from" in t
@@ -10566,13 +10567,12 @@ def check_template_opened(tmp, tok, mdl):
                 templated(template, state.worker(name).opened().tokenizer)
                 offload_line(state, f"@{name} size the bank")
                 assert prompt_end(name) == end, prompt_end(name)
-                tail = list(state.tail)
                 said = worker_turn_line(state, f"@{name} and for the autumn")
                 assert prompt_end(name) == end, (
                     f"@{name} asked {prompt_end(name)!r} where /offload "
                     f"asks {end!r}")
                 if content is None:
-                    assert state.tail == tail, state.tail[-1]
+                    assert state.tail[-1]["content"] == cli.NO_REPLY, said
                     assert said.count(cli.THINK_HINT.format(
                         knob=cli.limit_knob(name),
                         toggle=cli.WORKER_THINK_TOGGLE)) == 1, said
@@ -11663,12 +11663,13 @@ def check_cut_off_thought(tmp, tok, mdl):
 
             # a write-up that ran out keeps nothing and says what raises
             # its limit, for the roster's model and for the session's own
-            tail = list(state.tail)
+            lost = [{"role": "user", "content": ask},
+                    {"role": "assistant", "content": cli.NO_REPLY}]
             out = turn(f"/agent {ask}", "maybe</think>9 kWh.", plan, muse)
             hint = cli.THINK_HINT.format(knob=cli.limit_knob("boss"),
                                          toggle="")
             assert "1. w: answered, 2 words" in out, out
-            assert out.count(hint) == 1 and state.tail == tail, out
+            assert out.count(hint) == 1 and state.tail[-2:] == lost, out
 
             state.roster = R.Roster(path="<test>", entries=entries[:1])
             state.runner = VLLMServeChatRunner(
@@ -11677,7 +11678,7 @@ def check_cut_off_thought(tmp, tok, mdl):
             boss.httpd.canned = CannedReplies([plan, muse])
             out = agent_line(state, f"/agent {ask}")
             hint = cli.THINK_HINT.format(knob=cli.limit_knob(), toggle="")
-            assert out.count(hint) == 1 and state.tail == tail, out
+            assert out.count(hint) == 1 and state.tail[-2:] == lost, out
         finally:
             with redirect_stdout(io.StringIO()):
                 cli.close_ingest(state)
@@ -11796,11 +11797,10 @@ def check_other_marks(tmp, tok, mdl):
             assert "<think>\nmaybe ten\n</think>\n\nNine kWh." in out, out
             assert state.tail[-1]["content"] == "Nine kWh.", state.tail[-1]
 
-            tail = list(state.tail)
             s.httpd.pieces = [opener + "maybe ten, as"]
             out = worker_turn_line(state, f"@w {ask}")
             assert "ended inside its reasoning" in out, out
-            assert state.tail == tail, state.tail[-1]
+            assert state.tail[-1]["content"] == cli.NO_REPLY, state.tail[-1]
             out = agent_line(state, "/offload size it")
             assert "[w] error" in out and "all reasoning" in out, out
             state.ingest.drain()

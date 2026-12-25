@@ -699,13 +699,19 @@ page lists them all with when to reach for each. In concept:
   near-duplicate check stays off by default.
 - **Recent messages.** The last exchanges ride in the prompt verbatim,
   and selection skips those same sentences while they are visible, so
-  the budget buys older context instead of repeating what is on
-  screen. While they hold the whole conversation, as through your first
-  nine messages, a turn has no memory block, or one drawn from the
-  attached files alone. Only a question about one of several days on
-  screen still gets one, since a block says when each message was said.
-  Their themes start counting as shown once they leave the recent
-  window. `--no-tail-exclude` restores the old overlapping selection.
+  the budget buys older context instead of repeating what is on screen.
+  A message whose reply came to nothing, stopped before its first word
+  or ended inside its reasoning, stays among them, and in place of the
+  reply the model reads that it was cut off. Only a message of more than
+  250 words is left to the memory block when you stop its reply, so that
+  it does not fill every prompt after it. While the recent messages hold
+  the whole conversation, as through your first nine messages, a turn
+  has no memory block, or one drawn from the attached files alone. Only
+  when some of them are from another day does a question that asks when,
+  or has a word of the calendar in it, still get one, since a block says
+  when each message was said. Their themes start counting as shown once
+  they leave the recent window. `--no-tail-exclude` restores the old
+  overlapping selection.
 - **Key stability.** Remembered discounts are keyed to branches of a
   tree that is rebuilt every turn. `--stable-coverage-keys` freezes the
   session's keyword order so those keys keep matching as it grows.

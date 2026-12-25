@@ -847,7 +847,9 @@ def check_template_thinking(tmp, tok, mdl, device):
         assert rows[0]["answer"] == "" and rows[0]["think"] == capped, rows[0]
         assert rows[1]["answer"] == "A nitrile gasket suits it.", rows[1]
         assert rows[1]["think"] == "Nitrile holds up.", rows[1]
-        assert state.tail == [{"role": "user", "content": second},
+        assert state.tail == [{"role": "user", "content": first},
+                              {"role": "assistant", "content": cli.NO_REPLY},
+                              {"role": "user", "content": second},
                               {"role": "assistant",
                                "content": "A nitrile gasket suits it."}], state.tail
         assert any(first in t for t in state.trie.texts), state.trie.texts
