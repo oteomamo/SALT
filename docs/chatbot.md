@@ -88,7 +88,7 @@ conversation for both. The [MCP server](mcp.md) page has the setup.
 | `attach@<file>` | attach in full: uncompressed text rides in every prompt |
 | `/model` | list registered models, `/model <name>` switches (session kept) |
 | `/add <hf_id> [alias]` | download and register another model |
-| `/doc <path>` | ingest a text or PDF file into the trie |
+| `/doc <path>` | ingest a file from any folder into the trie, its path may stand in quotes |
 | `/budget <pct>` | set the memory budget (`0.3` or `30`) |
 | `/scope` | which attached files a turn searches: `auto` lets the rule choose, `off` searches every file, `<file>[,<file>]` names them |
 | `/summary` | whether a turn that asks for a summary selects as one: `auto` reads the wording, `off` never does, `next` marks the next turn by hand |

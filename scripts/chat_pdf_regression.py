@@ -39,6 +39,9 @@ following invariants hold:
   codings   a text file or a web page is read in the coding it was saved
             in, a note says where that is a guess and how much could not be
             read, and a file without text is refused
+  typed     /doc, salt@ and attach@ find a file under its name as it is, in
+            quotes and with its spaces escaped, also with two spaces or a
+            quote in it
   time      a line of any length and a file of any number of lines take
             time by their length: values with no space between them, long
             runs of dots, dashes, spaces or digits, a paragraph and a
@@ -56,8 +59,11 @@ extraction is nondeterministic and the assertions must hold on every
 variant.
 """
 
+import contextlib
+import io
 import os
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -66,8 +72,10 @@ import textwrap
 import time
 import zlib
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
-from salt.chat import pdfio
+from salt.chat import cli, pdfio
 from salt.chat.pdfio import (ExtractionError, PaperText,
                              _restore_math_glyphs, clean_pdf_pages,
                              is_protected_unit, keep_rule, read_document,
@@ -497,6 +505,43 @@ def coding_checks():
                                                b"</body>"))))
 
 
+def typed_checks():
+    names = ("plain.txt", "my  notes.txt", "Anna's list.txt", 'a "b" c.txt')
+    got, out = [], io.StringIO()
+
+    def take(state, text, role, source=None, **_):
+        got.append(source)
+        return {"added": 1, "filtered": 0, "n_total": 1}
+
+    state = SimpleNamespace(
+        trie=SimpleNamespace(attached_sources=[]), full_attachments={},
+        save_full_attachment=lambda name, text: got.append(name),
+        count_tokens=len)
+    with tempfile.TemporaryDirectory() as tmp, mock.patch.multiple(
+            cli, FILES_DIR=Path(tmp), add_to_trie=take,
+            warn_prompt_budget=lambda state: None):
+        def find(line):
+            got.clear()
+            with contextlib.redirect_stdout(out):
+                cli.handle_input(state, line)
+            return got == [name]
+
+        ways = (str, shlex.quote, lambda s: re.sub(r"([ '\"])", r"\\\1", s))
+        ok = []
+        for name in names:
+            (Path(tmp) / name).write_text("Door code: 4471\n")
+            ok += [find(f"{at}{way(name)}") for way in ways
+                   for at in ("salt@", "attach@")]
+            ok += [find(f"/doc {way(f'{tmp}/{name}')}") for way in ways]
+        check("a file is found as it is, in quotes and with escaped spaces",
+              all(ok))
+        out.truncate(0)
+        name = "nowhere.txt"
+        check("a missing one is said to be missing",
+              not find('/doc "no where.txt"') and not find("salt@'")
+              and out.getvalue().count("No such file") == 2)
+
+
 def late(*_):
     raise TimeoutError("this should have come to an end")
 
@@ -717,6 +762,7 @@ def main():
     line_checks()
     page_checks()
     coding_checks()
+    typed_checks()
     time_checks()
     damaged_checks()
     real_pdf_checks()

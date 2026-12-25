@@ -26,6 +26,7 @@ import json
 import math
 import os
 import re
+import shlex
 import shutil
 import signal
 import string
@@ -2643,6 +2644,16 @@ def staged_files():
                   and p.name != "README.md")
 
 
+def unquoted(name):
+    """A file name without the quotes or backslashes that a terminal puts
+    around the spaces in it."""
+    try:
+        words = shlex.split(name)
+    except ValueError:   # a quote in the name itself
+        return name
+    return words[0] if len(words) == 1 else name
+
+
 def resolve_staged(name):
     """Bare names resolve ONLY in the staging dir (matching what the listing
     and TAB completion show); explicit paths must look like paths."""
@@ -2654,7 +2665,10 @@ def resolve_staged(name):
             alt = FILES_DIR / (name + ".pdf")
             if alt.is_file():
                 candidate = alt
-    return candidate if candidate.is_file() else None
+    if candidate.is_file():
+        return candidate
+    plain = unquoted(name)
+    return resolve_staged(plain) if plain != name else None
 
 
 def list_staged(state):
@@ -3039,7 +3053,10 @@ def handle_command(line, state):
         if not rest:
             print("Usage: /doc <path>")
         else:
-            ingest_doc(state, " ".join(rest))
+            path = line.split(None, 1)[1].strip()
+            if not Path(path).expanduser().is_file():
+                path = unquoted(path)
+            ingest_doc(state, path)
     elif cmd == "/budget":
         try:
             val = normalize_budget(float(rest[0]))
