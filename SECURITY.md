@@ -47,12 +47,15 @@ Reports about these areas are especially valuable:
   `salt/chat/pdfio.py` (built on pypdf) through `salt@`, `attach@`, `/doc`,
   and `salt --doc`. A malicious document should at worst fail to ingest,
   never execute code or escape the session directory.
-- **Saved sessions.** `saltChat` session folders under `salt/chat/sessions/`
-  contain pickled state (`state.pkl`) that is loaded on resume. Unpickling
-  is code execution by design, so resuming a session folder you did not
-  create yourself is unsafe. Reports that make this boundary tighter are
-  welcome, as are reports about anything that lets a remote input write
-  into a session folder.
+- **Saved sessions.** A conversation under `salt/chat/sessions/` keeps its
+  state in a pickle file (`state.pkl`), a format that can run code while it
+  is read. SALT takes only numbers, text and lists of them from it and
+  refuses a file that names anything to be run. It also refuses a folder
+  with a link in it, which could lead what it writes to a file elsewhere.
+  So opening a session folder somebody else made runs nothing. What the
+  folder says still reaches the model as memory. Reports of a way around
+  this are welcome, as are reports about anything that lets a remote input
+  write into a session folder.
 - **Path handling.** Conversation ids and staged file names resolve to
   directories and files under the repository. Anything that lets them
   escape those directories is a vulnerability.

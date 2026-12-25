@@ -129,6 +129,12 @@ class SessionPool:
             trie = SessionTrie(conversation_id, cache_dir=self.cache_dir,
                                model_name=BGE_MODEL,
                                budget_pct_default=self.budget_pct)
+        except ValueError as exc:
+            # its files were refused, and the reason names them
+            raise ToolError(
+                "failed",
+                f"conversation {conversation_id!r} could not be opened: "
+                f"{exc}") from exc
         except Exception as exc:
             # a session whose files cannot be read at all. The reason and
             # the folder are what a person needs; the traceback is not

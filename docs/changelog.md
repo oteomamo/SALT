@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.82
+## 3.0.0 - 3.0.83
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -294,6 +294,9 @@ the details, and the 2.11 section below lists each step.
   remove and where they are.
 - **3.0.82** `--dedup-cos` no longer takes a correction for a repeat.
   Another number, day or name, or a no for a yes, keeps the sentence.
+- **3.0.83** Opening a conversation folder runs nothing that somebody
+  put in it. Its files can hold text and numbers only, and a link in the
+  folder is refused.
 
 ## 2.11.0 - 2.11.123
 

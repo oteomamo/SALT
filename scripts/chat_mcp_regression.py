@@ -48,13 +48,14 @@ client does, and covers the surface a client depends on:
      itself, as the first call a server gets, is answered too.
  12. Hardening: a session evicted while its ingest queue is still full
      loses nothing, a conversation damaged between two file writes opens
-     repaired and says so, and a server killed mid-session closes down
-     rather than being killed. What saltChat adds to a conversation a
-     server holds open is in the server's next answer, read-only or not,
-     and neither one's save removes what the other added. A message that
-     could not be stored after its call was answered is named once, by
-     the next read, and can be sent again, and conversations that store
-     at the same time take turns at the encoder.
+     repaired and says so, one whose state file names something to be run
+     is refused in one line with nothing run, and a server killed
+     mid-session closes down rather than being killed. What saltChat adds
+     to a conversation a server holds open is in the server's next answer,
+     read-only or not, and neither one's save removes what the other
+     added. A message that could not be stored after its call was answered
+     is named once, by the next read, and can be sent again, and
+     conversations that store at the same time take turns at the encoder.
  13. Acceptance: one whole client session over the wire - a document, a
      six exchange conversation, a query, stats - and then a second
      server, cold, resuming the same conversation and answering the
@@ -69,6 +70,7 @@ Assert-based: refuses to run under python -O.
 import asyncio
 import json
 import os
+import pickle
 import re
 import shutil
 import subprocess
@@ -749,6 +751,37 @@ def break_session(root, cid):
     return rows.shape[0]
 
 
+def check_planted(root):
+    """A conversation somebody else made, whose state file would run a
+    command as it is read. A server says no and goes on."""
+    from salt.mcp.errors import ToolError
+    from salt.mcp.pool import SessionPool
+    from salt.mcp.server import resume_session, session_stats_payload
+    marker = Path(root) / "ran.txt"
+
+    class Plant:
+        def __reduce__(self):
+            return os.mkdir, (str(marker),)
+
+    folder = Path(root) / "mcp-planted"
+    shutil.copytree(Path(root) / "mcp-shared", folder)
+    (folder / "state.pkl").write_bytes(pickle.dumps(Plant()))
+    for read_only in (True, False):
+        pool = SessionPool(root, read_only=read_only)
+        for ask in (session_stats_payload, resume_session):
+            try:
+                ask(pool, "mcp-planted")
+                raise AssertionError("a planted conversation was opened")
+            except ToolError as exc:
+                code, said = exc.code, str(exc)
+            assert code == "failed" and "\n" not in said, said
+            assert str(folder / "state.pkl") in said and "mkdir" in said, said
+        assert not marker.exists(), "a state file was run"
+        assert resume_session(pool, "mcp-shared")["n_sentences"] > 1
+        pool.close_all()
+    shutil.rmtree(folder)
+
+
 def check_hardening(root):
     """Closing under load, opening after damage, and dying on a signal."""
     import select
@@ -867,6 +900,7 @@ def check_hardening(root):
     assert damaged.open["mcp-evicted"].trie.n_sentences == rows - 1, (
         "the repair did not roll the conversation back")
     damaged.close_all()
+    check_planted(root)
 
     env = dict(os.environ)
     env.pop("MKL_THREADING_LAYER", None)
@@ -892,8 +926,9 @@ def check_hardening(root):
           f"both sides' rows, a message that failed to store was named once "
           f"and stored when sent again, three conversations took turns at "
           f"the encoder, a conversation damaged between two writes opened "
-          f"repaired and said so, and a server told to stop mid-session shut "
-          f"down cleanly")
+          f"repaired and said so, one that would have run a command was "
+          f"refused and ran nothing, and a server told to stop mid-session "
+          f"shut down cleanly")
 
 
 def check_pipe_garbage(sessions):

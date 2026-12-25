@@ -5107,7 +5107,8 @@ def main(argv=None):
                            model_name=BGE_MODEL,
                            budget_pct_default=args.budget_pct)
     except ValueError as exc:
-        print(exc, file=sys.stderr)
+        print(f"Could not open session {conversation_id!r}: {exc}",
+              file=sys.stderr)
         return 1
     if trie.is_loaded:
         print(f"Resumed session {conversation_id!r}: {trie.n_sentences} "

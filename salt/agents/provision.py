@@ -610,6 +610,7 @@ def write_roster(fit, session_dir):
     folder = Path(session_dir)
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / ROSTER_FILENAME
+    path.unlink(missing_ok=True)    # it could be a link to another place
     path.write_text(fit.text())
     return path
 

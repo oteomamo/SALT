@@ -63,6 +63,12 @@ worker mirroring chat_turn's order - and asserts:
  22. A full disk and a folder that cannot be deleted are told as they are:
      the end of a session counts the sentences that were not saved, and
      /clear says "wiped" only when the files are gone.
+ 23. A state.pkl that names anything to be run is refused in one line that
+     names the file, and nothing it names runs, whatever way it is
+     written down. saltChat ends with that line. A link in the folder is
+     refused too and nothing is written through it. A session saved with
+     every switch on, also one given as a numpy number, opens again as it
+     was saved, and so does one with the nine fields of the first version.
 
 Needs the BGE encoder (fetched to the HF cache on first use). The CPU
 run takes under a minute. Refuses to run under `python -O`.
@@ -75,6 +81,8 @@ import argparse
 import contextlib
 import io
 import json
+import os
+import pickle
 import shutil
 import subprocess
 import sys
@@ -521,6 +529,98 @@ def check_told(tmp, tok, mdl, device):
     assert opened == [("told", False)] * 2
     print("told as it is: a full disk is counted in sentences at the end, "
           "/clear says wiped only when the files are gone")
+
+
+def start_chat(sessions, cid, tok, mdl):
+    """saltChat started on one session, with no chat model behind it: its
+    exit code, what it said and its error lines."""
+    from salt.chat import cli
+
+    def make_runner(*args, **kwargs):
+        raise RuntimeError("no model here")
+
+    out, err = io.StringIO(), io.StringIO()
+    with mock.patch.multiple(
+            cli, SESSIONS_DIR=sessions, make_runner=make_runner,
+            load_bge=lambda *a: (tok, mdl),
+            resolve_model=lambda name: {"alias": name, "downloaded": True}), \
+            contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = cli.main(["--model", "m", "--device", "cpu",
+                         "--conversation-id", cid])
+    return code, out.getvalue(), err.getvalue().splitlines()
+
+
+FIRST_FIELDS = ("texts", "roles", "turns", "n_words", "keyword_weights",
+                "coverage", "seen_hashes", "next_sentence_index",
+                "next_turn_index")
+
+
+def check_plain(tmp, tok, mdl, device):
+    from salt.agents import provision
+    kw = dict(tokenizer=tok, model=mdl, device=device)
+    marker = tmp / "planted"
+
+    class Plant:
+        def __reduce__(self):
+            return os.mkdir, (str(marker),)
+
+    kept = SessionTrie("plain", cache_dir=tmp, model_name=BGE_MODEL)
+    for i, part in enumerate("pump valve filter gasket meter panel".split()):
+        kept.add_turn(f"The {part} of line {i} was serviced by the night "
+                      f"crew on Monday.", ("user", "worker")[i % 2],
+                      source="log.txt" if i == 5 else None,
+                      origin="qwen05" if i % 2 else None,
+                      filed_at=np.float64(1.7e9 + 9000 * i), **kw)
+    for i, on in enumerate(({"stable_keys": True}, {"row_coverage": True},
+                            {"shift_damping": np.float64(0.3)})):
+        kept.compress("Which line had its filter serviced?", np.float64(0.5),
+                      coverage_half_life=np.float64(2.0), episode_gap=1.0,
+                      assistant_weight=0.5, shift_margin=-1.0, **on, **kw)
+    sp = kept.cache_dir / "state.pkl"
+    good = sp.read_bytes()
+    again = SessionTrie("plain", cache_dir=tmp, model_name=BGE_MODEL)
+    assert again.load_repair is None and again.row_shown and again.kw_order
+    for name in ("texts", "origins", "timestamps", "coverage", "row_shown",
+                 "row_turn", "kw_order", "theme_admitted", "drift_ema"):
+        assert getattr(again, name) == getattr(kept, name), name
+
+    by_name = f"cposix\nmkdir\n(V{marker}\ntR.".encode()
+    for planted in (pickle.dumps(Plant()), pickle.dumps(Plant(), 0), by_name,
+                    f"(V{marker}\niposix\nmkdir\n.".encode(),
+                    pickle.dumps({"texts": [Plant()]}),
+                    pickle.dumps(SimpleNamespace(texts=[]))):
+        sp.write_bytes(planted)
+        try:
+            SessionTrie("plain", cache_dir=tmp, model_name=BGE_MODEL)
+            raise AssertionError(f"{planted[:40]} was opened")
+        except ValueError as exc:
+            assert str(sp) in str(exc) and "\n" not in str(exc), exc
+        code, _, err = start_chat(tmp, "plain", tok, mdl)
+        assert code == 1 and len(err) == 1 and str(sp) in err[0], err
+        assert not marker.exists(), f"{planted[:40]} ran"
+
+    sp.write_bytes(good)
+    outside = tmp / "outside"
+    for name in ("load_repairs.jsonl", "state.pkl.tmp", "kvtrace/events"):
+        link = kept.cache_dir / name
+        link.parent.mkdir(exist_ok=True)
+        link.symlink_to(outside)
+        code, _, err = start_chat(tmp, "plain", tok, mdl)
+        assert code == 1 and len(err) == 1 and str(link) in err[0], err
+        link.unlink()
+    (kept.cache_dir / provision.ROSTER_FILENAME).symlink_to(outside)
+    provision.write_roster(SimpleNamespace(ok=True, text=lambda: "{}"),
+                           kept.cache_dir)
+    assert not outside.exists(), "a file outside was written"
+
+    state = pickle.loads(good)
+    sp.write_bytes(pickle.dumps({k: state[k] for k in FIRST_FIELDS}))
+    first = SessionTrie("plain", cache_dir=tmp, model_name=BGE_MODEL)
+    assert first.texts == kept.texts and all(first.alive), first.texts
+    print("opening: a state file that names anything to run is refused in "
+          "one line and nothing runs, a folder with a link in it as well, "
+          "and one with every switch on or with the first version's fields "
+          "opens as saved")
 
 
 def run_transcript(mode, cache_dir, tok, mdl, device, budget):
@@ -1020,6 +1120,8 @@ def main():
         # assert 21: a sentence said again
         check_said_again(tmp, tok, mdl, args.device)
         check_told(tmp, tok, mdl, args.device)
+        # assert 23: nothing in a saved file is run
+        check_plain(tmp, tok, mdl, args.device)
 
         # assert 14: the word-budget cap (W20)
         ckw = dict(tokenizer=tok, model=mdl, device=args.device)

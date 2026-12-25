@@ -43,6 +43,7 @@ Usage:
 
 import copy
 import hashlib
+import io
 import json
 import os
 import pickle
@@ -242,6 +243,17 @@ def _chunk_by_tokens(sent, tokenizer, max_tokens=400, _depth=0):
             + _chunk_by_tokens(" ".join(words[mid:]), tokenizer, max_tokens, _depth + 1))
 
 
+class PlainUnpickler(pickle.Unpickler):
+    """Reads numbers, text and the lists, dicts and sets of them, all a
+    saved session is made of. A pickle that names a function or a class
+    would run it, so one that names any is refused."""
+
+    def find_class(self, module, name):
+        raise ValueError(f"it asks for {f'{module}.{name}'[:80]!r} to be run "
+                         f"and a conversation saved by SALT holds only text "
+                         f"and numbers")
+
+
 class SessionTrie:
     """Persistent, growing per-conversation trie for multi-turn compression."""
 
@@ -265,7 +277,17 @@ class SessionTrie:
             "max_sentences": max_sentences,
         }
         self._blank()
+        self._refuse_links()
         self._loaded = self.load()
+
+    def _refuse_links(self):
+        """SALT makes no links in here. What it writes about a session
+        would go through one into a file outside, a shell's start-up file
+        for example."""
+        for path in self.cache_dir.rglob("*"):
+            if path.is_symlink():
+                raise ValueError(f"{path} is a link to another place, and a "
+                                 f"conversation holds only files of its own")
 
     def _blank(self):
         """Everything the files hold, as a session nobody wrote has it."""
@@ -1938,16 +1960,22 @@ class SessionTrie:
                 with open(p, "wb") as fh:
                     np.save(fh, self.embeddings)
             self._atomic_write(self._p("embeddings.npy"), _save_npy)
+
+        # a switch given as a numpy number makes the counts numpy numbers,
+        # which the file would name a function for
+        def plain(counts):
+            return {k: float(v) for k, v in counts.items()}
         state = {
             "texts": self.texts, "roles": self.roles, "turns": self.turns,
             "sources": self.sources, "origins": self.origins,
             "timestamps": self.timestamps,
             "n_words": self.n_words, "keyword_weights": self.keyword_weights,
             "alive": self.alive,
-            "coverage": self.coverage, "seen_hashes": self._seen_hashes,
+            "coverage": plain(self.coverage),
+            "seen_hashes": self._seen_hashes,
             "drift_ema": self.drift_ema,
             "coverage_turn": self.coverage_turn,
-            "row_shown": self.row_shown,
+            "row_shown": plain(self.row_shown),
             "row_turn": self.row_turn,
             "n_compress": self._n_compress,
             "n_near_dups": self.n_near_dups,
@@ -1977,7 +2005,10 @@ class SessionTrie:
             raise ValueError(
                 f"Cache model {cfg.get('model_name')!r} != requested "
                 f"{self.config['model_name']!r}. Clear {self.cache_dir} to switch models.")
-        state = pickle.loads(sp.read_bytes())
+        try:
+            state = PlainUnpickler(io.BytesIO(sp.read_bytes())).load()
+        except ValueError as exc:
+            raise ValueError(f"{sp} was not loaded, because {exc}") from exc
         self.texts = state["texts"]; self.roles = state["roles"]
         self.turns = state["turns"]; self.n_words = state["n_words"]
         # sessions saved before per-file branches existed have no sources,
