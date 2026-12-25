@@ -1,9 +1,9 @@
 # 🔌 MCP server
 
-`salt-mcp` puts SALT behind the Model Context Protocol, so an editor or
-an agent runtime can compress text through the same engine `salt` and
-`saltChat` use. It speaks JSON-RPC over stdio and is started by the
-client, not by you.
+`salt-mcp` gives any program that speaks the Model Context Protocol a
+memory that lasts longer than one chat. What is saved in one chat is found
+from every other, whatever program saved it. The server speaks JSON-RPC
+over stdio and is started by the client, not by you.
 
 ## Install
 
@@ -22,43 +22,53 @@ salt-mcp --version
 
 ## Point a client at it
 
-Most clients read a JSON file naming the servers they may start. The
-entry for SALT is the command and its flags:
+One line in a terminal is enough for these:
+
+| Client | Command |
+|---|---|
+| Claude Code | `claude mcp add --scope user salt -- salt-mcp --tools memory` |
+| Codex CLI | `codex mcp add salt -- salt-mcp --tools memory` |
+| Gemini CLI | `gemini mcp add -s user salt salt-mcp -- --tools memory` |
+| VS Code | `code --add-mcp '{"name":"salt","type":"stdio","command":"salt-mcp","args":["--tools","memory"]}'` |
+
+Most other clients read a JSON file naming the servers they may start.
+The entry for SALT is the command and its flags:
 
 ```json
 {
   "mcpServers": {
     "salt": {
       "command": "salt-mcp",
-      "args": ["--gpu", "0"]
+      "args": ["--tools", "memory"]
     }
   }
 }
 ```
-
-Where that file lives depends on the client.
-
-**Claude Code** takes it from the command line:
-
-```bash
-claude mcp add salt -- salt-mcp --gpu 0
-```
-
-Add `--scope project` to write it into a `.mcp.json` beside the code,
-which is what you want when the conversations belong to the project
-rather than to you.
 
 **Claude Desktop** reads `claude_desktop_config.json`. Open its
 settings, edit the config, and put the block above in it. The app
 starts the server when it starts and stops it when it quits.
 
 **Cursor** reads `~/.cursor/mcp.json` for every project, or
-`.cursor/mcp.json` inside one project. Same block either way.
+`.cursor/mcp.json` inside one project. **LM Studio** reads
+`~/.lmstudio/mcp.json`. Same block every time. **Zed** keeps the entry
+under `context_servers` in its settings.
+
+**Codex** asks a server for its tools when a chat begins and waits one
+second for them. On a busy machine, give it more time with the line
+`mcp_optional_startup_grace_ms = 10000` at the top of
+`~/.codex/config.toml`.
 
 Anything else that speaks MCP works the same way: it needs a command to
 run, and `salt-mcp` is on the path once the extra is installed. Use the
-full path to the `salt-mcp` in your environment if the client does not
-inherit your shell.
+full path that `which salt-mcp` prints if the client does not find it.
+
+Then try it. Tell the client "remember that the dentist is on March 3",
+open a new chat, and ask when the dentist is.
+
+`--tools memory` offers the four tools a chat needs on an ordinary day.
+Leave it out when the client is a program of yours that keeps
+conversations itself, and it offers all of them.
 
 ## How the server runs
 
@@ -104,6 +114,7 @@ document takes up to two gigabytes there, which are given back after it.
 | `--device` | device for the encoder (default: `cuda` when there is one, else `cpu`) |
 | `--gpu` | CUDA index or comma list, with the encoder on the last card |
 | `--bge-device` | device for the encoder, winning over `--device` |
+| `--tools` | which tools to offer: `all`, or `memory` for `salt_recall`, `salt_remember`, `salt_forget` and `salt_compress` alone (default: `all`) |
 | `--sessions-dir` | where conversations live (default: the folder saltChat uses) |
 | `--max-open-sessions` | how many conversations stay open at once (default: 8) |
 | `--max-ingest-chars` | longest text one call may carry (default: 400000) |
@@ -159,6 +170,12 @@ a client never has to name one. They answer in plain text, for the model to
 read. What you say in a chat gets there when its model saves it with
 `salt_remember`. saltChat keeps all of it by itself.
 
+The server tells the model of the client when to use them: to look things
+up before it answers about you, your work or an earlier chat, and to save
+what will still matter later. How well that works depends on the model.
+When it does not do it on its own, ask it to check its memory or to
+remember something.
+
 ### salt_recall
 
 | Argument | Meaning |
@@ -186,7 +203,13 @@ lines.
 
 A lookup changes nothing. To give a client a memory of its own, apart from
 your saltChat conversations, start its server with another
-`--sessions-dir`.
+`--sessions-dir`. In Claude Code a project can have one, when you run this
+in its folder and keep `.salt-memory` out of its repository:
+
+```bash
+claude mcp add --scope project salt -- salt-mcp --tools memory \
+  --sessions-dir '${CLAUDE_PROJECT_DIR:-.}/.salt-memory'
+```
 
 ### salt_remember
 
@@ -253,10 +276,11 @@ back empty with a `note` that says so.
 
 ## Conversations
 
-`salt_compress` is a single shot: text in, shorter text out, nothing
-remembered. A session is the other way of working. `session_create`
-starts one, `session_resume` opens one again later, and what the
-conversation has accumulated is memory the server keeps between calls.
+The tools above are for a chat. A program that keeps conversations of its
+own, an agent runtime for example, works on them one by one instead.
+`session_create` starts one, `session_resume` opens one again later, and
+what the conversation has accumulated is memory the server keeps between
+calls.
 
 `session_list` shows what is on disk, newest first, with the turn and
 sentence counts each one recorded. `session_stats` opens one and reports

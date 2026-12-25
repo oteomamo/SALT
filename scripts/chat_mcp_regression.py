@@ -85,6 +85,10 @@ client does, and covers the surface a client depends on:
      later lookup, a correction takes the old line out, and a line that
      was forgotten stays out for the other programs too, in whatever
      order they save, until it is said again.
+ 24. Everyday tools: --tools memory offers four, answers a lookup in
+     plain text, and refuses the two that write on a read-only server.
+     Clients that show little of what a server says about itself get the
+     point of it in the first line.
 
 Skips with exit 0 when the mcp extra is not installed, so a plain
 install stays green. CPU only, no GPU and no model.
@@ -123,7 +127,7 @@ except ImportError:
 from _agent_stub import Stub                                    # noqa: E402
 from salt.agents.snapshot import KEYS as SNAPSHOT_KEYS           # noqa: E402
 from salt.agents.snapshot import SCHEMA as SNAPSHOT_SCHEMA       # noqa: E402
-from salt.mcp.server import TOOL_NAMES, TOOLS_CONTRACT          # noqa: E402
+from salt.mcp.server import EVERYDAY, TOOL_NAMES, TOOLS_CONTRACT  # noqa: E402,E501
 from salt.mcp.server import salt_version                        # noqa: E402
 
 # eight sentences, one of which is the only place December is discussed:
@@ -2256,6 +2260,59 @@ def check_memory(root):
           "chats leaves room for the one that corrects it")
 
 
+async def drive_everyday(root):
+    """The server a chat is given: four tools, answered as text."""
+    def server(*more):
+        return stdio_client(StdioServerParameters(
+            command=sys.executable,
+            args=["-m", "salt.mcp.server", "--device", "cpu", "--tools",
+                  "memory", "--sessions-dir", str(root), *more]))
+
+    async with server() as (read, write):
+        async with ClientSession(read, write) as session:
+            told = (await session.initialize()).instructions
+            assert len(told.splitlines()[0]) <= 250 and len(told) <= 2048, (
+                f"clients cut this off: {len(told)} characters")
+            assert "salt_recall" in told.splitlines()[0], told
+            tools = (await session.list_tools()).tools
+            assert [t.name for t in tools] == list(EVERYDAY), tools
+            may = {t.name: (t.annotations.read_only_hint,
+                            t.annotations.destructive_hint) for t in tools}
+            assert may == {"salt_recall": (True, False),
+                           "salt_remember": (False, False),
+                           "salt_forget": (False, True),
+                           "salt_compress": (True, False)}, may
+            assert [t.name for t in tools if t.meta] == [
+                "salt_recall", "salt_remember"], tools
+            hidden = await session.call_tool("session_list", {})
+            assert hidden.is_error, "a tool that is not offered answered"
+            for name, args, want in (
+                    ("salt_remember", {"text": "The ferry leaves at noon."},
+                     "Remembered."),
+                    ("salt_recall", {"question": "When does the ferry go?",
+                                     "id": "x"}, "The ferry leaves at noon."),
+                    ("salt_forget", {"text": "The ferry leaves at noon."},
+                     "Forgotten:")):
+                out = await session.call_tool(name, args)
+                assert not out.is_error and want in out.content[0].text, out
+                assert out.structured_content is None, out
+                assert ("no argument 'id'" in out.content[0].text) == (
+                    "id" in args), out
+
+    async with server("--read-only") as (read, write):
+        async with ClientSession(read, write) as session:
+            told = (await session.initialize()).instructions
+            assert "read-only" in told and "salt_remember" not in told, told
+            for name in ("salt_remember", "salt_forget"):
+                out = await session.call_tool(name, {"text": "The ferry."})
+                assert out.is_error and "read-only server:" in (
+                    out.content[0].text), out
+    print(f"24. everyday tools: --tools memory offers {len(tools)} tools "
+          f"and answers in plain text, a read-only one refuses to write, "
+          f"and its first line says what it is for in "
+          f"{len(told.splitlines()[0])} characters")
+
+
 def main():
     sessions = Path(tempfile.mkdtemp(prefix="salt_mcp_regression_"))
     shared = Path(tempfile.mkdtemp(prefix="salt_mcp_memory_"))
@@ -2278,6 +2335,7 @@ def main():
         check_ceiling(sessions)
         check_unsaved(sessions)
         check_memory(shared)
+        asyncio.run(drive_everyday(shared))
     finally:
         shutil.rmtree(sessions, ignore_errors=True)
         shutil.rmtree(shared, ignore_errors=True)

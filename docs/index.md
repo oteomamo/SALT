@@ -65,9 +65,9 @@ survive. Any model, plain text out, less compute in.
 
     ---
 
-    `salt-mcp` puts compression, conversation memory and the helper
-    models behind the Model Context Protocol, for editors and agent
-    runtimes, and reads only when told to.
+    `salt-mcp` gives any chat program one memory over all of its chats,
+    over the Model Context Protocol. Agent runtimes reach single
+    conversations, compression and the helper models through it too.
 
     [MCP server](mcp.md)
 
