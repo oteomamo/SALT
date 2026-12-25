@@ -237,8 +237,6 @@ def qa_f1_score(prediction, ground_truth, **kwargs):
 
 
 def rouge_score(prediction, ground_truth, **kwargs):
-    if not _ROUGE_AVAILABLE:
-        raise RuntimeError("ROUGE metric needs the 'rouge' package: pip install rouge")
     if not prediction.strip() or not ground_truth.strip():
         return 0.0
     try:
@@ -283,9 +281,6 @@ def count_score(prediction, ground_truth, **kwargs):
 
 
 def code_sim_score(prediction, ground_truth, **kwargs):
-    if not _FUZZ_AVAILABLE:
-        raise RuntimeError("code_sim metric needs 'fuzzywuzzy': "
-                           "pip install fuzzywuzzy python-Levenshtein")
     all_lines = prediction.lstrip("\n").split("\n")
     prediction = ""
     for line in all_lines:
@@ -537,6 +532,10 @@ def eval_jsonl(jsonl_path, ds_name, backend, verbose=False, ctx_preview_chars=30
         raise ValueError("no record in the file")
 
     metric_name = DATASET2METRIC.get(ds_name, "qa_f1")
+    if (metric_name == "rouge" and not _ROUGE_AVAILABLE
+            or metric_name == "code_sim" and not _FUZZ_AVAILABLE):
+        raise RuntimeError("its score needs a package that is not installed. "
+                           "Get it with: pip install -e '.[eval]'")
     print(f"    {ds_name:<28} ({len(samples)} samples, {metric_name})...",
           end="" if not verbose else "\n", flush=True)
 

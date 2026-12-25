@@ -32,7 +32,11 @@ DEFAULT_LENGTHS = [32000, 64000, 128000, 256000]
 
 def collect_buffer(tok, total_needed):
     """Stream PG-19 until at least `total_needed` tokens are buffered."""
-    from datasets import load_dataset
+    try:
+        from datasets import load_dataset
+    except ImportError:
+        raise SystemExit("this download needs the datasets package: "
+                         "pip install -e '.[eval]'")
     print(f"Streaming PG-19 for {total_needed:,} unique tokens...")
     ds = load_dataset("emozilla/pg19", split="train", streaming=True)
     buf = []

@@ -39,8 +39,9 @@ Asserts:
      <output>.partial. An earlier output stays when a file holds no record
      at all or when every record fails.
  11. eval.py writes the scores of a task when it has them. A task that
-     fails is named and costs no other, and the exit status is 1. A folder
-     it cannot write to is refused before a model is loaded.
+     fails, or whose score needs a package that is not installed, is named
+     and costs no other, and the exit status is 1. A folder it cannot
+     write to is refused before a model is loaded.
  12. Scores belong to the model that made them. A second model is scored
      itself, the first one's file stays under its name, an earlier score
      stays until its task is scored again, --skip-existing
@@ -667,6 +668,14 @@ def check_scores_saved(tmp):
         status, said, asked = score(["--data-dir", folder])
     assert (status, asked) == (1, {}), said
     assert f"Cannot write the scores to {folder}\n" in said, said
+    write_tasks(tmp / "plain", "hotpotqa", "lcc", "samsum")
+    with mock.patch.dict(sys.modules, rouge=None, fuzzywuzzy=None):
+        status, said, asked = score(["--data-dir", tmp / "plain"])
+    assert status == 1 and list(asked) == ["hotpotqa"], said
+    for task in ("lcc", "samsum"):
+        assert f"{task} is not scored, RuntimeError: its score needs a " \
+            "package that is not installed. Get it with: pip install -e " \
+            "'.[eval]'\n" in said, said
     print(f"11. eval.py wrote the scores of {len(got)} tasks one by one, "
           f"with one in the middle that failed")
 
@@ -749,8 +758,8 @@ def check_own_data(tmp, device):
     assert status == 0 and " 100.00 " in said, said
     assert asked["custom"].endswith("Question: \nAnswer:"), asked
 
-    asked = score(["--compressed", out, "--dataset", "GOV_REPORT"])[2]
-    assert "one-page summary" in asked["gov_report"]
+    asked = score(["--compressed", out, "--dataset", "NARRATIVEQA"])[2]
+    assert "You are given a story" in asked["narrativeqa"]
     data.write_text(json.dumps({**rec, "dataset": "squad"}))
     status, said, asked = score(["--compressed", data])
     assert (status, asked) == (1, {}) and "with --dataset, such as custom" \

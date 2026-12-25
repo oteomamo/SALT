@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.116
+## 3.0.0 - 3.0.118
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -389,6 +389,9 @@ the details, and the 2.11 section below lists each step.
 - **3.0.116** A sentence with a very long list is cut between two items,
   so a small budget keeps what the list is about and some of its items.
   This holds for `salt --doc`, `--whole-text` and `salt_compress`.
+- **3.0.118** The four packages that only the scoring script needs come
+  with `pip install -e ".[eval]"` or the requirements file now. A plain
+  install no longer brings two of them that are under the GPL.
 
 ## 2.11.0 - 2.11.123
 

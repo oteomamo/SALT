@@ -66,10 +66,12 @@ General notes:
 ## 🚀 Reproduce
 
 The script runs one model at a time on one GPU, with every option above
-already set. It expects SALT and vLLM to be installed. The LongBench data
-comes from `python -m salt.datasets.download_longbench`, which writes it
-to `salt/datasets/longbench/data` where the script reads it. The script
-also runs that download on its own for any task it does not find there.
+already set. It expects SALT to be installed with vLLM and the packages
+that measure the answers, as `pip install -e ".[vllm,eval]"` does. The
+LongBench data comes from `python -m salt.datasets.download_longbench`,
+which writes it to `salt/datasets/longbench/data` where the script reads
+it. The script also runs that download on its own for any task it does not
+find there.
 
 ```bash
 python results/run_longbench.py --model llama --gpu 0

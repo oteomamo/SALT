@@ -46,6 +46,11 @@ The first use of `salt`, `saltChat` or `salt-mcp` downloads the encoder,
 about 130 MB. After that it is read from this machine, and all three work
 without the internet.
 
+The scoring script `eval.py` and one of the dataset downloads use four
+more packages, two of them under the GPL. They come with
+`requirements.txt`, and none of the four commands needs them. An install
+that left that file out gets them with `pip install -e ".[eval]"`.
+
 **4. Authenticate with Hugging Face** - the eval model
 (`meta-llama/Llama-3.1-8B-Instruct`) is gated:
 
