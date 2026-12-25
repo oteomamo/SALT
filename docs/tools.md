@@ -115,7 +115,10 @@ The conversation keeps your line and the final reply, the way it does on
 every turn. The calls and what they returned are not remembered as if
 somebody had said them. They go to `tool_calls.jsonl` in the
 conversation's folder: the arguments, who allowed the call, what came
-back and the part of it the model read.
+back and the part of it the model read. When a later turn uses a tool too,
+its prompt shows the last calls of the three turns before it and how their
+results began, because a model that sees only its answers soon answers
+without looking. That ends when you leave.
 
 ## Limits
 

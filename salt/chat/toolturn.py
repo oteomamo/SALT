@@ -33,6 +33,8 @@ LEAST_ROOM = 64
 NO_ROOM = ("(The tool ran, but the conversation leaves no room for what it "
            "returned. Say that you could not read it.)")
 ONCE, ALWAYS, NO = "once", "always", "no"
+# what the next prompts still show of the calls of the latest turns
+SEEN_TURNS, SEEN_CALLS, SEEN_WORDS = 3, 2, 40
 
 
 @dataclass(frozen=True)
@@ -54,6 +56,11 @@ class ToolDesk:
         self.may_run = may_run
         self.scripted = scripted
         self.on = True
+        # the calls of the latest turns stay in the prompts that show those
+        # turns: a history of answers without one teaches a model to do
+        # without, and to say that things are done
+        self.trace = True
+        self.seen = []
         self.always = set()
         self.stats = Counter()
         self.listed = {}
@@ -70,6 +77,32 @@ class ToolDesk:
                 for s in self.servers.servers if s.state == "ready"
                 for t in s.tools]
         self.listed, self._cost = tools.named(rows), None
+
+    def forget(self):
+        """A new conversation: nothing is allowed in it yet and nothing was
+        called."""
+        self.always.clear()
+        self.stats.clear()
+        self.seen = []
+
+    def note(self, question, reply, made):
+        """Keep a turn's calls for the prompts that will show the turn. One
+        without calls counts where an earlier one has the same words."""
+        if self.trace and reply and (made or any(
+                turn[:2] == (question, reply) for turn in self.seen)):
+            self.seen = (self.seen + [(question, reply, made)])[-SEEN_TURNS:]
+
+    def traced(self, messages):
+        """The messages of a prompt with the calls of the turns in it put
+        back between the question and the reply."""
+        out = []
+        for m in messages:
+            if m["role"] == "assistant" and out:
+                out += next((made for question, reply, made in self.seen
+                             if (out[-1]["content"], m["content"])
+                             == (question, reply)), [])
+            out.append(m)
+        return out
 
     def form(self, runner):
         """(form, why not) of the calls this runner's model writes."""
@@ -112,14 +145,21 @@ class ToolDesk:
         if self._cost is None or self._cost[0] != key:
             probe = [{"role": "system", "content": "x"},
                      {"role": "user", "content": "x"}]
-            with_tools = [{"role": "system", "content": "x\n\n"
-                           + tools.GUIDE}, probe[1]]
+            with_tools = [{"role": "system", "content": guided("x")},
+                          probe[1]]
             own = template_kwargs(runner)
             n = (size(runner, with_tools,
                       self.settings(runner, offer)[TEMPLATE_KEY])
                  - size(runner, probe, own))
             self._cost = (key, n)
         return self._cost[1]
+
+
+def guided(system):
+    """The system message of a turn with tools at hand."""
+    for rule, reworded in tools.REWORDED:
+        system = system.replace(rule, reworded)
+    return f"{system}\n\n{tools.GUIDE}"
 
 
 def template_kwargs(runner):
@@ -157,6 +197,16 @@ def excerpt(state, text, question, words):
                          links=True)["compressed"]
 
 
+def shortened(text, words=SEEN_WORDS):
+    """The beginning of a result, for a prompt that shows an old turn. A
+    text without spaces is one word, however long it is."""
+    kept = text.split(None, words)
+    if len(kept) <= words and len(text) <= 8 * words:
+        return text
+    return " ".join(kept[:words])[:8 * words] + (
+        " ... [shortened. Call the tool again to read the rest.]")
+
+
 def first_tokens(runner, text, n):
     ids = runner.tokenizer(text, add_special_tokens=False).input_ids
     return text if len(ids) <= n else runner.tokenizer.decode(ids[:n])
@@ -182,6 +232,7 @@ class ToolRound:
         # and answers better with the tools out of its sight
         self.stuck = False
         self.full = False
+        self.trace = []
         self.fresh_line = True
 
     # ── what the screen shows ────────────────────────────────────────────
@@ -364,11 +415,16 @@ class ToolRound:
 
     # ── the turn ─────────────────────────────────────────────────────────
     def __call__(self, state, messages, memory_block=""):
-        desk, runner = self.desk, state.runner
+        desk, runner, untouched = self.desk, state.runner, messages
         form, every = desk.form(runner)[0], desk.offered(runner)
-        plain = list(messages)
-        messages = [dict(plain[0], content=plain[0]["content"] + "\n\n"
-                         + tools.GUIDE)] + plain[1:]
+        plain = desk.traced(messages)
+        budget = runner.input_budget()
+        if budget and len(plain) > len(untouched) and size(
+                runner, plain, desk.settings(runner, every).get(TEMPLATE_KEY)
+                ) > budget - ROOM_RESERVE:
+            plain = list(untouched)
+        messages = [dict(plain[0], content=guided(plain[0]["content"]))
+                    ] + plain[1:]
         while True:
             more = (every and not self.stuck and not self.full
                     and len(self.calls) < desk.limits.calls)
@@ -402,5 +458,9 @@ class ToolRound:
                 given = yield from self._run(state, call, every, messages)
                 made = tools.call_messages(call, len(self.calls), given, said,
                                            form)
+                if self.calls[-1]["status"] not in ("broken", "repeated"):
+                    self.trace = (self.trace + [tools.call_messages(
+                        call, len(self.calls), shortened(given))]
+                        )[-SEEN_CALLS:]
                 messages, plain, said = messages + made, plain + made, ""
                 every = desk.offered(runner)

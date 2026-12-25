@@ -622,8 +622,8 @@ def check_turn(tmp, tok, mdl):
     made = 0
 
     def turn(replies, answers=(), lines=("What does salt mean?",),
-             scripted=False, limits=None, template=HERMES_T,
-             servers=servers):
+             scripted=False, limits=None, template=HERMES_T, servers=servers,
+             **options):
         nonlocal made
         made += 1
         state = make_state(tmp, tok, mdl, replies, f"tools-{made}", template)
@@ -634,6 +634,8 @@ def check_turn(tmp, tok, mdl):
             return answers.pop(0)
 
         state.tools = toolturn.ToolDesk(servers, limits, ask, scripted)
+        for name, value in options.items():
+            setattr(state.tools, name, value)
         out = io.StringIO()
         with redirect_stdout(out):
             for line in lines:
@@ -643,10 +645,32 @@ def check_turn(tmp, tok, mdl):
                 if path.exists() else [])
         return state, asked, rows, out.getvalue()
 
+    for trace in (False, True):
+        state, _, _, _ = turn(
+            [ask_for("salt"), "It is thing number 2.", "You are welcome."],
+            ["once"], ("What does salt mean?", "Thank you."), trace=trace)
+        third = state.runner.prompts[2]
+        assert ("salt means thing number 2" in third) == trace
+        assert third.count("<tool_call>") == trace
+        assert [m["role"] for m in state.tail] == ["user", "assistant"] * 2
+        state.tools.forget()
+        assert not state.tools.seen and not state.tools.always
+    state, _, _, _ = turn([ask_for("salt"), "It is thing number 2."],
+                          ["once"])
+    state.runner.replies = ["You are welcome."]
+    state.runner.max_input_len = toolturn.ROOM_RESERVE + 60
+    with redirect_stdout(io.StringIO()):
+        cli.answer_line(state, "Thank you.")
+    assert "<tool_call>" not in state.runner.prompts[-1], "no room for it"
+
     state, asked, rows, seen = turn(
         [ask_for("salt"), "It is thing number 2."], ["once"])
     first, second = state.runner.prompts
     assert '"look_up"' in first and T.GUIDE in first
+    rules = cli.load_instructions()
+    for rule, reworded in T.REWORDED:
+        assert rule in rules, "instructions.md and the rules here differ"
+        assert reworded in first and rule not in first.replace(reworded, "")
     assert "salt means thing number 2" in second
     assert second.startswith(first)
     assert state.tail == [
@@ -673,6 +697,7 @@ def check_turn(tmp, tok, mdl):
     state, asked, rows, _ = turn(
         [ask_for("salt"), ask_for("salt"), "Done."], ["once"])
     assert [r["status"] for r in rows] == ["ok", "repeated"]
+    assert [m["role"] for m in state.tools.seen[0][2]] == ["assistant", "tool"]
     assert len(asked) == 1
     heads = [p.split("<|im_end|>")[0] for p in state.runner.prompts]
     assert ['"look_up"' in h for h in heads] == [True, True, False]
@@ -903,6 +928,8 @@ def check_command(tmp, turn):
     table = said()
     assert all(w in table for w in ("look_up*", "fail*", "1 ok")), table
     assert "wait*" not in table and "tokens of every prompt" in table
+    state.tools.forget()
+    assert "look_up*" not in said() and "1 ok" not in said()
     write("wait")
     table = said("restart", "my", "notes")
     assert "wait*" in table and "fail*" not in table, table

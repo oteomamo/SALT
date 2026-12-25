@@ -603,7 +603,7 @@ class ChatState:
         self.last_hold = None
         self.hold_stats = hold_module.census()
         if self.tools is not None:
-            self.tools.always.clear()
+            self.tools.forget()
         self.pending_tools = None
         # ids and totals belong to the session, not to the process: a new
         # one starts from its own ledger or from nothing
@@ -4180,8 +4180,10 @@ def answer_line(state, line, **filed):
     from salt.chat import toolturn
     round_ = toolturn.ToolRound(desk, line, settle=lambda: settle(state))
     state.pending_tools = round_
-    return chat_turn(state, line, reply_fn=round_,
-                     reply_runner=state.runner, **filed)
+    reply = chat_turn(state, line, reply_fn=round_,
+                      reply_runner=state.runner, **filed)
+    desk.note(line, reply, [m for made in round_.trace for m in made])
+    return reply
 
 
 def tool_extra(state):
