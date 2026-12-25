@@ -31,7 +31,7 @@ class VLLMServeChatRunner:
     kind = "vllm-serve"
 
     def __init__(self, cfg, device="cuda", server_url="http://127.0.0.1:8000",
-                 read_timeout=None):
+                 read_timeout=None, trust_remote_code=False):
         self.cfg = cfg
         self.device = device
         self.alias = cfg["alias"]
@@ -61,7 +61,7 @@ class VLLMServeChatRunner:
         self.served_model = card["id"]
         print(f"Connected to vLLM server at {self.server_url} "
               f"[{self.served_model}, prefix cache lives with the server]")
-        self.tokenizer = load_tokenizer(cfg["path"])
+        self.tokenizer = load_tokenizer(cfg["path"], trust_remote_code)
         self.max_input_len = self._resolved_window(card)
         if self.max_input_len:
             print(f"Context window: {self.max_input_len} tokens")
@@ -73,7 +73,8 @@ class VLLMServeChatRunner:
         if isinstance(v, int) and not isinstance(v, bool) and v > 0:
             return v
         try:
-            config = AutoConfig.from_pretrained(self.cfg["path"])
+            config = AutoConfig.from_pretrained(self.cfg["path"],
+                                                trust_remote_code=False)
         except Exception:
             config = None
         return _model_input_limit(config, self.tokenizer)

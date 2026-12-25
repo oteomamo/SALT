@@ -238,13 +238,16 @@ def backend_opts(args):
     if args.backend == "vllm":
         return {"gpu_memory_utilization": args.gpu_mem_util,
                 "max_model_len": args.max_model_len,
-                "gpus": parse_gpu_list(args.gpu)}
+                "gpus": parse_gpu_list(args.gpu),
+                "trust_remote_code": args.trust_remote_code}
     if args.backend == "vllm-serve":
-        return {"server_url": args.server_url}
+        return {"server_url": args.server_url,
+                "trust_remote_code": args.trust_remote_code}
     # hf: a --gpu list shards the model across the cards (device_map),
     # capped per card by the same utilization
     return {"gpus": parse_gpu_list(args.gpu),
-            "gpu_memory_utilization": args.gpu_mem_util}
+            "gpu_memory_utilization": args.gpu_mem_util,
+            "trust_remote_code": args.trust_remote_code}
 
 
 def resume_delegations(session_dir):
@@ -461,7 +464,9 @@ class ChatState:
             raise RosterError("No roster loaded - start saltChat with "
                               "--roster FILE.")
         else:
-            handle = WorkerHandle(self.roster.get(name))
+            handle = WorkerHandle(
+                self.roster.get(name),
+                trust_remote_code=self.backend_opts["trust_remote_code"])
         self.workers[name] = handle
         return handle
 
@@ -4363,6 +4368,10 @@ def build_parser():
                         "(default: 0 = the model's own window; set this "
                         "when the full window's KV cache does not fit GPU "
                         "memory)")
+    p.add_argument("--trust-remote-code", action="store_true",
+                   help="run the Python code that some model repositories "
+                        "bring along, with your account's rights (default: "
+                        "off, and a model that needs it does not load)")
     p.add_argument("--max-new-tokens", type=int, default=None, metavar="N",
                    help="longest reply of the chat model, in tokens; a "
                         "reply that stops there says so (default: the "

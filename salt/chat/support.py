@@ -13,6 +13,9 @@ QUANT_PACKAGES = {"awq": ("awq", "gptqmodel"),
                   "gptq": ("gptqmodel", "auto_gptq")}
 VLLM_FOR_TF5 = Version("0.17")
 VALIDATION_HEAD = re.compile(r"\d+ validation errors? for ")
+OWN_CODE = ("This model brings its own Python code, which only runs when "
+            "saltChat is started with --trust-remote-code. Read the code "
+            "first.")
 
 
 def read_config(folder):
@@ -109,6 +112,7 @@ def failure_line(alias, exc):
 
 def report_failure(cfg, exc, backend, file=None):
     print(failure_line(cfg["alias"], exc), file=file)
-    hint = load_hint(read_config(cfg.get("path")), backend)
+    hint = (OWN_CODE if "trust_remote_code" in str(exc)
+            else load_hint(read_config(cfg.get("path")), backend))
     if hint:
         print(hint, file=file)

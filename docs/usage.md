@@ -152,3 +152,5 @@ it. The five Chinese tasks have no prompt here and are refused.
 
 Under vLLM 0.19, score Ministral with `--tokenizer-mode hf`. The default
 `auto` loads Mistral's own tokenizer there, which leaves many answers empty.
+A model that cannot do without Python code of its own is refused until
+you add `--trust-remote-code`.

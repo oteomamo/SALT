@@ -81,7 +81,8 @@ Reports about these areas are especially valuable:
   made by earlier versions keep the rights they had, and
   `chmod 700 salt/chat/sessions` closes them all to other accounts.
 - **Model loading.** Model weights are fetched from Hugging Face and run
-  locally through transformers or vLLM.
+  locally through transformers or vLLM. Python code that a model repository
+  brings along runs only when you pass `--trust-remote-code`.
 
 Vulnerabilities in the third-party stack itself (torch, transformers,
 pypdf, vLLM) are best reported to those projects, but a private report

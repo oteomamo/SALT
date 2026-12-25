@@ -136,7 +136,7 @@ def is_read_timeout(exc):
     return False
 
 
-def spawn_argv(entry, port):
+def spawn_argv(entry, port, own_code=False):
     """The command line that serves this entry on this port."""
     spawn = entry.spawn or {}
     argv = list(spawn.get("command") or serve_executable() + [entry.alias])
@@ -147,7 +147,7 @@ def spawn_argv(entry, port):
         argv += ["--gpu-mem-util", str(spawn["gpu_mem_util"])]
     if spawn.get("max_model_len"):
         argv += ["--max-model-len", str(spawn["max_model_len"])]
-    return argv
+    return argv + ["--", "--trust-remote-code"] * own_code
 
 
 def pid_alive(pid):
@@ -265,9 +265,10 @@ def capability_line(guided, passes, total):
 class WorkerHandle:
     """One roster entry, its connection state, and its call counters."""
 
-    def __init__(self, entry, cfg=None):
+    def __init__(self, entry, cfg=None, trust_remote_code=False):
         self.entry = entry
         self.cfg = entry.model if cfg is None else cfg
+        self.trust_remote_code = trust_remote_code
         self.state = DECLARED
         self.probe_result = UNPROBED
         # whether this endpoint will answer in a schema, learned by asking
@@ -342,7 +343,7 @@ class WorkerHandle:
                     f"worker {self.name!r}: port {port} is already taken. "
                     f"Point the entry at it with server_url to attach "
                     f"instead, or give spawn a free port.")
-            argv = spawn_argv(self.entry, port)
+            argv = spawn_argv(self.entry, port, self.trust_remote_code)
             d.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             d.mkdir(exist_ok=True)
             log_path = d / f"{self.name}.log"
@@ -770,8 +771,9 @@ class WorkerHandle:
         # stay free for a session that never calls one
         from salt.chat.runner_serve import VLLMServeChatRunner
         try:
-            self.runner = VLLMServeChatRunner(self.cfg, server_url=self.url,
-                                              read_timeout=self.timeout_s)
+            self.runner = VLLMServeChatRunner(
+                self.cfg, server_url=self.url, read_timeout=self.timeout_s,
+                trust_remote_code=self.trust_remote_code)
         except Exception as exc:
             if note:
                 self._note_failure(f"{type(exc).__name__}: {exc}")

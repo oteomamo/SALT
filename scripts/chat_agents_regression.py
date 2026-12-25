@@ -599,6 +599,8 @@ def check_spawning(tmp):
                              spawn={"port": "auto",
                                     "command": ["/bin/true", "x"]})
     assert spawn_argv(injected, 7000) == ["/bin/true", "x", "--port", "7000"]
+    assert spawn_argv(injected, 7000, True)[4:] == ["--",
+                                                    "--trust-remote-code"]
     exe = serve_executable()
     assert exe and all(isinstance(part, str) for part in exe), exe
 
@@ -1157,6 +1159,7 @@ class _FakeState:
                        else R.Roster(path=str(Path(tmp) / "r.json"),
                                      entries=tuple(entries)))
         self.workers = {}
+        self.backend_opts = {"trust_remote_code": False}
         self._dir = Path(tmp) / "session" / "workers"
         self.chat_gpus = list(chat_gpus)
         self.chat_mem_util = chat_mem_util

@@ -19,7 +19,9 @@ compatible API on `http://127.0.0.1:8000`. Ctrl-C stops it. One server
 serves one model. Anything after `--` passes to `vllm serve` unchanged,
 and `--vllm-bin` can point at another environment's vllm, so the server
 runs whichever vLLM release fits the hardware while the SALT install
-stays put.
+stays put. A model that cannot do without Python code of its own needs
+the command to end with `-- --trust-remote-code`, which lets that code
+run.
 
 `saltServe` always asks vLLM for prefix caching, the reuse that keeps
 a long conversation fast. Some vLLM releases leave it off by default

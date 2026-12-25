@@ -70,29 +70,35 @@ def _verbatim(path):
         path, **_kwargs(_config(path)))
 
 
-def _rescue(path):
+def _rescue(path, trust_remote_code):
     from transformers import AutoTokenizer
     config = _config(path)
     if isinstance(config.get("extra_special_tokens"), list):
         try:
-            return AutoTokenizer.from_pretrained(path, **_kwargs(config))
+            return AutoTokenizer.from_pretrained(
+                path, trust_remote_code=trust_remote_code, **_kwargs(config))
         except Exception:
             pass
     return _verbatim(path)
 
 
-def resolve_tokenizer(path):
+def resolve_tokenizer(path, trust_remote_code=False):
     """(tokenizer, reason), reason None when AutoTokenizer's own is kept."""
     from transformers import AutoTokenizer
     spec_path = os.path.join(path, "tokenizer.json")
     reason = None
     try:
-        tok = AutoTokenizer.from_pretrained(path)
+        # False and not left out: transformers would ask at the terminal
+        tok = AutoTokenizer.from_pretrained(
+            path, trust_remote_code=trust_remote_code)
     except Exception as exc:
         if not os.path.isfile(spec_path):
+            if _own_code(path) and not trust_remote_code:
+                raise ValueError("only the model's own code can load its "
+                                 "tokenizer (trust_remote_code)") from exc
             raise
         try:
-            tok = _rescue(path)
+            tok = _rescue(path, trust_remote_code)
         except Exception:
             raise exc from None
         reason = f"AutoTokenizer failed ({type(exc).__name__}: {exc})"[:240]
@@ -112,8 +118,8 @@ def resolve_tokenizer(path):
     return tok, "unfaithful"
 
 
-def load_tokenizer(path):
-    tok, reason = resolve_tokenizer(path)
+def load_tokenizer(path, trust_remote_code=False):
+    tok, reason = resolve_tokenizer(path, trust_remote_code)
     if reason == "unfaithful" and path not in _warned:
         _warned.add(path)
         print(f"note: the tokenizer at {path} does not reproduce its "

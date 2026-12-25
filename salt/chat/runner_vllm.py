@@ -33,7 +33,7 @@ class VLLMChatRunner:
     kind = "vllm"
 
     def __init__(self, cfg, device="cuda", gpu_memory_utilization=0.85,
-                 max_model_len=0, gpus=None):
+                 max_model_len=0, gpus=None, trust_remote_code=False):
         try:
             from vllm import AsyncEngineArgs
             from vllm.v1.engine.async_llm import AsyncLLM
@@ -51,7 +51,7 @@ class VLLMChatRunner:
         print(f"Loading chat model {cfg['hf_id']} on {device} "
               f"[vLLM, {cfg.get('dtype', 'bfloat16')}, prefix caching "
               f"on{note}]")
-        self.tokenizer = load_tokenizer(cfg["path"])
+        self.tokenizer = load_tokenizer(cfg["path"], trust_remote_code)
         engine_tok = engine_tokenizer(cfg["path"]) or cfg["path"]
         self._loop = asyncio.new_event_loop()
         self._loop_thread = threading.Thread(target=self._loop.run_forever,
@@ -89,7 +89,7 @@ class VLLMChatRunner:
                 enable_prefix_caching=True,
                 enable_chunked_prefill=True,
                 enforce_eager=bool(cfg.get("enforce_eager", False)),
-                trust_remote_code=True))
+                trust_remote_code=trust_remote_code))
 
         starting = asyncio.run_coroutine_threadsafe(start(), self._loop)
         try:
@@ -133,7 +133,8 @@ class VLLMChatRunner:
             return int(self.engine.model_config.max_model_len)
         except Exception:
             try:
-                config = AutoConfig.from_pretrained(self.cfg["path"])
+                config = AutoConfig.from_pretrained(
+                    self.cfg["path"], trust_remote_code=False)
             except Exception:
                 config = None
             return _model_input_limit(config, self.tokenizer)

@@ -66,6 +66,11 @@ When a model cannot load, the start ends with one line naming the
 error, plus a hint line when the model's config shows the cause, and
 leaves no empty session behind.
 
+Some model repositories bring Python code of their own, which would run
+with your account's rights. `saltChat` leaves that code alone, and a
+model that cannot do without it loads only when you start the chat with
+`--trust-remote-code`.
+
 ## Persistent serving
 
 The backends above load the model inside the saltChat process, so the

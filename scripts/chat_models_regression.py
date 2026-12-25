@@ -66,6 +66,9 @@ CPU only, no model weights. Asserts:
      its process. /model with the active name loads a stopped engine
      again, unloading leaves no process, thread or crash report, and
      leaving the chat unloads its model.
+ 17. Python code that a model brings along does not run, and nothing asks
+     about it, on either backend and in eval.py. The refusal names
+     --trust-remote-code, which lets it run and reaches every loader.
 
 Usage:
     python scripts/chat_models_regression.py
@@ -73,6 +76,7 @@ Usage:
 
 import asyncio
 import contextlib
+import importlib.util
 import io
 import json
 import multiprocessing
@@ -105,7 +109,8 @@ from huggingface_hub.errors import (GatedRepoError, LocalEntryNotFoundError,
 from huggingface_hub.utils import filter_repo_objects
 from tokenizers import (Tokenizer, decoders, models, pre_tokenizers,
                         trainers)
-from transformers import AutoTokenizer, PreTrainedTokenizerFast
+from transformers import (AutoTokenizer, PreTrainedTokenizerFast,
+                          dynamic_module_utils)
 
 import _gpu_model
 from salt.chat import runner as runner_mod
@@ -441,7 +446,7 @@ def check_dtype():
 
     kept = runner_mod.AutoModelForCausalLM, runner_mod.load_tokenizer
     runner_mod.AutoModelForCausalLM = StubLoader
-    runner_mod.load_tokenizer = lambda path: SimpleNamespace(
+    runner_mod.load_tokenizer = lambda path, trust: SimpleNamespace(
         pad_token="<pad>", eos_token="<eos>", model_max_length=None)
     try:
         with contextlib.redirect_stdout(io.StringIO()):
@@ -1300,7 +1305,7 @@ def check_ctrl_c(tmp):
     try:
         with mock.patch.dict(sys.modules, fake), \
                 mock.patch.object(runner_vllm, "load_tokenizer",
-                                  lambda path: tok), \
+                                  lambda path, trust: tok), \
                 mock.patch.object(runner_vllm, "engine_tokenizer",
                                   lambda path: None), \
                 mock.patch.object(cli, "warn_prompt_budget",
@@ -1382,6 +1387,138 @@ def check_ctrl_c(tmp):
           "by its name, and leaving unloads it without a crash report")
 
 
+def load_eval():
+    spec = importlib.util.spec_from_file_location(
+        "salt_eval", Path(cli.__file__).parents[2] / "eval.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def check_own_code(root):
+    ran = root / "ran"
+    note = f"open({str(ran)!r}, 'a').close()\n"
+    config = Path(build(root, "plain", byte_level_bpe()))
+    (config / "config.json").write_text(json.dumps({
+        "model_type": "salt_own_arch",
+        "auto_map": {"AutoConfig": "configuration_own.OwnConfig"}}))
+    (config / "configuration_own.py").write_text(
+        f"from transformers import PretrainedConfig\n{note}\n\n"
+        f"class OwnConfig(PretrainedConfig):\n"
+        f"    model_type = 'salt_own_arch'\n")
+    tokenizer = root / "tokenizer"
+    tokenizer.mkdir()
+    (tokenizer / "config.json").write_text('{"model_type": "qwen2"}')
+    (tokenizer / "tokenizer_config.json").write_text(json.dumps({
+        "tokenizer_class": "OwnTokenizer",
+        "auto_map": {"AutoTokenizer": ["tokenization_own.OwnTokenizer",
+                                       None]}}))
+    (tokenizer / "tokenization_own.py").write_text(
+        f"from transformers import PreTrainedTokenizer\n{note}\n\n"
+        f"class OwnTokenizer(PreTrainedTokenizer):\n    pass\n")
+
+    def load(path, backend, **opts):
+        cfg = {"alias": "own", "hf_id": "some/own", "path": str(path)}
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(io.StringIO()), \
+                mock.patch.object(sys, "stdin", io.StringIO("y\n" * 9)):
+            try:
+                runner_mod.make_runner(cfg, "cpu", backend, **opts)
+            except Exception as exc:
+                support.report_failure(cfg, exc, backend)
+            left = len(sys.stdin.read())
+        assert left == 18, f"it asked at the terminal: {out.getvalue()}"
+        code = ran.exists()
+        ran.unlink(missing_ok=True)
+        return code, out.getvalue()
+
+    asked = []
+
+    def engine(args):
+        asked.append(args.trust_remote_code)
+        raise ValueError("no engine here")
+
+    fake = {"vllm": SimpleNamespace(AsyncEngineArgs=SimpleNamespace),
+            "vllm.v1.engine.async_llm": SimpleNamespace(
+                AsyncLLM=SimpleNamespace(from_engine_args=engine))}
+    flag = "--trust-remote-code"
+    with mock.patch.object(dynamic_module_utils, "HF_MODULES_CACHE",
+                           str(root / "modules")), \
+            mock.patch.object(sys, "path", list(sys.path)), \
+            mock.patch.dict(sys.modules, fake):
+        for path in (config, tokenizer):
+            code, said = load(path, "hf")
+            assert not code and flag in said, (path.name, said)
+            code, said = load(path, "hf", trust_remote_code=True)
+            assert code and flag not in said, (path.name, said)
+        assert flag in load(tokenizer, "vllm")[1]
+        load(config, "vllm")
+        load(config, "vllm", trust_remote_code=True)
+        assert asked == [False, True], asked
+
+    parser = cli.build_parser()
+    for backend in ("hf", "vllm", "vllm-serve"):
+        for argv, want in (([], False), ([flag], True)):
+            opts = cli.backend_opts(parser.parse_args(
+                ["--backend", backend, *argv]))
+            assert opts["trust_remote_code"] is want, (backend, argv, opts)
+            helper = SimpleNamespace(name="w", server_url="http://x",
+                                     model={"path": "x"}, timeout_s=1)
+            state = SimpleNamespace(workers={}, backend_opts=opts, roster=(
+                SimpleNamespace(get=lambda name: helper)))
+            with mock.patch.object(runner_serve, "VLLMServeChatRunner") as at:
+                cli.ChatState.worker(state, "w").ready()
+            got = at.call_args[1].get("trust_remote_code")
+            assert got is want, ("a worker's client", argv, got)
+
+    ev = load_eval()
+
+    def tok(model, **kwargs):
+        seen.append(kwargs["trust_remote_code"])
+        return SimpleNamespace(pad_token="")
+
+    def llm(model, **kwargs):
+        tok(model, **kwargs)
+        raise ValueError("pass the argument `trust_remote_code=True`")
+
+    for backend, module, stub in (
+            ("vllm", "vllm", dict(LLM=llm, SamplingParams=None)),
+            ("hf", "transformers", dict(
+                AutoTokenizer=SimpleNamespace(from_pretrained=tok),
+                AutoModelForCausalLM=SimpleNamespace(from_pretrained=llm)))):
+        args = SimpleNamespace(
+            backend=backend, model="some/own", gpu=0, max_input_len=0,
+            gpu_mem_util=0.9, tensor_parallel_size=1, device="cpu",
+            dtype="float32", attn_impl="eager")
+        for trust in (False, True):
+            seen = []
+            if trust:
+                args.trust_remote_code = True
+            with mock.patch.dict(sys.modules, {
+                    module: SimpleNamespace(**stub)}), \
+                    mock.patch.dict(os.environ), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                try:
+                    raise AssertionError(ev.make_backend(args))
+                except SystemExit as exc:
+                    assert flag in str(exc), exc
+            assert set(seen) == {trust}, (backend, trust, seen)
+            assert len(seen) == (2 if backend == "hf" else 1), seen
+    for args.model, args.trust_remote_code, ends in (
+            (str(config), False, SystemExit), (str(config), True, KeyError),
+            (str(tokenizer), False, SystemExit), (str(root), False, KeyError)):
+        with mock.patch.object(ev, "HFBackend", side_effect=KeyError("x")), \
+                contextlib.redirect_stderr(io.StringIO()):
+            try:
+                raise AssertionError(ev.make_backend(args))
+            except ends as exc:
+                assert (flag in str(exc)) is (ends is SystemExit), exc
+    print("17. a model's own Python code: refused without a question on both "
+          "backends and in eval.py, with --trust-remote-code named, and the "
+          "flag reaches every loader")
+
+
 def main():
     check_fixtures()
     check_registered()
@@ -1399,6 +1536,7 @@ def main():
     check_settings()
     with tempfile.TemporaryDirectory() as tmp:
         check_ctrl_c(tmp)
+        check_own_code(Path(tmp))
     print("PASS")
 
 

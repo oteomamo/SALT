@@ -33,6 +33,7 @@ import re
 import string
 import sys
 import time
+import traceback
 from collections import Counter
 from pathlib import Path
 
@@ -435,7 +436,9 @@ class VLLMBackend:
                        max_model_len=max_model_len,
                        gpu_memory_utilization=args.gpu_mem_util,
                        enable_chunked_prefill=True,
-                       trust_remote_code=True, enforce_eager=True, **extra)
+                       trust_remote_code=getattr(args, "trust_remote_code",
+                                                 False),
+                       enforce_eager=True, **extra)
         self.tokenizer = self.llm.get_tokenizer()
 
     def generate(self, user_prompts, ds_name):
@@ -468,12 +471,14 @@ class HFBackend:
 
         print(f"Loading model (HF): {args.model} on {self.device} "
               f"[{args.dtype}, attn={args.attn_impl}]")
-        self.tokenizer = AutoTokenizer.from_pretrained(args.model)
+        trust = getattr(args, "trust_remote_code", False)
+        self.tokenizer = AutoTokenizer.from_pretrained(
+            args.model, trust_remote_code=trust)
         if self.tokenizer.pad_token is None:
             self.tokenizer.pad_token = self.tokenizer.eos_token
         self.model = AutoModelForCausalLM.from_pretrained(
             args.model, torch_dtype=dtype, device_map=self.device,
-            attn_implementation=args.attn_impl)
+            attn_implementation=args.attn_impl, trust_remote_code=trust)
         self.model.eval()
 
     def _stop_conditions(self, ds_name):
@@ -518,8 +523,27 @@ class HFBackend:
         return preds
 
 
+def names_own_code(model):
+    from transformers.utils import cached_file
+    try:
+        return any("auto_map" in Path(cached_file(model, name)).read_text()
+                   for name in ("config.json", "tokenizer_config.json"))
+    except (OSError, TypeError, ValueError):
+        return False
+
+
 def make_backend(args):
-    return VLLMBackend(args) if args.backend == "vllm" else HFBackend(args)
+    try:
+        return (VLLMBackend if args.backend == "vllm" else HFBackend)(args)
+    except Exception as exc:
+        if "trust_remote_code" not in str(exc):
+            # not every loader says that it left code aside
+            if (getattr(args, "trust_remote_code", False)
+                    or not names_own_code(args.model)):
+                raise
+            traceback.print_exc()
+        sys.exit(f"{args.model} brings its own Python code, which only runs "
+                 f"with --trust-remote-code. Read the code first.")
 
 
 # =============================================================================
@@ -725,6 +749,9 @@ def main():
     parser.add_argument("--datasets", type=str, default=None,
                         help="Comma-separated subset of datasets to run for --data-dir.")
     parser.add_argument("--model", type=str, default="meta-llama/Llama-3.1-8B-Instruct")
+    parser.add_argument("--trust-remote-code", action="store_true",
+                        help="Run the Python code that some model "
+                             "repositories bring along (default: off).")
     parser.add_argument("--max-input-len", type=int, default=0,
                         help="Cap on input tokens. 0 = full context window (vLLM) / "
                              "120000 (HF middle-truncation).")

@@ -233,7 +233,7 @@ class ChatRunner:
     kind = "hf"
 
     def __init__(self, cfg, device="cuda", gpus=None,
-                 gpu_memory_utilization=0.80):
+                 gpu_memory_utilization=0.80, trust_remote_code=False):
         self.cfg = cfg
         self.device = device
         self.alias = cfg["alias"]
@@ -245,12 +245,13 @@ class ChatRunner:
         print(f"Loading chat model {cfg['hf_id']} {where} "
               f"[{cfg.get('dtype', 'bfloat16')}, "
               f"attn={cfg.get('attn_implementation', 'sdpa')}]")
-        self.tokenizer = load_tokenizer(cfg["path"])
+        self.tokenizer = load_tokenizer(cfg["path"], trust_remote_code)
         if self.tokenizer.pad_token is None:
             self.tokenizer.pad_token = self.tokenizer.eos_token
         self.model = AutoModelForCausalLM.from_pretrained(
             cfg["path"], device_map=device_map, max_memory=max_memory,
             attn_implementation=cfg.get("attn_implementation", "sdpa"),
+            trust_remote_code=trust_remote_code,
             **{dtype_keyword(transformers.__version__): dtype})
         self.model.eval()
         # generation inputs start on the first shard (where the embeddings
