@@ -7,8 +7,8 @@ idempotent: existing files are skipped. `--force` builds them again, and
 | script | dataset | consumed by | output dir |
 |---|---|---|---|
 | `download_longbench.py` | [LongBench](https://huggingface.co/datasets/THUDM/LongBench) (16 EN tasks) | `salt` / `eval.py` | `longbench/data/` |
-| `download_quality.py` | [QuALITY](https://github.com/nyu-mll/quality) (MCQ) / [LooGLE](https://huggingface.co/datasets/bigai-nlco/LooGLE) (free-form) | `results/quality_multiturn.py` | `quality/`, `loogle/` |
-| `download_niah.py` | Needle-in-a-haystack from [PG-19](https://huggingface.co/datasets/emozilla/pg19) | `results/niah_ttft.py` | `niah/` |
+| `download_quality.py` | [QuALITY](https://github.com/nyu-mll/quality) (MCQ) / [LooGLE](https://huggingface.co/datasets/bigai-nlco/LooGLE) (free-form) | `salt/results/quality_multiturn.py` | `quality/`, `loogle/` |
+| `download_niah.py` | Needle-in-a-haystack from [PG-19](https://huggingface.co/datasets/emozilla/pg19) | `salt/results/niah_ttft.py` | `niah/` |
 
 ## Usage
 
@@ -40,7 +40,7 @@ One JSON object per line — this is the shape `salt` and `eval.py` consume:
 ## QuALITY / LooGLE record schema
 
 `download_quality.py` writes one pretty-printed JSON file per subset (a list of
-per-document records, not JSONL) consumed by `results/quality_multiturn.py`:
+per-document records, not JSONL) consumed by `salt/results/quality_multiturn.py`:
 
 | field | type | notes |
 |---|---|---|
@@ -60,7 +60,7 @@ MCQ only), `gold_label` (1-indexed into `options`, MCQ only), `answer`
 ## NIAH record schema
 
 `download_niah.py` writes one JSONL file per target length, consumed by
-`results/niah_ttft.py`:
+`salt/results/niah_ttft.py`:
 
 | field | type | notes |
 |---|---|---|

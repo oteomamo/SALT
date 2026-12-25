@@ -76,7 +76,7 @@ survive. Any model, plain text out, less compute in.
 
     ---
 
-    Every flag of the four commands in one line each, including the
+    The flags of the four commands in one line each, including the
     off by default switches that make long sessions better.
 
     [Options](options.md)

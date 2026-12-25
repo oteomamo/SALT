@@ -3,16 +3,16 @@
 # SALT
 
 <p align="center">
-  <img src="salt/assets/flow.webp" width="100%">
+  <img src="salt/assets/flow.webp" width="100%" alt="A long document becoming a keyword trie, and a budget picking the sentences that go into the prompt">
 </p>
 
 ## Salience-Aware Lexical Trie for Long-Context Compression
 
-[![][emnlp-shield]][emnlp-link]
-[![][version-shield]][release-link]
-[![][docs-shield]][docs-link]
-[![][license-shield]][license-link]
-[![][arxiv-shield]][arxiv-link]
+[![EMNLP 2026 paper][emnlp-shield]][emnlp-link]
+[![Latest release][version-shield]][release-link]
+[![Documentation][docs-shield]][docs-link]
+[![License: MIT][license-shield]][license-link]
+[![arXiv preprint][arxiv-shield]][arxiv-link]
 
 </div>
 
@@ -91,7 +91,7 @@ so it is the fastest way to find where a change belongs:
 │ 1 INGEST         documents and turns become clean sentences              │
 │   documents      pypdf extract · furniture scrub · tables and            │
 │                  pseudocode under captions · references dropped          │
-│   turns          every exchange, near-duplicates gated out               │
+│   turns          every exchange, exact repeats dropped                   │
 │   background     ingest runs off the reply path                          │
 ├──────────────────────────────────────────────────────────────────────────┤
 │ 2 INDEX          once per sentence, reused by every turn                 │
@@ -276,7 +276,7 @@ guide](https://oteomamo.github.io/SALT/latest/chatbot/) covers the
 concepts, the [Serving](https://oteomamo.github.io/SALT/latest/serving/)
 page covers the server, and the
 [Options](https://oteomamo.github.io/SALT/latest/options/) page lists
-every flag in one line each, including the off-by-default switches that
+the flags in one line each, including the off-by-default switches that
 make long sessions better.
 
 Helper models can take a turn apart and answer the pieces before the

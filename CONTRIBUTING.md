@@ -155,8 +155,9 @@ part. A finished option touches these places, in this order:
 1. The flag in `build_parser()` (`salt/chat/cli.py`), defaulting to
    today's behavior.
 2. `ChatState.__init__` stores it.
-3. The call site passes it (usually the `compress()` call in
-   `chat_turn`).
+3. The call site passes it. What a turn selects with goes through
+   `compress_kwargs()`, which reads `SELECTION` in
+   `salt/agents/policy.py`.
 4. The behavior reports itself in the returned `stats`, so it can be
    judged before it is trusted.
 5. The `/stats` handler prints one line when the option is active.

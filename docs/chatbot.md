@@ -197,7 +197,7 @@ takes its message from a common key it finds (`question`, `puzzle`,
 key yourself.
 
 ```bash
-saltChat --model QwQ-32B --backend vllm-serve --turns puzzles.json
+saltChat --model qwq-32b --backend vllm-serve --turns puzzles.json
 ```
 
 Every backend works, so the same file can drive a persistent server. Each
@@ -665,8 +665,18 @@ per-turn content, the memory selection and the question, comes last.
 Attachment order and the tail are saved with the session, so a resumed
 conversation rebuilds the same prompt bytes and a warm cache still
 matches. On the vllm backends the engine serves that stable prefix
-straight from the GPU KV cache, in practice ~95% of prompt tokens on
-quiet turns, and `/stats` shows the measured reuse.
+straight from the GPU KV cache, and `/stats` shows the measured reuse.
+
+The memory block is new on every turn, so the share of a prompt that
+the cache serves falls as the block grows. With a served Qwen3-0.6B and
+every default, over three conversations of sixty messages each, it was
+82% of the prompt tokens from the second message to the ninth, where
+there is no block yet, 62% up to the twentieth, 47% up to the fortieth
+and 36% after that. From the tenth message on, one turn in five reuses
+the system prompt and nothing else, because it comes right after the
+recent messages were cut back from sixteen to eight. An `attach@` text
+raises the share, and so does a smaller `--memory-cap`, with less of the
+past in the block.
 
 ## Memory knobs
 

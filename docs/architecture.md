@@ -43,7 +43,7 @@ so it is the fastest way to find where a change belongs:
 │ 1 INGEST         documents and turns become clean sentences              │
 │   documents      pypdf extract · furniture scrub · tables and            │
 │                  pseudocode under captions · references dropped          │
-│   turns          every exchange, near-duplicates gated out               │
+│   turns          every exchange, exact repeats dropped                   │
 │   background     ingest runs off the reply path                          │
 ├──────────────────────────────────────────────────────────────────────────┤
 │ 2 INDEX          once per sentence, reused by every turn                 │
