@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.174
+## 3.0.0 - 3.0.175
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -585,6 +585,10 @@ the details, and the 2.11 section below lists each step.
   the answers of the first run. The launch stops before the model loads
   and names `--turns-resume` and another file as the ways on, and it
   creates a missing output folder.
+- **3.0.175** Scoring of a scripted run goes by what an answer settles
+  on. After `Answer:`, "the answer is" or `\boxed{}` only what follows
+  counts, so naming the right letter in passing no longer makes a wrong
+  choice right. A reference `A` can now match, and -5 is no longer 5.
 
 ## 2.11.0 - 2.11.123
 

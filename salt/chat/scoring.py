@@ -3,7 +3,8 @@
 
 Conservative on purpose: a free-form answer is graded by three rules
 in order, and the row says which one fired, so a reader can discount
-the loosest. The raw answer is always kept beside the verdict.
+the loosest. An answer that says "Answer:" or "the answer is" is held
+to what follows. The raw answer is always kept beside the verdict.
 """
 
 import re
@@ -17,21 +18,43 @@ NOT_JUDGED = {"correct": None, "match": None, "f1": None}
 _ARTICLES = re.compile(r"\b(a|an|the)\b")
 _MARKUP = re.compile(r"[*_`#>]+")
 _LABEL = re.compile(r"^(?:final\s+answer|the\s+answer\s+is|answer\s+is|"
-                    r"answer)\s*[:\-]?\s*", re.I)
+                    r"answer)\s*(?::|-(?!\d))?\s*", re.I)
+# "the answer is B", "Answer: B" or \boxed{B}, but not "the answer is correct",
+# "the answer is based on" or "B is the answer: it"
+_STATED = re.compile(r"\banswer\s+is\b(?!\s+(?:\w+ly\s+)?(?:not|given|found|"
+                     r"clear|unclear|correct|incorrect|right|wrong|final|"
+                     r"accurate|helpful|in\s+(?:the|this)|"
+                     r"(?-i:(?!indeed)[a-z]{3,}ed))\b)|"
+                     r"(?:^|[.!?]\s)[^\w\n]{0,9}(?:\w+\s+){0,2}answer\s*:|"
+                     r"\\boxed\b", re.I | re.M)
+# "B", "(B) Paris", "Option B." or "Yes, it", but not "A dog" or "A and B"
+_OPTION = re.compile(r"\W*(?:(?:option|choice|text)\W+)*"
+                     r"([a-z]|yes|no|true|false)\b"
+                     r"(?!\s*(?:,\s*)?(?:(?:and|or)\s+)?(?-i:[A-HJ-Z])\b)"
+                     r"(?=\s*(?:$|[^\w\s'\u2019])|\s+(?:is|because)\b)",
+                     re.I | re.M)
+_KINDS = (set("abcdefghijklmnopqrstuvwxyz"), {"yes", "no"}, {"true", "false"})
 _THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}\b)")
 _DECIMAL = re.compile(r"(?<=\d)\.(?=\d)")
+_MINUS = re.compile(r"(?<![\w.)\]])[-\u2212\u2013](?=\d)")
+# Thai, Lao, Burmese, Khmer, Japanese, Chinese, Korean: no space, or an
+# ending, follows a word
+_UNSPACED = re.compile(r"[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff"
+                       r"\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3]")
 
 
 def normalize(text):
     """Case, markup, punctuation and articles removed, spaces collapsed.
-    A decimal point between digits stays, so 3.14 is not 314, and a
-    thousands comma goes, so 1,000 is 1000."""
+    A decimal point between digits stays, so 3.14 is not 314, a minus
+    sign stays, so -5 is not 5, and a thousands comma goes, so 1,000 is
+    1000. A text that is only an article, such as the choice "A", stays."""
     text = _MARKUP.sub("", str(text).casefold())
     text = _DECIMAL.sub("\x00", _THOUSANDS.sub("", text))
-    text = "".join(ch if ch.isalnum() or ch.isspace() or ch == "\x00"
+    text = _MINUS.sub("\x01", text)
+    text = "".join(ch if ch.isalnum() or ch.isspace() or ch in "\x00\x01"
                    else " " for ch in text)
-    text = _ARTICLES.sub(" ", text.replace("\x00", "."))
-    return " ".join(text.split())
+    text = text.replace("\x00", ".").replace("\x01", "-")
+    return " ".join((_ARTICLES.sub(" ", text).strip() or text).split())
 
 
 def final_line(text):
@@ -42,6 +65,20 @@ def final_line(text):
     if not lines:
         return ""
     return _LABEL.sub("", _MARKUP.sub("", lines[-1]).strip())
+
+
+def stated(text):
+    """What follows the last "Answer:", "the answer is" or \\boxed of a text,
+    or None where it has none of them."""
+    parts = _STATED.split(_MARKUP.sub("", str(text)))
+    return next((p for p in reversed(parts[1:]) if normalize(p)), None)
+
+
+def option(text):
+    """The choice a text opens with, one letter or yes, no, true or false,
+    or None."""
+    m = _OPTION.match(_MARKUP.sub("", str(text)))
+    return m and m.group(1).casefold()
 
 
 def references(gold):
@@ -63,7 +100,10 @@ def token_f1(pred, gold):
     return 2 * precision * recall / (precision + recall)
 
 
-def _contains(toks, ref_toks):
+def _contains(text, ref):
+    if _UNSPACED.search(ref):
+        return ref.replace(" ", "") in text.replace(" ", "")
+    toks, ref_toks = text.split(), ref.split()
     n = len(ref_toks)
     return n > 0 and any(toks[i:i + n] == ref_toks
                          for i in range(len(toks) - n + 1))
@@ -78,7 +118,10 @@ def verdict(answer, gold):
     if answer is None or not refs:
         return {"correct": False, "match": None, "f1": 0.0}
     whole, last = normalize(answer), normalize(final_line(answer))
-    toks = whole.split()
+    said = stated(answer)
+    picks = ([option(said)] if said
+             else [option(answer), option(final_line(answer))])
+    text = normalize(said or answer)
     match = None
     for rule in MATCHES:
         for ref in refs:
@@ -86,8 +129,9 @@ def verdict(answer, gold):
             if not norm:
                 continue
             if ((rule == "exact" and whole == norm)
-                    or (rule == "final" and last == norm)
-                    or (rule == "contains" and _contains(toks, norm.split()))):
+                    or (rule == "final" and norm in (last, *picks))
+                    or (rule == "contains" and _contains(text, norm)
+                        and not any({norm, picks[0]} <= k for k in _KINDS))):
                 match = rule
                 break
         if match:

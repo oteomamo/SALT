@@ -36,13 +36,18 @@ sessions kept under a temporary directory. Groups:
      the answer alone, and an item's other fields ride along under
      `item` while a bare string item carries none.
   F. SCORING - the comparison ignores case, markup, punctuation and
-     articles and keeps a decimal point, the three rules fire in order
-     and the row names the one that did, a list of references accepts
-     any, an item with a reference gains gold and a verdict while one
-     without gains nothing, the reference never repeats under `item`,
-     an explicit field wins over a common key, a failed turn is not
-     judged but counted apart until its retry replaces it, and the run
-     ends with the count overall and per category on the error stream.
+     articles and keeps a decimal point and a minus sign, the three
+     rules fire in order and the row names the one that did, an answer
+     that labels what it settled on is judged by that alone, the choice
+     A is no article, a wrong answer that names the right letter stays
+     wrong while one that explains itself after a right one stays
+     right, a reference in a script without spaces between words is
+     found inside a sentence, a list of references accepts any, an item
+     with a reference gains gold and a verdict while one without gains
+     nothing, the reference never repeats under `item`, an explicit
+     field wins over a common key, a failed turn is not judged but
+     counted apart until its retry replaces it, and the run ends with
+     the count overall and per category on the error stream.
   G. TEMPLATING - a template's fields are read in order of first use
      and one that does not parse or names no field is refused, a chat
      item's message is composed from its fields with \\n as a line
@@ -529,6 +534,33 @@ def check_scoring(tmp, tok, mdl, device):
     assert v("nitrile rubber gasket", "nitrile gasket") == {
         "correct": False, "match": None, "f1": 0.8}
     assert v("42", "")["correct"] is False
+    for said, gold, match in (
+            ("A", "A", "exact"), ("A) Paris", "A", "final"),
+            ("I weighed them all.\n\n**A. Biotin**", "A", "final"),
+            ("The correct answer is **A**, since B is a mineral.", "A", "final"),
+            ("$$\n\\boxed{\\text{A}}\n$$\nB is a mineral.", "A", "final"),
+            ("A dog barked.", "A", None), ("Final answer: A, B and D", "A", None),
+            ("The answer is C. Option B is wrong, it ignores friction.", "B", None),
+            ("**B. Shiite** is the branch, not C.", "B", "final"),
+            ("So B is the best answer: C ignores friction.", "B", "contains"),
+            ("Paris. This answer is based on the text.", "Paris", "contains"),
+            ("Paris. I am sure this answer is correct.", "Paris", "contains"),
+            ("Paris. The answer is clearly stated in the text.", "Paris", "contains"),
+            ("B is wrong. The answer is indeed C.", "B", None),
+            ("I first took it for Paris.\nAnswer: Lyon", "Paris", None),
+            ("5 were left and 3 went, so 2 remain. The answer is 2.", "5", None),
+            ("### Final Answer:\n$$\n\\boxed{8}\n$$\nHe spent 8 hours.", "8", "contains"),
+            ("The answer is -5.", "-5", "final"), ("The answer is -5.", "5", None),
+            ("It fell to \u22125 degrees.", "-5", "contains"), ("5", "-5", None),
+            ("That is 10-5 apples.", "5", "contains"),
+            ("Yes. There is no reason to doubt it.", "no", None),
+            ("Yes. There is no reason to doubt it.", "yes", "final"),
+            ("I would say no.", "no", "contains"),
+            ("\u4e2d\u56fd\u7684\u9996\u90fd\u662f\u5317\u4eac\u3002", "\u5317\u4eac", "contains"),
+            ("\uc218\ub3c4\ub294 \uc11c\uc6b8\uc785\ub2c8\ub2e4.", "\uc11c\uc6b8", "contains"),
+            ("\u4e2d\u56fd\u7684\u9996\u90fd\u662f\u5317\u4eac\u3002", "\u4e0a\u6d77", None)):
+        got = v(said, gold)
+        assert (got["match"], got["correct"]) == (match, match is not None), (said, gold, got)
     assert scoring.summary_line(scoring.summary([])) is None
     root = tmp / "score"
     root.mkdir()
@@ -602,7 +634,9 @@ def check_scoring(tmp, tok, mdl, device):
     finally:
         cli.SESSIONS_DIR = sessions
     print("F. scoring: the three rules fire in order and the row names the "
-          "one that did, a reference under a common or an explicit field "
+          "one that did, a labelled answer is judged by what follows the "
+          "label, the choice A and a minus sign survive the comparison, a "
+          "reference under a common or an explicit field "
           "grades the row and never repeats under item, a failed turn is "
           "counted apart until its retry, and the run ends with its count "
           "overall and per category on the error stream")

@@ -252,19 +252,29 @@ reasoning. Items are matched by id, and those that share an id by their
 place in the file as well.
 
 A run scores itself when its items carry a reference answer. An item's
-`gold`, `answer`, `solution` or `expected` field is the reference, or
-name the field with `--turns-gold-field KEY`. The row then carries
-`gold`, a `correct` verdict, the `match` rule that decided it and the
-token `f1` against the reference. The rules are conservative and run in
-order: the whole answer equals the reference, the answer's last line
-equals it once a label like `Answer:` is removed, or the reference
-appears whole inside the answer. The comparison ignores case,
-punctuation, markup and articles, and a list of references accepts any
-of them. When the run ends, a line on the error stream gives the count
-correct overall and per `category` when the items name one, counting
-the latest row of every item, so a retried item counts once. An item
-without an answer is not judged, so its `correct` is null and the line
-counts it apart from the wrong ones.
+`gold`, `answer`, `solution` or `expected` field is the reference, or name
+the field with `--turns-gold-field KEY`. The row then carries `gold`, a
+`correct` verdict, the `match` rule that decided it and the token `f1`
+against the reference. The rules are conservative and run in order: `exact`
+when the whole answer equals the reference, `final` when the answer's last
+line equals it once a label like `Answer:` is removed, and `contains` when
+the reference appears whole inside the answer. The comparison ignores case,
+punctuation, markup and articles but not a minus sign, and a list of
+references accepts any of them.
+
+An answer that says `Answer:` or "the answer is", or puts its result in a
+LaTeX `\boxed{}`, is judged by what follows the last of these, so a
+reference that turns up only in the reasoning before it does not count. A
+reference that is one letter, yes, no, true or false is compared with the
+choice given there. "The answer is C. Option B is wrong" does not match
+`B`, and "Answer: B. Paris" does. In an answer without such a label the
+choice it opens with decides.
+
+When the run ends, a line on the error stream gives the count correct
+overall and per `category` when the items name one, counting the latest row
+of every item, so a retried item counts once. An item without an answer is
+not judged, so its `correct` is null and the line counts it apart from the
+wrong ones.
 
 A raw dataset runs without a preprocessing pass. `--turns-template`
 composes each message from an item's fields, so
