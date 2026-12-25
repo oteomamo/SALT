@@ -5,9 +5,11 @@ files here; inside a chat, `salt@` lists them and `salt@<name>` attaches one:
 
 ```text
 you> salt@
-   salt@paper.pdf  (842 KB)
+    paper.pdf  (3834 KB)
+   (* = in trie via salt@, + = full context via attach@)
 you> salt@paper.pdf
-Attached paper.pdf: 12 pages, 214 sentences under its own branch; 220 total in session.
+Indexing 350 sentences of paper.pdf ...
+Attached paper.pdf: 15 pages, 349 sentences (1 filtered) under its own branch; 349 total in session.
 ```
 
 The whole document's text is extracted (images ignored; repeated

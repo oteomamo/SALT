@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.130
+## 3.0.0 - 3.0.131
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -421,6 +421,8 @@ the details, and the 2.11 section below lists each step.
   without any text is refused in a clear sentence.
 - **3.0.130** `/doc`, `salt@` and `attach@` take a path in quotes, with
   backslashes before its spaces, or with two spaces in a row.
+- **3.0.131** A line says how many sentences are being indexed while a
+  longer file is attached.
 
 ## 2.11.0 - 2.11.123
 

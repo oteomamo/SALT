@@ -41,7 +41,7 @@ following invariants hold:
             read, and a file without text is refused
   typed     /doc, salt@ and attach@ find a file under its name as it is, in
             quotes and with its spaces escaped, also with two spaces or a
-            quote in it
+            quote in it, and a line is printed before a long one is indexed
   time      a line of any length and a file of any number of lines take
             time by their length: values with no space between them, long
             runs of dots, dashes, spaces or digits, a paragraph and a
@@ -511,8 +511,10 @@ def typed_checks():
 
     def take(state, text, role, source=None, **_):
         got.append(source)
+        told.append(out.getvalue())
         return {"added": 1, "filtered": 0, "n_total": 1}
 
+    told = []
     state = SimpleNamespace(
         trie=SimpleNamespace(attached_sources=[]), full_attachments={},
         save_full_attachment=lambda name, text: got.append(name),
@@ -540,6 +542,12 @@ def typed_checks():
         check("a missing one is said to be missing",
               not find('/doc "no where.txt"') and not find("salt@'")
               and out.getvalue().count("No such file") == 2)
+        name = "long.txt"
+        (Path(tmp) / name).write_text("\n".join(
+            f"The key of room {i} is with Ben." for i in range(40)))
+        check("a line is printed before a long file is indexed",
+              "Indexing" not in "".join(told) and find(f"salt@{name}")
+              and "Indexing 40 sentences of long.txt" in told[-1])
 
 
 def late(*_):

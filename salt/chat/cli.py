@@ -2613,8 +2613,10 @@ def ingest_doc(state, path):
         print(exc)
         return
     merging = p.name in state.trie.attached_sources
-    info = add_to_trie(state, text, "doc", source=p.name,
-                       sentences=split_document_sentences(text),
+    units = split_document_sentences(text)
+    if len(units) >= 25:   # half a minute on a busy CPU
+        print(f"Indexing {len(units)} sentences of {p.name} ...")
+    info = add_to_trie(state, text, "doc", source=p.name, sentences=units,
                        keep=keep_rule(text))
     if info["added"] == 0:
         if merging:
