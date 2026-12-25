@@ -51,6 +51,8 @@ back later, resume the conversation by its id: the model is still
 loaded and the stable prompt head is still cached, so the first turn
 only prefills what changed. `/stats` shows the measured cache reuse
 every turn. `--server-url` reaches a server on another port or machine.
+When the server stops, the chat says so with the command that starts one,
+and goes on with your next message once the server is back.
 
 ## Several cards
 

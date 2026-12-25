@@ -27,8 +27,9 @@ CPU only, no model weights. Asserts:
   5. The HF runner names the dtype the way the installed transformers
      reads it: torch_dtype before 4.56, dtype from 4.56 on.
   6. Without a GPU the chat starts on the CPU and says so, the in-process
-     vLLM engine is refused with the reason, and a card named on the
-     command line is still the one it asks for.
+     vLLM engine is refused with the reason, and a device named on the
+     command line is still the one it asks for. A --gpu that is not there
+     ends in a sentence.
   7. A reply that fills its limit without an end token is told from one
      that ended by itself, on the HF runner and on a served one, and
      --max-new-tokens reaches the model at launch and after a switch.
@@ -76,6 +77,11 @@ CPU only, no model weights. Asserts:
      window is too long for the card, the last line names a
      --max-model-len that fits. A card that was full already is named
      instead.
+ 20. A server is found by its address with or without http:// or /v1 and
+     past a proxy set for the web. One that is not there, goes away
+     between two replies or in the middle of one is reported in a sentence
+     that names the command, and stays the kind of error a retry looks
+     for. --max-model-len says so where it does nothing.
 
 Usage:
     python scripts/chat_models_regression.py
@@ -98,7 +104,8 @@ import tempfile
 import threading
 import time
 import weakref
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import (BaseHTTPRequestHandler, HTTPServer,
+                         ThreadingHTTPServer)
 from multiprocessing import resource_tracker
 from pathlib import Path
 from types import SimpleNamespace
@@ -110,6 +117,7 @@ if not __debug__:
     sys.exit("this harness is assert-based - run it without python -O")
 
 import huggingface_hub
+import requests
 import torch
 import transformers
 from huggingface_hub.errors import (GatedRepoError, LocalEntryNotFoundError,
@@ -123,7 +131,9 @@ from transformers import (AutoTokenizer, PreTrainedTokenizerFast,
 import _gpu_model
 from salt.chat import runner as runner_mod
 from salt.agents import provision
-from salt.agents.roster import RosterError, load_roster
+from salt.agents.roster import (RosterEntry, RosterError, load_roster, probe,
+                                probe_guided)
+from salt.agents.worker import is_connection_error, is_read_timeout
 from salt.chat import (cli, registry, runner_serve, runner_vllm, serve,
                        support, tokload)
 from salt.chat.registry import fetch_config, list_models
@@ -481,13 +491,14 @@ def check_no_gpu():
 
     asked = []
 
-    def start(card, *argv):
+    def start(card, *argv, cards=(0, 1)):
         def available():
             asked.append(os.environ.get("PYTORCH_NVML_BASED_CUDA_CHECK"))
             return card
 
         out = io.StringIO()
         with mock.patch.object(torch.cuda, "is_available", available), \
+                mock.patch.object(serve, "installed_gpus", lambda: cards), \
                 mock.patch.object(cli, "load_bge", load), \
                 mock.patch.object(cli, "list_models", lambda: []), \
                 mock.patch.object(cli, "resolve_model", lambda name: {
@@ -506,15 +517,25 @@ def check_no_gpu():
     code, said = start(False, "--backend", "vllm")
     assert code == 1 and "needs a CUDA GPU" in said, (code, said)
     assert asked[-1] == "1", "vLLM cannot fork its engine after this question"
-    for argv, want in ((("--gpu", "1"), "cuda:1"),
-                       (("--device", "cuda"), "cuda"),
+    for argv, want in ((("--device", "cuda"), "cuda"),
                        (("--device", "cpu"), "cpu")):
         where, said = start(False, *argv)
         assert where == want and "No CUDA GPU" not in said, (argv, where)
+    code, said = start(False, "--gpu", "1", cards=None)
+    assert code == 1 and "--gpu names a CUDA GPU and none" in said, said
+    code, said = start(False, "--gpu", "1", "--backend", "vllm", cards=None)
+    assert code == 1 and "default backend runs on the CPU" in said, said
+    for backend in ("hf", "vllm"):
+        code, said = start(True, "--gpu", "0,5", "--backend", backend)
+        assert code == 1 and "no GPU 5" in said and "0, 1" in said, said
+    for cards in ((0, 1), None):
+        where, said = start(True, "--gpu", "1", cards=cards)
+        assert where == "cuda:1", (cards, where, said)
     where, said = start(True)
     assert where == "cuda" and "No CUDA GPU" not in said, (where, said)
     print("6. without a GPU: the chat starts on the CPU and says so, the "
-          "in-process vLLM engine is refused, and a named card is kept")
+          "in-process vLLM engine is refused, a named device is kept, and a "
+          "--gpu that is not there is named")
 
 
 class Lines:
@@ -1646,6 +1667,137 @@ def check_window_named(root):
           "was full already")
 
 
+class OneModel(BaseHTTPRequestHandler):
+    """A server as far as the chat asks before its first message."""
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        found = self.path == "/v1/models"
+        self.send_response(200 if found else 404)
+        self.end_headers()
+        if found:
+            self.wfile.write(json.dumps({"data": [
+                {"id": "m", "max_model_len": 4096}]}).encode())
+
+    def do_POST(self):
+        """Hangs up, as a server does that dies over a prompt."""
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.close_connection = True
+
+
+def check_server_named():
+    web = ThreadingHTTPServer(("127.0.0.1", 0), OneModel)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    at = f"127.0.0.1:{web.server_address[1]}"
+    cfg = {"alias": "m", "hf_id": "o/m", "path": "/nonexistent",
+           "downloaded": True}
+    seen = {}
+
+    def ready(cfg, **opts):
+        seen.update(opts)
+        raise Loading()
+
+    def start(backend, *argv):
+        out = io.StringIO()
+        with mock.patch.object(cli, "make_runner", ready), \
+                mock.patch.object(cli, "load_bge", lambda *a: (None, None)), \
+                mock.patch.object(cli, "SessionTrie", lambda *a, **kw:
+                                  SimpleNamespace(is_loaded=False)), \
+                mock.patch.object(cli, "drop_empty_session", lambda p: None), \
+                mock.patch.object(torch.cuda, "is_available", lambda: True), \
+                mock.patch.object(cli, "list_models", lambda: [cfg]), \
+                contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(out):
+            assert cli.main(["--backend", backend, *argv]) == 1
+        return out.getvalue()
+
+    def attach(url):
+        return VLLMServeChatRunner(cfg, server_url=url)
+
+    tok = PreTrainedTokenizerFast(tokenizer_object=byte_level_bpe(),
+                                  eos_token="<|im_end|>")
+    tok.chat_template = CHATML
+    asked = [{"role": "user", "content": "x"}]
+    dead = {"http_proxy": "http://127.0.0.1:9", "no_proxy": ""}
+    with mock.patch.dict(os.environ, dead), \
+            mock.patch.object(runner_serve, "load_tokenizer",
+                              lambda path, trust: tok), \
+            contextlib.redirect_stdout(io.StringIO()):
+        for url in (at, f"http://{at}", f"http://{at}/", f"http://{at}/v1",
+                    f"HTTP://{at}/v1/"):
+            start("vllm-serve", "--server-url", url)
+            runner = attach(seen["server_url"])
+            assert runner.max_input_len == 4096, url
+            helper = RosterEntry("w", "m", "worker", seen["server_url"])
+            assert probe(helper).max_model_len == 4096, probe(helper)
+            assert "aborted" in probe_guided(helper)[1], probe_guided(helper)
+        for url, environment in ((f"http://{at}", False),
+                                 ("http://0.0.0.0:8000", False),
+                                 (f"https://{at}", True),
+                                 ("http://gpu-box:8000", True),
+                                 ("http://[::1", None)):
+            http = mock.Mock(trust_env=None)
+            http.get.side_effect = requests.ConnectionError("no")
+            with mock.patch.object(requests, "Session", lambda: http):
+                try:
+                    attach(url)
+                except RuntimeError:
+                    assert http.trust_env is environment, url
+        assert probe_guided(RosterEntry("w", "m", "worker",
+                                        "http://[::1"))[0] == "unknown"
+        http.get.side_effect = None
+        with mock.patch.object(requests, "Session", lambda: http):
+            for odd in (None, [], ["m"], "m", {"data": None}, {"data": "m"}):
+                http.get.return_value.json.return_value = odd
+                try:
+                    raise AssertionError(attach(at))
+                except RuntimeError as exc:
+                    assert "serves nothing, not 'm'" in str(exc), exc
+        named = f"saltServe m --port {at.rpartition(':')[2]}"
+        try:
+            raise AssertionError(list(runner.stream_chat(asked)))
+        except requests.ConnectionError as exc:
+            assert named in str(exc) and "aborted. Remote end closed" in (
+                str(exc)), exc
+        web.shutdown()
+        web.server_close()
+        for call in (lambda: attach(f"http://{at}"),
+                     lambda: list(runner.stream_chat(asked))):
+            try:
+                raise AssertionError(call())
+            except (RuntimeError, requests.ConnectionError) as exc:
+                assert named in str(exc) and "refused)" in str(exc), exc
+                assert "HTTPConnection" not in str(exc), exc
+                last = exc
+        assert is_connection_error(last) and not is_read_timeout(last), last
+
+        def broken():
+            yield b'data: {"choices": [{"text": "half"}]}'
+            raise requests.exceptions.ChunkedEncodingError("ended early")
+
+        runner.http = SimpleNamespace(post=lambda *a, **kw: SimpleNamespace(
+            status_code=200, iter_lines=broken, close=lambda: None))
+        stream = runner.stream_chat(asked)
+        assert next(stream) == "half"
+        try:
+            raise AssertionError(next(stream))
+        except requests.exceptions.ChunkedEncodingError as exc:
+            assert "in the middle of the reply" in str(exc), exc
+
+    assert "must start with http" in start("hf", "--server-url", "ftp://x")
+    for backend, said in (("hf", True), ("vllm-serve", True),
+                          ("vllm", False)):
+        out = start(backend, "--max-model-len", "4096")
+        assert ("ignores --max-model-len" in out) is said, (backend, out)
+        assert "ignores" not in start(backend), backend
+    print("20. a server by its address: found with or without http:// and "
+          "/v1 and past a proxy, named with its command when it is not "
+          "there or goes away, and --max-model-len says where it does "
+          "nothing")
+
+
 def main():
     check_fixtures()
     check_registered()
@@ -1667,6 +1819,7 @@ def main():
     check_let_go()
     with tempfile.TemporaryDirectory() as tmp:
         check_window_named(Path(tmp))
+    check_server_named()
     print("PASS")
 
 

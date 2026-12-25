@@ -408,9 +408,9 @@ def check_probe():
 
     with Stub(raw=b"<html>not json</html>") as s:
         assert R.probe(entry(s.url)).state == "DEAD", "a non-JSON body passed"
-    with Stub(raw=json.dumps({"data": "nope"}).encode()) as s:
-        assert "serves nothing" in R.probe(entry(s.url)).detail, (
-            "a malformed data field was not tolerated")
+    for odd in ({"data": "nope"}, {"data": None}, ["m"], "m", None):
+        with Stub(raw=json.dumps(odd).encode()) as s:
+            assert "serves nothing" in R.probe(entry(s.url)).detail, odd
     with Stub(status=500) as s:
         assert R.probe(entry(s.url)).state == "DEAD", "an HTTP 500 passed"
 

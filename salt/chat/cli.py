@@ -72,7 +72,8 @@ from salt.chat import hold as hold_module
 from salt.chat import when as when_module
 from salt.chat import scoring
 from salt.chat import support
-from salt.chat.serve import default_gpu_mem_util, parse_gpu_list
+from salt.chat.serve import (check_gpus, default_gpu_mem_util,
+                             parse_gpu_list)
 from salt.chat.asked import (TEXT_SHARE, asked_part, dated_part,
                              search_part)
 from salt.chat.shortturn import acknowledgement_only, fuse_with_question
@@ -4935,10 +4936,11 @@ def main(argv=None):
 
     try:
         gpus = parse_gpu_list(args.gpu)
+        check_gpus(gpus)
     except ValueError as exc:
         print(exc, file=sys.stderr)
         return 1
-    card_named = args.device or gpus
+    device_named = args.device
     args.device, args.bge_device, args.gpu_mem_util, cuda_order = \
         resolve_gpu_devices(gpus, args.device, args.bge_device,
                             args.gpu_mem_util)
@@ -4976,10 +4978,14 @@ def main(argv=None):
     if args.backend == "vllm":
         # answered by the driver alone, so vllm can still fork its engine
         os.environ.setdefault("PYTORCH_NVML_BASED_CUDA_CHECK", "1")
-    if not card_named and not torch.cuda.is_available():
+    if not device_named and not torch.cuda.is_available():
         if args.backend == "vllm":
             print("--backend vllm needs a CUDA GPU and none was found. The "
                   "default backend runs on the CPU.", file=sys.stderr)
+            return 1
+        if gpus:
+            print("--gpu names a CUDA GPU and none was found. Without it the "
+                  "chat runs on the CPU.", file=sys.stderr)
             return 1
         args.device = "cpu"
         print("No CUDA GPU found: running on the CPU, which is slower.")
@@ -5056,10 +5062,15 @@ def main(argv=None):
         print("--max-model-len must be >= 0 (0 = the model's own window).",
               file=sys.stderr)
         return 1
+    if args.max_model_len and args.backend != "vllm":
+        print(f"note: --backend {args.backend} ignores --max-model-len. It "
+              f"is for --backend vllm and for saltServe.")
     if args.max_new_tokens is not None and args.max_new_tokens < 1:
         print("--max-new-tokens must be 1 or more.", file=sys.stderr)
         return 1
-    if not args.server_url.startswith(("http://", "https://")):
+    if args.server_url and "://" not in args.server_url:
+        args.server_url = f"http://{args.server_url}"
+    if not args.server_url.lower().startswith(("http://", "https://")):
         print("--server-url must start with http:// or https://",
               file=sys.stderr)
         return 1

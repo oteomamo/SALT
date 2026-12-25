@@ -10,12 +10,14 @@ closes the connection - the server keeping its model is the point.
 """
 
 import json
+import re
 
 import requests
 from transformers import AutoConfig
 
 from salt.chat.runner import (_model_input_limit, input_budget_for,
                               NEXT_SPEAKER, render_prompt, TEMPLATE_KEY)
+from salt.chat.serve import model_cards, server_root, server_session
 from salt.chat.tokload import load_tokenizer
 
 
@@ -27,6 +29,15 @@ BODY_EXTRAS = ("guided_json", "guided_regex", "guided_choice",
                "guided_grammar", "response_format", "structured_outputs")
 
 
+def why_failed(exc):
+    """What a connection error is about, without the calls around it."""
+    inner = exc.args[0] if exc.args else exc
+    inner = getattr(inner, "reason", None) or inner
+    parts = inner.args if isinstance(inner, Exception) else exc.args
+    said = " ".join(str(p) for p in parts if isinstance(p, (str, Exception)))
+    return re.sub(r"(\w+\(.*?\)|<.*?>): ", "", said)
+
+
 class VLLMServeChatRunner:
     kind = "vllm-serve"
 
@@ -35,21 +46,19 @@ class VLLMServeChatRunner:
         self.cfg = cfg
         self.device = device
         self.alias = cfg["alias"]
-        self.server_url = server_url.rstrip("/")
+        self.server_url = server_root(server_url)
         # None = wait as long as the server takes, which is what the chat
         # model's own client has always done: a slow reply is still a reply
         # and there is nobody else to fall back to. A caller that has
         # somewhere else to go (an agent worker) passes a number.
         self.read_timeout = read_timeout
-        self.http = requests.Session()
         try:
+            self.http = server_session(self.server_url)
             resp = self.http.get(f"{self.server_url}/v1/models", timeout=5)
             resp.raise_for_status()
-            cards = resp.json().get("data", [])
+            cards = model_cards(resp.json())
         except (requests.RequestException, ValueError) as exc:
-            raise RuntimeError(
-                f"no vLLM server answering at {self.server_url} ({exc}); "
-                f"start one with: saltServe {self.alias}") from exc
+            raise RuntimeError(self.no_answer(exc)) from exc
         accepted = {cfg.get(k) for k in ("alias", "hf_id", "path")}
         card = next((c for c in cards if c.get("id") in accepted), None)
         if card is None:
@@ -67,6 +76,14 @@ class VLLMServeChatRunner:
             print(f"Context window: {self.max_input_len} tokens")
         self.last_prompt_tokens = None
         self.last_engine_stats = None
+
+    def no_answer(self, exc):
+        """One line on a server that cannot be reached and how to start one."""
+        port = self.server_url.rpartition(":")[2]
+        at = f" --port {port}" if port.isdigit() and port != "8000" else ""
+        return (f"no vLLM server answering at {self.server_url} "
+                f"({why_failed(exc)}); start one with: saltServe "
+                f"{self.alias}{at}")
 
     def _resolved_window(self, card):
         v = card.get("max_model_len")
@@ -144,9 +161,12 @@ class VLLMServeChatRunner:
 
         self.last_engine_stats = None
         usage = {}
-        resp = self.http.post(f"{self.server_url}/v1/completions",
-                              json=payload, stream=True,
-                              timeout=(5, self.read_timeout))
+        try:
+            resp = self.http.post(f"{self.server_url}/v1/completions",
+                                  json=payload, stream=True,
+                                  timeout=(5, self.read_timeout))
+        except requests.ConnectionError as exc:
+            raise type(exc)(self.no_answer(exc)) from exc
         try:
             if resp.status_code != 200:
                 detail = resp.text[:300]
@@ -180,6 +200,9 @@ class VLLMServeChatRunner:
                     piece = choice.get("text") or ""
                     if piece:
                         yield piece
+        except requests.exceptions.ChunkedEncodingError as exc:
+            raise type(exc)(f"the vLLM server at {self.server_url} stopped "
+                            f"in the middle of the reply") from exc
         finally:
             # closing the response mid-stream disconnects the client, which
             # aborts the request server-side (the Ctrl-C contract)

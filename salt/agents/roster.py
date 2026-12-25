@@ -302,21 +302,21 @@ def probe(entry, url=None, timeout=5):
     as DEAD with the reason. ``url`` overrides the entry's own endpoint,
     which is how a freshly spawned worker gets probed later."""
     import requests
+    from salt.chat.serve import model_cards, server_root, server_session
 
     url = url or entry.server_url
     if url is None:
         return ProbeResult("UNPROBED",
                            detail="spawn entry, nothing started yet")
-    url = url.rstrip("/")
+    url = server_root(url)
     try:
-        resp = requests.get(f"{url}/v1/models", timeout=timeout)
+        with server_session(url) as http:
+            resp = http.get(f"{url}/v1/models", timeout=timeout)
         resp.raise_for_status()
-        cards = resp.json().get("data", [])
+        cards = model_cards(resp.json())
     except (requests.RequestException, ValueError) as exc:
         return ProbeResult("DEAD", detail=f"no server answering at {url} "
                                           f"({type(exc).__name__}: {exc})")
-    cards = [c for c in cards if isinstance(c, dict)] if isinstance(
-        cards, list) else []
     cfg = entry.model or {}
     accepted = {cfg.get(k) for k in ("alias", "hf_id", "path")} | {entry.alias}
     card = next((c for c in cards if c.get("id") in accepted), None)
@@ -380,8 +380,9 @@ def probe_guided(entry, url=None, timeout=10, served_model=None):
     which is a question about the name, never an answer about schemas.
     """
     import requests
+    from salt.chat.serve import server_root, server_session
 
-    url = (url or entry.server_url or "").rstrip("/")
+    url = server_root(url or entry.server_url or "")
     if not url:
         return GUIDED_UNKNOWN, "nothing to probe: no endpoint yet"
     cfg = entry.model or {}
@@ -395,9 +396,10 @@ def probe_guided(entry, url=None, timeout=10, served_model=None):
     for capability in SCHEMA_CAPABLE:
         extra = schema_body(capability, GUIDED_SCHEMA)
         try:
-            resp = requests.post(f"{url}/v1/completions",
+            with server_session(url) as http:
+                resp = http.post(f"{url}/v1/completions",
                                  json={**body, **extra}, timeout=timeout)
-        except requests.RequestException as exc:
+        except (requests.RequestException, ValueError) as exc:
             if first is None:
                 return GUIDED_UNKNOWN, f"{type(exc).__name__}: {exc}"
             break

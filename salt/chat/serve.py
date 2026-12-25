@@ -12,13 +12,16 @@ card or a box whose first card also drives the display.
 """
 
 import argparse
+import errno
 import math
 import os
 import re
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
+from urllib.parse import urlsplit
 
 from salt.chat.registry import (RegistryError, list_models,
                                 missing_weights, resolve_model)
@@ -73,6 +76,61 @@ def parse_gpu_list(spec):
         # and point two ranks at one card
         raise ValueError(f"--gpu repeats a GPU index: {spec!r}")
     return parts
+
+
+def installed_gpus():
+    """The indices nvidia-smi lists, or None when it cannot be asked."""
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=index", "--format=csv,noheader"],
+            capture_output=True, text=True, timeout=10, check=True)
+        return [int(i) for i in out.stdout.split()]
+    except Exception:
+        return None
+
+
+def check_gpus(gpus):
+    """Raises ValueError for a --gpu index this machine does not have."""
+    have = installed_gpus() if gpus else None
+    gone = [g for g in gpus or [] if have and int(g) not in have]
+    if gone:
+        raise ValueError(f"--gpu {','.join(gpus)}: this machine has no GPU "
+                         f"{gone[0]}. The ones it has: "
+                         f"{', '.join(map(str, have))}")
+
+
+def port_in_use(host, port):
+    """Whether something listens there. Asked before the launch, because
+    two vLLM servers would share the port and split the requests."""
+    try:
+        with socket.socket(socket.AF_INET6 if ":" in host
+                           else socket.AF_INET) as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind((host, port))
+    except OSError as exc:
+        return exc.errno == errno.EADDRINUSE
+    return False
+
+
+def server_root(url):
+    return url.rstrip("/").removesuffix("/v1")
+
+
+def server_session(url):
+    """An HTTP session for a model server. A proxy for the web cannot
+    reach this machine's own one, so it is left out there."""
+    import requests
+    http, at = requests.Session(), urlsplit(url)
+    http.trust_env = at.scheme != "http" or at.hostname not in (
+        "127.0.0.1", "0.0.0.0", "localhost", "::1")
+    return http
+
+
+def model_cards(answer):
+    """The models a server lists under /v1/models, none in other JSON."""
+    rows = answer.get("data") if isinstance(answer, dict) else None
+    return ([c for c in rows if isinstance(c, dict)]
+            if isinstance(rows, list) else [])
 
 
 def default_gpu_mem_util(gpus, single=0.90):
@@ -235,6 +293,7 @@ def main(argv=None):
         sys.exit("--port must be in 1..65535")
     try:
         gpus = parse_gpu_list(args.gpu)
+        check_gpus(gpus)
     except ValueError as exc:
         sys.exit(str(exc))
     gpu_mem_util = (args.gpu_mem_util if args.gpu_mem_util is not None
@@ -276,6 +335,10 @@ def main(argv=None):
             sys.exit("no vllm found next to saltServe or on PATH - install "
                      "the optional vLLM backend (Installation step 5), or "
                      "point --vllm-bin at another environment's vllm")
+    if not re.search("--(port|host|uds)", " ".join(extra)) and port_in_use(
+            args.host, args.port):
+        sys.exit(f"port {args.port} is taken, something already listens "
+                 f"there. Stop it, or pick another port with --port")
 
     dtype = cfg.get("dtype", "bfloat16")
     cap = compute_capability(probe_gpu(gpus))
@@ -299,8 +362,9 @@ def main(argv=None):
     env = build_env(os.environ.copy(), gpus,
                     vllm_bin if args.vllm_bin else None)
 
+    at = f"[{args.host}]" if ":" in args.host else args.host
     print(f"Serving {cfg['alias']} ({cfg['hf_id']}) at "
-          f"http://{args.host}:{args.port} - Ctrl-C stops the server")
+          f"http://{at}:{args.port} - Ctrl-C stops the server")
     if gpus and len(gpus) > 1:
         print(f"Sharding the weights across GPUs {','.join(gpus)} "
               f"(tensor parallel), {gpu_mem_util:g} of each card")

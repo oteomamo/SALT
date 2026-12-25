@@ -26,7 +26,8 @@ the serve seam end to end:
      when the model's config does not tell. A card that is too full
      already is named instead. Of all web pages only those of
      http://localhost may call the server, unless --allowed-origins is
-     passed, which comes last and wins.
+     passed, which comes last and wins. A port somebody listens on and a
+     --gpu that is not there end in a sentence and start nothing.
   4. Launcher refusals: unknown model, bad --vllm-bin, a bad port, and a
      bad --gpu token fail with actionable messages before anything starts.
   5. Stub fault injection (a local fake server, no GPU): mid-stream error
@@ -258,10 +259,12 @@ def check_launch():
         seen = {}
         import salt.chat.tokload as tokload
         saved = (serve.resolve_model, serve.compute_capability, os.execvpe,
-                 os.environ.get("PATH"), tokload.engine_tokenizer)
+                 os.environ.get("PATH"), tokload.engine_tokenizer,
+                 serve.port_in_use)
         serve.resolve_model = lambda name: {
             "alias": "m", "hf_id": "o/m", "path": "/w", "downloaded": True}
         serve.compute_capability = lambda gpu: 8.0
+        serve.port_in_use = lambda host, port: False
         os.execvpe = lambda path, cmd, env: seen.update(cmd=cmd, env=env)
         engine = {"/w": None}
         tokload.engine_tokenizer = lambda path: engine[path]
@@ -297,6 +300,7 @@ def check_launch():
             serve.resolve_model, serve.compute_capability, os.execvpe = \
                 saved[:3]
             tokload.engine_tokenizer = saved[4]
+            serve.port_in_use = saved[5]
             if saved[3] is None:
                 os.environ.pop("PATH", None)
             else:
@@ -337,6 +341,8 @@ def check_window():
         with mock.patch.object(serve, "card_gib", lambda gpu: (24, 23)), \
                 mock.patch.object(serve, "compute_capability",
                                   lambda gpu: 8.6), \
+                mock.patch.object(serve, "installed_gpus", lambda: None), \
+                mock.patch.object(serve, "port_in_use", lambda *a: False), \
                 mock.patch.object(serve, "resolve_model", lambda name: cfg):
             said = told()
             assert "note: m needs about 32.5 GiB" in said, said
@@ -380,6 +386,51 @@ def check_window():
                 assert "note:" not in told(), "no card was read"
 
 
+def check_refused():
+    import salt.chat.serve as serve
+    cfg = {"alias": "m", "hf_id": "o/m", "path": "/w", "downloaded": True}
+
+    printed = []
+
+    def launch(*argv):
+        started = []
+        with mock.patch.object(os, "execvpe",
+                               lambda *a: started.append(a)), \
+                mock.patch.object(serve, "resolve_model", lambda name: cfg), \
+                mock.patch.object(serve, "compute_capability",
+                                  lambda gpu: 8.6), \
+                mock.patch.object(serve, "installed_gpus", lambda: [0, 1]), \
+                contextlib.redirect_stdout(io.StringIO()) as shown:
+            try:
+                serve.main(["m", "--vllm-bin", sys.executable, *argv])
+            except SystemExit as exc:
+                assert not started, argv
+                return str(exc)
+        assert started, argv
+        printed.append(shown.getvalue())
+
+    with socket.socket() as taken:
+        # the way vLLM binds, which would let a second server in beside it
+        taken.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        port = str(taken.getsockname()[1])
+        for host in ("127.0.0.1", "0.0.0.0"):
+            said = launch("--host", host, "--port", port)
+            assert said and f"port {port} is taken" in said, (host, said)
+        said = launch("--port", port, "--vllm-bin", "/no/such/vllm")
+        assert "not an executable" in said, f"the port came first: {said}"
+        assert launch("--port", port, "--", "--port", "1") is None
+        assert not serve.port_in_use("203.0.113.7", int(port)), (
+            "an address of another machine is not a port in use")
+    assert launch("--port", port, "--gpu", "0,1") is None
+    assert f" at http://127.0.0.1:{port} " in printed[-1], printed[-1]
+    assert launch("--host", "::1", "--port", port) is None
+    assert f" at http://[::1]:{port} " in printed[-1], printed[-1]
+    said = launch("--port", port, "--gpu", "0,5")
+    assert said and "no GPU 5" in said and "0, 1" in said, said
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--gpu", type=int, default=0, help="CUDA GPU index")
@@ -408,12 +459,14 @@ def main():
     # 3. the server's command and environment (pure, GPU-free)
     check_launch()
     check_window()
+    check_refused()
     print("3. launch: prefix caching and a corrected tokenizer asked for "
           "before the passthrough, the command unchanged when no tokenizer "
           "needs correcting, --vllm-bin's bin directory and its resolved "
           "target's lead PATH, PATH untouched without it, a window too long "
           "for the card noted with a length that fits, a full card named, "
-          "and only this machine's own web pages let in")
+          "only this machine's own web pages let in, and a taken port or an "
+          "absent GPU named")
 
     cfg, cap, share = pick_model(args.gpu)
     model = cfg["alias"]

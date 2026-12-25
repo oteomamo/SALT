@@ -130,7 +130,7 @@ Backends and hardware:
 | `--gpu LIST` | none | card index or comma list, several cards shard the model |
 | `--bge-device D` | same as model | device for the encoder, which takes four threads on a CPU of its own |
 | `--gpu-mem-util F` | `0.80` across several cards, `0.85` alone | fraction of each card the engine may claim |
-| `--max-model-len N` | model's own | cap the context window, for a card too small for the model's whole one |
+| `--max-model-len N` | model's own | with `--backend vllm`, cap the context window, for a card too small for the model's whole one |
 | `--trust-remote-code` | off | run the Python code that some model repositories bring along |
 
 Tuning values for switches above:
