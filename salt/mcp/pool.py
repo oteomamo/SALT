@@ -214,7 +214,7 @@ class SessionPool:
 
     # ── opening ──────────────────────────────────────────────────────
     def _build(self, conversation_id):
-        from salt.chat.cli import BGE_MODEL
+        from salt.chat.folder import BGE_MODEL
         from salt.chat.ingest import IngestWorker
         from salt.engine.session_trie import SessionTrie
         from salt.mcp.errors import ToolError
@@ -310,7 +310,7 @@ class SessionPool:
 def validate_id(conversation_id):
     """The REPL's rule, so a conversation named at the prompt and one
     named over the protocol are the same conversation."""
-    from salt.chat.cli import valid_session_id
+    from salt.chat.folder import valid_session_id
     if not isinstance(conversation_id, str) or not valid_session_id(
             conversation_id):
         shown = str(conversation_id)

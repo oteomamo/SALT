@@ -77,6 +77,8 @@ client does, and covers the surface a client depends on:
      until then.
  21. Threads: on a CPU the encoder takes four, or what OMP_NUM_THREADS
      says.
+ 22. Start: the handshake, the tool list and the calls that need no
+     encoder are answered with no model library loaded.
 
 Skips with exit 0 when the mcp extra is not installed, so a plain
 install stays green. CPU only, no GPU and no model.
@@ -1337,6 +1339,45 @@ def check_threads():
           "given back")
 
 
+START_CHILD = """
+import asyncio, sys
+from mcp.server import MCPServer
+
+
+def run(self, transport):
+    asyncio.run(self.list_tools())
+    for name in ("session_list", "salt_contract", "salt_switches"):
+        assert not asyncio.run(self.call_tool(name, {})).is_error, name
+    print([m for m in ("torch", "transformers", "numpy")
+           if m in sys.modules])
+
+
+MCPServer.run = run
+from salt.mcp.server import main
+main(["--sessions-dir", sys.argv[1]])
+"""
+
+
+def check_start(sessions):
+    env = dict(os.environ)
+    env.pop("MKL_THREADING_LAYER", None)
+    out = subprocess.run([sys.executable, "-c", START_CHILD, str(sessions)],
+                         capture_output=True, text=True, cwd=REPO, env=env)
+    assert out.stdout.strip() == "[]", (
+        f"the server loads these before a call needs them: "
+        f"{out.stdout.strip()} {out.stderr[-400:]}")
+    out = subprocess.run([sys.executable, "-c", (
+        "import sys; sys.modules['mcp'] = None\n"
+        "from salt.mcp.server import main; sys.exit(main([]))")],
+        capture_output=True, text=True, cwd=REPO, env=env)
+    said = out.stderr.strip().splitlines()
+    assert out.returncode == 2 and len(said) == 1 and (
+        'pip install -e ".[mcp]"' in said[0]), out
+    print("22. start: a client gets its tool list and its conversations "
+          "with no model library loaded, and a missing mcp package is one "
+          "line that says how to install it")
+
+
 SHUTDOWN_CHILD = """
 import signal, sys
 from salt.mcp.server import shutdown_once
@@ -1963,6 +2004,7 @@ def main():
         asyncio.run(drive_doc_root(sessions))
         check_hub_logging()
         check_threads()
+        check_start(sessions)
         check_shutdown_signal()
         check_killed(sessions)
         check_ceiling(sessions)

@@ -2,10 +2,10 @@
 """The salt-mcp entry point: SALT compression over MCP.
 
 A client execs this, speaks JSON-RPC over stdio, and calls the tools
-below. Imports stay light at module level on purpose: this is what a
-client starts, and a server that loads torch before it has been asked
-for anything is a server that looks broken while it starts. The encoder
-loads on the first call that needs it and stays resident after.
+below. An editor starts one with every window, so nothing heavy is
+imported before a call needs it: the handshake, the tool list and the
+list of conversations are answered without torch. The encoder loads on
+the first call that reads or stores something and stays resident after.
 
 The compression itself is assembled here from the engine's own building
 blocks, the same ones salt/compress.py wires for a one-shot run, and the
@@ -92,32 +92,23 @@ def salt_version():
 
 
 def resolve_device(args):
-    """Where the encoder goes, from the same three flags saltChat takes.
-
-    An explicit device wins, then the last card of --gpu, then whatever
-    torch has. A server with no CUDA falls back to the CPU rather than
-    failing at the first call: an MCP client is often an editor on a
-    laptop.
-    """
+    """Where the encoder is asked to go, from the same three flags saltChat
+    takes: an explicit device wins, then the last card of --gpu, then a
+    card. Whether there is one is looked up when the encoder loads."""
     device = args.bge_device or args.device
     if device is None and args.gpu:
         device = f"cuda:{args.gpu.split(',')[-1].strip()}"
-    if device is None:
-        device = "cuda"
-    if device.startswith("cuda"):
-        import torch
-        if not torch.cuda.is_available():
-            return "cpu"
-    return device
+    return device or "cuda"
 
 
 class Engine:
     """The resident encoder and the settings every call compresses under.
 
     Built once per server, on the first call that needs it, because a
-    client may connect and never compress anything. Every open session
-    stores its messages on a thread of its own, and the encoder serves
-    one of them at a time, so each use of it holds the lock.
+    client may connect and never compress anything. Without CUDA it runs
+    on the CPU: an MCP client is often an editor on a laptop. Every open
+    session stores its messages on a thread of its own, and the encoder
+    serves one of them at a time, so each use of it holds the lock.
     """
 
     def __init__(self, device):
@@ -130,9 +121,12 @@ class Engine:
     def ready(self):
         if self.model is not None:
             return self
+        import torch
         from salt.compress import build_parser
         from salt.engine import dataset_modes
         from salt.engine.compressor import load_bge, spare_the_cpu
+        if self.device.startswith("cuda") and not torch.cuda.is_available():
+            self.device = "cpu"
         if self.device == "cpu":
             spare_the_cpu()
         args = build_parser().parse_args(["--output", "-"])
@@ -289,7 +283,7 @@ def known(pool, conversation_id):
 
 
 def create_session(pool, conversation_id=""):
-    from salt.chat.cli import fresh_conversation_id
+    from salt.chat.folder import fresh_conversation_id
     if pool.read_only:
         refuse_write("session_create", "make a conversation on disk")
     cid = conversation_id or fresh_conversation_id()
@@ -308,7 +302,7 @@ def resume_session(pool, conversation_id):
 
 
 def list_payload(pool):
-    from salt.chat.cli import list_sessions
+    from salt.chat.folder import list_sessions
     found = list_sessions(pool.cache_dir)
     return {"sessions": found, "n": len(found), "open": sorted(pool.open)}
 
@@ -897,7 +891,7 @@ def memory_cap_arg(val):
     'off'. Anything else stops the server here, before the encoder
     loads. 'window' is refused too, since no model in this process has
     one to fit."""
-    from salt.chat.cli import parse_memory_cap
+    from salt.chat.folder import parse_memory_cap
     cap = parse_memory_cap(val)
     if cap is None or cap == "window":
         print(f"salt-mcp: --memory-cap takes a number of tokens, 'auto' "
@@ -1003,13 +997,19 @@ def main(argv=None):
     if args.version:
         print(salt_version())
         return 0
-    from salt.chat.cli import sessions_root
+    try:
+        from mcp.server import MCPServer  # noqa: F401
+    except ImportError as exc:
+        print(f'salt-mcp: {exc}. Install what it needs from the SALT folder: '
+              f'pip install -e ".[mcp]"', file=sys.stderr)
+        return 2
+    from salt.chat.folder import SESSIONS_DIR
     from salt.mcp.pool import SessionPool
     # every way of starting wrong is answered before the encoder loads,
     # so a mistyped flag costs a moment rather than a model
     doc_root = document_root(args.doc_root)
     memory_cap = memory_cap_arg(args.memory_cap)
-    pool = SessionPool(args.sessions_dir or sessions_root(),
+    pool = SessionPool(args.sessions_dir or SESSIONS_DIR,
                        capacity=args.max_open_sessions,
                        read_only=args.read_only)
     roster = (load_roster(os.path.expanduser(args.roster)) if args.roster

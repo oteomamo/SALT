@@ -63,9 +63,11 @@ inherit your shell.
 ## How the server runs
 
 One process, started by the client and living as long as it does. It
-holds the encoder in memory once loaded, and loads it on the first call
-that needs it, so a client that connects and asks for nothing pays
-nothing.
+answers a client within a second, and it stays small, about 70 MB, until
+a call reads or stores something. That call takes a few seconds longer
+than the ones after it, because it loads the encoder, which then stays
+in memory. On a new machine it downloads the encoder first, about 130 MB
+from Hugging Face.
 
 Conversations are opened on demand and kept warm, because a client that
 adds a turn is usually about to read memory. Past

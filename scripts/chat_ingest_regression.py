@@ -635,7 +635,7 @@ def check_plain(tmp, tok, mdl, device):
 
 def check_private(tmp):
     from salt.agents import provision
-    from salt.chat.cli import list_sessions
+    from salt.chat.folder import list_sessions
 
     def rights(path):
         return oct(path.stat().st_mode & 0o777)

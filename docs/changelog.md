@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.92
+## 3.0.0 - 3.0.93
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -321,6 +321,9 @@ the details, and the 2.11 section below lists each step.
   gives back the memory a long text needed. On a machine that other
   programs keep busy, storing a message took 2 seconds instead of 0.05.
   `OMP_NUM_THREADS` sets another number.
+- **3.0.93** `salt-mcp` shows its tools in less than a second instead of
+  four, and holds about 70 MB until the first call that needs the
+  encoder.
 
 ## 2.11.0 - 2.11.123
 

@@ -54,6 +54,8 @@ from salt.agents.personas import (CHAT_WORKER, PersonaError, bind,
 from salt.agents.worker import (BUSY, ChatHandle, DEAD, PersonaHandle,
                                 WorkerError, WorkerHandle, capability_line,
                                 check_records, schema_smoke)
+from salt.chat.folder import (BGE_MODEL, SESSIONS_DIR, fresh_conversation_id,
+                              parse_memory_cap, valid_session_id)
 from salt.chat.ingest import IngestWorker, failure_note, left_behind
 from salt.chat.kvtrace import KVTrace
 from salt.chat.pdfio import (PLAIN_SUFFIXES, ExtractionError,
@@ -81,14 +83,8 @@ from salt.engine.session_trie import (BRANCH_KEYS, HOLD_MIN_WORDS,
 from salt.engine.trie_core import (embed_query, extract_proper_nouns_in_query,
                                    extract_query_keywords)
 
-SESSIONS_DIR = Path(__file__).resolve().parent / "sessions"
 FILES_DIR = Path(__file__).resolve().parents[1] / "files"
 FILE_SUFFIXES = {".pdf"} | PLAIN_SUFFIXES
-BGE_MODEL = "BAAI/bge-small-en-v1.5"
-
-# conversation ids become directory names under SESSIONS_DIR, and those
-# end at 255 letters
-SESSION_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,254}")
 
 # seam: system-prompt wording is a later tuning knob
 SYSTEM_PROMPT = "You are a helpful assistant."
@@ -637,12 +633,6 @@ class ChatState:
             return None
 
 
-def fresh_conversation_id():
-    """The time, and two chats started in the same second still differ."""
-    return (datetime.now().strftime("chat-%Y%m%d-%H%M%S-")
-            + os.urandom(2).hex())
-
-
 def drop_empty_session(folder):
     (folder / provision.ROSTER_FILENAME).unlink(missing_ok=True)
     try:
@@ -651,71 +641,11 @@ def drop_empty_session(folder):
         pass
 
 
-def valid_session_id(cid):
-    return bool(SESSION_ID_RE.fullmatch(cid or ""))
-
-
-def sessions_root():
-    """Where conversations live. Read through this rather than off the
-    constant, so a caller that moves the directory moves every reader
-    with it."""
-    return SESSIONS_DIR
-
-
-def list_sessions(root=None):
-    """Every conversation on disk, most recently written first.
-
-    Each entry is what can be known without opening a session: its id,
-    the turn and sentence counts its config recorded, and when it was
-    last written. A session that never got as far as saving, or one
-    whose config is lost, is listed with what is knowable rather than
-    hidden.
-    """
-    root = Path(root) if root is not None else sessions_root()
-    if not root.is_dir():
-        return []
-    out = []
-    for d in root.iterdir():
-        if not d.is_dir() or not valid_session_id(d.name):
-            continue
-        cfg = {}
-        try:
-            cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            pass
-        cfg = cfg if isinstance(cfg, dict) else {}
-        try:
-            saved = (d / "state.pkl").is_file()
-        except OSError:
-            saved = True                # closed to this account
-        out.append({"conversation_id": cfg.get("conversation_id", d.name),
-                    "n_turns": cfg.get("n_turns"),
-                    "n_sentences": cfg.get("n_sentences"),
-                    "saved": saved,
-                    "modified": d.stat().st_mtime,
-                    "path": str(d)})
-    out.sort(key=lambda s: s["modified"], reverse=True)
-    return out
-
-
 def normalize_budget(val):
     """Accept 0.3 or 30 for 30%; None if out of range."""
     if val > 1:
         val /= 100.0
     return val if 0 < val <= 1 else None
-
-
-def parse_memory_cap(val):
-    """'off', 'auto', 'window', or a positive token count; None when
-    unparseable."""
-    v = str(val or "").strip().lower()
-    if v in ("off", "auto", "window"):
-        return v
-    try:
-        n = int(v)
-    except ValueError:
-        return None
-    return n if n > 0 else None
 
 
 def parse_memory_floor(val):
