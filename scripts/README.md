@@ -9,8 +9,8 @@ contributors verifying a change and for reproducing the evaluation.
 
 Fast, self-contained checks. Run the one that matches the area you touched
 before opening a pull request (CONTRIBUTING.md maps each area to its
-script). Each skips cleanly when an optional dependency is missing, so a
-plain install stays green.
+script). One that cannot run for want of an optional package, a model or
+the data ends with status 77, and `verify.sh` names it as skipped.
 
 - `chat_ingest_regression.py` covers per-turn ingestion, the session
   trie, and the chat CLI.
@@ -89,8 +89,8 @@ plain install stays green.
 
 ## 📦 Utilities
 
-- `verify.sh` runs the regression suites for one area in one command
-  (`bash scripts/verify.sh chat`, or `all`). Start here. `SALT_ENV`
+- `verify.sh` runs the regression suites for one or more areas in one
+  command (`bash scripts/verify.sh chat docs`, or `all`). Start here. `SALT_ENV`
   (a conda environment) or `SALT_PY` (an interpreter) runs them in
   another environment.
 - The shipped demo conversation replays a mixed chat and delegation

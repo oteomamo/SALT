@@ -19,6 +19,14 @@ pip install -e .
 Installation section). The vLLM eval backend is optional. `eval.py --backend hf`
 needs no extra install.
 
+Two more steps give the tests everything they look for. Without them the parts
+that need these are skipped, and the last line of the run names them:
+
+```bash
+pip install -e ".[docs,mcp]"                   # the docs build and the MCP suite
+python salt/datasets/download_longbench.py     # the data of the eval smoke run
+```
+
 ## Making a change
 
 1. Branch off `main`: `git checkout -b feat/my-thing`
@@ -43,12 +51,16 @@ are about making changes easy to follow:
 - **Update the docs in the same PR** when behavior changes: the README, the
   files under `docs/`, and any `--help` text your change touches.
 
-One command runs the right suites for an area:
+One command runs the right suites for an area, or for several:
 
 ```bash
 bash scripts/verify.sh chat      # after touching the chat loop or session trie
-bash scripts/verify.sh all       # every CPU suite plus the eval smoke run
+bash scripts/verify.sh mcp docs  # two areas, one after the other
+bash scripts/verify.sh all       # every CPU suite, the docs build and the eval smoke run
 ```
+
+The last line says whether everything passed, what failed, and which suite was
+skipped because something it needs is not there.
 
 The script picks the `salt` conda environment automatically when it
 exists (the suites need its dependencies, `pypdf` among them) and
@@ -108,6 +120,10 @@ PRs that reorder, re-tune, or "clean up" these files will be asked to
 restructure. PRs that add an opt-in seam with the default proven
 unchanged are welcome, and the chat layer adds them regularly.
 
+`bash scripts/verify.sh salt` compares the text selected from seven small
+records with a stored result, on the CPU and in seconds. It is the first
+thing to run after a change there.
+
 To prove a default is unchanged, run the eval smoke on `main` into a
 fixed output dir, then on your branch with that dir as the reference:
 
@@ -151,13 +167,13 @@ part. A finished option touches these places, in this order:
 9. A regression check that pins the new behavior on AND pins the
    default identical to before.
 
-Then `bash scripts/verify.sh chat`, all in the same PR. An option
-nobody can discover, judge, or trust is not finished.
+Then `bash scripts/verify.sh chat agents docs`, all in the same PR. An
+option nobody can discover, judge, or trust is not finished.
 
 An agent flag is the same nine steps with two of them read differently:
 step 3 usually means the round rather than the `compress()` call, and
-step 9 means `bash scripts/verify.sh agents`. Nothing about the path
-changes because a flag belongs to the agent layer.
+step 9 means the agents suite. Nothing about the path changes because a
+flag belongs to the agent layer.
 
 ## Adding a regression check
 

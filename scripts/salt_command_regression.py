@@ -66,6 +66,9 @@ Asserts:
  18. A sentence with a very long list is cut between two items, and not
      in a bracket. A small budget keeps what the list is about and some
      of its items, all of them whole.
+ 19. verify.sh runs every area it is given, each suite once, and nothing
+     when a name is unknown. Its last line names what failed and what was
+     skipped, and it ends with 77 when nothing could be tested.
 
 Needs the BGE encoder (downloaded to the HF cache on first use). CPU is
 the default device.
@@ -244,7 +247,7 @@ def check_batch_script(tmp):
     script = Path(__file__).resolve().parent / "run_datasets.sh"
     base, data, calls = tmp / "base", tmp / "batch", tmp / "calls"
     pythons = {name: base / name / "python" for name in
-               ("path", "venv", "envs/salt/bin", "own")}
+               ("path", "venv", "envs/salt/bin", "envs/next/bin", "own")}
     for path in pythons.values():
         path.parent.mkdir(parents=True)
         path.write_text(STUB_PYTHON)
@@ -277,6 +280,8 @@ def check_batch_script(tmp):
                        ("envs/salt/bin", {"conda": True, "venv": True}),
                        ("venv", {"conda": True, "venv": True,
                                  "NO_TORCH": "*/envs/*"}),
+                       ("envs/next/bin", {"conda": True, "venv": True,
+                                          "SALT_ENV": "next"}),
                        ("own", {"conda": True,
                                 "SALT_PY": str(pythons["own"])})):
         said, ran = batch(**kind)
@@ -290,6 +295,10 @@ def check_batch_script(tmp):
     assert not ran and "SALT_PY=" in said, said
     said, ran = batch(SALT_PY=str(tmp / "typo"), code=1)
     assert not ran and "python not found" in said, said
+    for kind in ({"conda": True, "SALT_ENV": "typo"}, {"SALT_ENV": "typo"},
+                 {"conda": True, "SALT_ENV": "next", "NO_TORCH": "*/next/*"}):
+        said, ran = batch(venv=True, code=1, **kind)
+        assert not ran and "SALT_PY=" in said, (kind, said)
 
     said, ran = batch(NO_CARD="1")
     assert len(ran) == 1 and "--device cpu " in ran[0], ran
@@ -993,6 +1002,65 @@ def check_long_list(tmp, device):
           f"40 percent, under what they are a list of")
 
 
+STUB_SUITES = """#!/bin/sh
+echo "$1" >> "$CALLS"
+case "$1" in $SKIP) exit 77 ;; $FAIL) exit 3 ;; esac
+"""
+
+
+def check_verify(tmp):
+    """verify.sh with a python of our own in place of the suites."""
+    script = Path(__file__).resolve().parent / "verify.sh"
+    stub, calls = tmp / "suites" / "python", tmp / "suites" / "calls"
+    stub.parent.mkdir()
+    for program in (stub, stub.with_name("mkdocs")):
+        program.write_text(STUB_SUITES)
+        program.chmod(0o755)
+
+    def verify(*areas, code=0, **env):
+        calls.write_text("")
+        done = subprocess.run(
+            ["bash", str(script), *areas], text=True, capture_output=True,
+            timeout=60, env={"PATH": "/usr/bin:/bin", "HOME": str(tmp),
+                             "SALT_PY": str(stub), "CALLS": str(calls),
+                             "DATA_DIR": str(stub.parent), "SKIP": "none",
+                             "FAIL": "none", **env})
+        assert done.returncode == code, (areas, done.returncode, done.stdout)
+        ran = [Path(line).stem.removesuffix("_regression")
+               for line in calls.read_text().splitlines()]
+        return done.stdout + done.stderr, ran
+
+    said, ran = verify("dedup", "keys")
+    assert ran == ["chat_dedup", "chat_keystab"], ran
+    assert said.endswith("verify: all green\n"), said
+    said, ran = verify("gate", "chat", "gate")
+    assert ran[0] == "chat_gate" and ran.count("chat_gate") == 1, ran
+    assert "chat_ingest" in ran, ran
+    for names in (("dedup", "typo"), ("dedup keys",)):
+        said, ran = verify(*names, code=2)
+        assert not ran and f"unknown area: {names[-1]}." in said, (ran, said)
+    said, ran = verify("mcp", "dedup", SKIP="*mcp*")
+    assert len(ran) == 2, ran
+    assert said.endswith("verify: green, skipped: mcp server\n"), said
+    said, _ = verify("mcp", "keys", SKIP="*mcp*", FAIL="*keystab*", code=1)
+    assert said.endswith(
+        "verify: FAILED - coverage keys (skipped: mcp server)\n"), said
+    said, _ = verify("mcp", SKIP="*mcp*", code=77)
+    assert "nothing was tested" in said, said
+    said, ran = verify("smoke", code=77)
+    assert not ran and "download_longbench.py" in said, (ran, said)
+    said, ran = verify("docs")
+    assert ran == ["build", "options"], ran
+    only = tmp / "elsewhere" / "py"     # the module, and no program beside it
+    only.parent.mkdir()
+    shutil.copy(stub, only)
+    said, ran = verify("docs", SALT_PY=str(only))
+    assert ran == ["-m", "-m", "options"], (ran, said)
+    print("19. verify.sh runs every area it is given and each suite once, "
+          "stops at an unknown name, and says what failed and what was "
+          "skipped")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--device", default="cpu")
@@ -1017,6 +1085,7 @@ def main():
         check_budget(tmp, args.device)
         check_text(tmp, args.device)
         check_long_list(tmp, args.device)
+        check_verify(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("PASS")

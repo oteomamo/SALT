@@ -101,9 +101,9 @@ The script routes each dataset to the right mode automatically
 standard prose for the rest), then scores the results. Knobs via env
 vars: `BUDGET` (default `0.20`), `GPU` (default `0`), `SALT_DEVICE`
 (`cuda`|`cpu`), `DATA_DIR`, `OUT_DIR`, `RUN_EVAL` (`1`|`0`),
-`EVAL_BACKEND` (`vllm`|`hf`), `MAX_INPUT_LEN`, `SALT_PY` (a Python
-interpreter). Outputs land in `runs/run_<timestamp>/`, scores in
-`eval_all.json`.
+`EVAL_BACKEND` (`vllm`|`hf`), `MAX_INPUT_LEN`, `SALT_ENV` (a conda
+environment), `SALT_PY` (a Python interpreter). Outputs land in
+`runs/run_<timestamp>/`, scores in `eval_all.json`.
 
 It runs in the conda environment `salt`, or without one under the
 `python` on the path, such as the one of your active venv, and prints

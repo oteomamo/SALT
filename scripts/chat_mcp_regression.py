@@ -102,8 +102,8 @@ client does, and covers the surface a client depends on:
      lookup asks for them, a question is no answer to itself, and one that
      asks to forget a line is not kept, nor is the answer to it.
 
-Skips with exit 0 when the mcp extra is not installed, so a plain
-install stays green. CPU only, no GPU and no model.
+Ends with status 77 when the mcp extra is not installed. CPU only, no GPU
+and no model.
 Assert-based: refuses to run under python -O.
 """
 
@@ -134,7 +134,7 @@ try:
 except ImportError:
     print("SKIP: the mcp extra is not installed "
           '(pip install -e ".[mcp]") - nothing to drive')
-    sys.exit(0)
+    sys.exit(77)
 
 from _agent_stub import Stub                                    # noqa: E402
 from salt.agents.snapshot import KEYS as SNAPSHOT_KEYS           # noqa: E402

@@ -18,8 +18,10 @@
 #   SALT_PY=/path/to/python bash scripts/run_datasets.sh     # under any interpreter
 #
 # It runs under the conda environment salt, else under the python on the
-# PATH, such as that of an active venv. Without a GPU it compresses on the
-# CPU and leaves the scoring out. Without vLLM it scores with the HF backend.
+# PATH, such as that of an active venv. SALT_ENV names another conda
+# environment, and then no other python is tried. Without a GPU it
+# compresses on the CPU and leaves the scoring out. Without vLLM it scores
+# with the HF backend.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -33,6 +35,7 @@ GPU_ASKED="${GPU:-}"
 GPU="${GPU:-0}"                          # default GPU 0; set GPU=1 if 0 drives your display
 SALT_DEVICE="${SALT_DEVICE:-}"            # cuda | cpu, empty = cuda when there is a card
 MAX_SAMPLES="${MAX_SAMPLES:-}"            # empty = full dataset
+SALT_ENV="${SALT_ENV:-salt}"
 SALT_PY="${SALT_PY:-}"
 MODEL="${MODEL:-meta-llama/Llama-3.1-8B-Instruct}"
 RUN_EVAL="${RUN_EVAL:-}"                  # 1 | 0, empty = 1 when there is a card
@@ -65,10 +68,11 @@ if [ -n "$SALT_PY" ]; then
   pythons=("$SALT_PY")
 else
   pythons=(python python3)
-  if command -v conda >/dev/null 2>&1; then
+  if command -v conda >/dev/null 2>&1 || [ "$SALT_ENV" != salt ]; then
     conda_base="$(conda info --base 2>/dev/null || true)"
-    pythons=("$conda_base/envs/salt/bin/python" "${pythons[@]}")
+    pythons=("$conda_base/envs/$SALT_ENV/bin/python" "${pythons[@]}")
   fi
+  [ "$SALT_ENV" = salt ] || pythons=("${pythons[0]}")
 fi
 SALT_PY=""
 for py in "${pythons[@]}"; do
