@@ -546,6 +546,10 @@ async def drive(sessions):
                 mem["stats"]["word_budget_capped"] is False), (
                 f"a short conversation was read as cut to the ceiling: "
                 f"{mem['stats']}")
+            whole = payload(await session.call_tool("session_memory", {
+                "conversation_id": "mcp-turns", "query": "the panels"}))
+            assert whole["stats"]["n_selected"] == whole["stats"][
+                "n_sentences"], f"a part of a few lines: {whole['stats']}"
             empty = payload(await session.call_tool("session_memory", {
                 "conversation_id": "mcp-two", "query": "anything"}))
             assert empty["memory"] == "" and empty["stats"][

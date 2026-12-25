@@ -64,7 +64,8 @@ NO_MEMORY = ("salt_compress", "roster_list", "salt_contract",
 # unless the tool says this
 AT_ONCE = {"anthropic/alwaysLoad": True}
 DEFAULT_BUDGET_PCT = 0.20
-# the least said about a file, in words
+# the least said about a file or a conversation when no share is asked for,
+# in words
 LEAST_WORDS = 400
 # what the model of a client is told before it is asked anything. Some
 # clients show it the first line alone until it searches for a tool
@@ -466,9 +467,10 @@ def session_memory(engine, pool, conversation_id, query,
     The block is the labeled one a saltChat turn is given, headed by
     where each excerpt came from, and it stops at the ceiling a chat
     turn has. A fraction of a short conversation holds no whole sentence,
-    so a read has room for the one closest to the question. Reading is a
-    turn here: the selection is committed, so the next call sees the
-    coverage this one moved, exactly as a chat turn would.
+    so a read has room for the one closest to the question, and for
+    LEAST_WORDS when no share is asked for. Reading is a turn here: the
+    selection is committed, so the next call sees the coverage this one
+    moved, exactly as a chat turn would.
     """
     from salt.chat.cli import format_memory_block
     from salt.engine.trie_core import embed_query
@@ -505,7 +507,9 @@ def session_memory(engine, pool, conversation_id, query,
                              tokenizer=engine.tokenizer, model=engine.model,
                              device=engine.device, query_embedding=vector,
                              max_words=read_ceiling(memory_cap),
-                             memory_floor=trie.closest_words(vector),
+                             memory_floor=max(
+                                 trie.closest_words(vector),
+                                 LEAST_WORDS if budget_pct is None else 0),
                              defer_commit=True)
     selected = comp["selected_sent_idx"]
     block = format_memory_block(trie, selected)
