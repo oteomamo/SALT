@@ -93,6 +93,7 @@ client does, and covers the surface a client depends on:
      answer it, a short file whole and one without a question shorter,
      the next question reads nothing again, and a changed file is read
      anew.
+ 26. Full card: the encoder loads on the CPU, unless a card was named.
 
 Skips with exit 0 when the mcp extra is not installed, so a plain
 install stays green. CPU only, no GPU and no model.
@@ -1356,6 +1357,29 @@ def check_threads():
           "given back")
 
 
+def check_full_card():
+    """A card with no room for the encoder. The CPU serves instead, unless
+    the card was asked for."""
+    code = ("import sys, torch\n"
+            "from salt.engine import compressor\n"
+            "torch.cuda.is_available = lambda: True\n"
+            "def load(name, device):\n"
+            "    if device != 'cpu':\n"
+            "        raise torch.cuda.OutOfMemoryError('CUDA out of memory')\n"
+            "    return None, torch.nn.Identity()\n"
+            "compressor.load_bge = load\n"
+            "from salt.mcp.server import Engine\n"
+            "engine = Engine(*sys.argv[1:]).ready()\n"
+            "print(engine.device, engine.args.device)")
+    for asked in ((), ("cuda:0",)):
+        out = subprocess.run([sys.executable, "-c", code, *asked], text=True,
+                             capture_output=True, cwd=REPO)
+        assert "CUDA out of memory" in out.stderr, out
+        assert out.stdout.split() == ([] if asked else ["cpu", "cpu"]), out
+    print("26. full card: the encoder loads on the CPU instead and says so, "
+          "and one that was asked for by name is an error")
+
+
 START_CHILD = """
 import asyncio, sys
 from mcp.server import MCPServer
@@ -2404,6 +2428,7 @@ def main():
         asyncio.run(drive_doc_root(sessions))
         check_hub_logging()
         check_threads()
+        check_full_card()
         check_start(sessions)
         check_shutdown_signal()
         check_killed(sessions)

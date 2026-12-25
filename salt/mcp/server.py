@@ -126,12 +126,12 @@ def salt_version():
 
 def resolve_device(args):
     """Where the encoder is asked to go, from the same three flags saltChat
-    takes: an explicit device wins, then the last card of --gpu, then a
-    card. Whether there is one is looked up when the encoder loads."""
+    takes: an explicit device wins, then the last card of --gpu. None when
+    nobody asked, which is a card if there is one with room for it."""
     device = args.bge_device or args.device
     if device is None and args.gpu:
         device = f"cuda:{args.gpu.split(',')[-1].strip()}"
-    return device or "cuda"
+    return device
 
 
 class Engine:
@@ -144,8 +144,9 @@ class Engine:
     serves one of them at a time, so each use of it holds the lock.
     """
 
-    def __init__(self, device):
-        self.device = device
+    def __init__(self, device=None):
+        self.device = device or "cuda"
+        self.asked = device is not None
         self.lock = threading.Lock()
         self.tokenizer = None
         self.model = None
@@ -167,7 +168,15 @@ class Engine:
         dataset_modes.resolve_mode_defaults(args)
         args.device = self.device
         self.args = args
-        self.tokenizer, self.model = load_bge(args.model, self.device)
+        try:
+            self.tokenizer, self.model = load_bge(args.model, self.device)
+        except RuntimeError as exc:
+            if self.asked or self.device == "cpu":
+                raise
+            print(f"salt-mcp: the encoder runs on the CPU, the card cannot "
+                  f"take it ({str(exc).splitlines()[0]})", file=sys.stderr)
+            self.device = "cpu"
+            return self.ready()
         return self
 
 

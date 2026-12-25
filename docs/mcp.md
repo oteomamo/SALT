@@ -112,7 +112,7 @@ document takes up to two gigabytes there, which are given back after it.
 | Flag | Effect |
 |---|---|
 | `--version` | print the SALT version this server carries and exit |
-| `--device` | device for the encoder (default: `cuda` when there is one, else `cpu`) |
+| `--device` | device for the encoder (default: `cuda` when there is one with room for it, else `cpu`) |
 | `--gpu` | CUDA index or comma list, with the encoder on the last card |
 | `--bge-device` | device for the encoder, winning over `--device` |
 | `--tools` | which tools to offer: `all`, or `memory` for `salt_recall`, `salt_remember`, `salt_forget` and `salt_compress` alone (default: `all`) |
