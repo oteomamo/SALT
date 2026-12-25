@@ -56,6 +56,9 @@ def _model_input_limit(config, tokenizer):
 # error, and a request body carrying it would be dead weight, since
 # every backend renders its prompt locally
 TEMPLATE_KEY = "chat_template_kwargs"
+# whether control tokens are left out of the reply's text. A turn with
+# tools asks for them where a family marks its calls with one
+SPECIAL_KEY = "skip_special_tokens"
 
 # what every backend reads from an entry's generation settings
 GEN_KEYS = ("max_new_tokens", "temperature", "do_sample", "top_p",
@@ -321,7 +324,8 @@ class ChatRunner:
         # some tokenizers, Llama 3.1's for one, ask for "git add." where the
         # model wrote "git add ."
         streamer = TextIteratorStreamer(self.tokenizer, skip_prompt=True,
-                                        skip_special_tokens=True,
+                                        skip_special_tokens=overrides.get(
+                                            SPECIAL_KEY, True),
                                         clean_up_tokenization_spaces=False)
         stop_flag = _StopFlag()
         streamer.tokenizer = keeping_marks(self.tokenizer)

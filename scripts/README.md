@@ -58,6 +58,9 @@ the data ends with status 77, and `verify.sh` names it as skipped.
   much its rows bear on a query, the hold a selection is cut to when
   they bear on nothing, the ceiling over both, the two flags and
   switches that set them, and how much the question weighs.
+- `chat_tools_regression.py` covers the tools a chat model can use: the form
+  each model family writes a call in, and what is and is not read as a
+  call.
 - `chat_models_regression.py` covers chat model loading: the one
   tokenizer loader every backend uses, checked on small tokenizers it
   builds itself and on every registered model. It also checks the stop

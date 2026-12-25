@@ -11,7 +11,7 @@
 #   SMOKE_BASE=runs/base bash scripts/verify.sh smoke   # compare with a reference run
 #
 # Areas: chat, engine, salt, dedup, keys, evict, incr, tail, text, prompt, scope, turns, summary,
-# when, gate, floor, options, agents, mcp, models, pdf, docs, smoke, vllm, serve, all. `all` covers everything that
+# when, gate, floor, options, agents, mcp, tools, models, pdf, docs, smoke, vllm, serve, all. `all` covers everything that
 # runs on CPU with no server (vllm and serve need a GPU or a running server, run
 # them explicitly).
 #
@@ -134,6 +134,7 @@ area_floor()  { run "memory floor"    "${PY[@]}" scripts/chat_floor_regression.p
 area_options() { run "options page"   "${PY[@]}" scripts/options_regression.py; }
 area_agents() { run "agent layer"     "${PY[@]}" scripts/chat_agents_regression.py; }
 area_mcp()    { run "mcp server"      "${PY[@]}" scripts/chat_mcp_regression.py; }
+area_tools()  { run "chat tools"      "${PY[@]}" scripts/chat_tools_regression.py; }
 area_models() { run "model loading"   "${PY[@]}" scripts/chat_models_regression.py; }
 area_pdf()    { run "pdf ingestion"   pdf_suite; }
 area_salt()   { run "salt command"    "${PY[@]}" scripts/salt_command_regression.py
@@ -144,13 +145,13 @@ area_engine() { area_chat; area_salt; area_smoke; }
 area_vllm()   { run "vllm backend"    "${PY[@]}" scripts/chat_vllm_regression.py; }
 area_serve()  { run "serving"         "${PY[@]}" scripts/chat_serve_regression.py; }
 area_all()    { area_text; area_keys; area_chat; area_dedup; area_evict
-                area_incr; area_tail; area_agents; area_mcp; area_models; area_pdf
+                area_incr; area_tail; area_agents; area_mcp; area_tools; area_models; area_pdf
                 area_salt; area_smoke; area_docs; }
 
 [ "$#" -gt 0 ] || set -- --help
 for area in "$@"; do
   case "$area" in
-    chat|engine|salt|dedup|keys|evict|incr|tail|text|prompt|scope|turns|summary|when|gate|floor|options|agents|mcp|models|pdf|docs|smoke|vllm|serve|all) ;;
+    chat|engine|salt|dedup|keys|evict|incr|tail|text|prompt|scope|turns|summary|when|gate|floor|options|agents|mcp|tools|models|pdf|docs|smoke|vllm|serve|all) ;;
     *)
       awk 'NR == 1 { next } !/^#/ { exit } { sub(/^# ?/, ""); print }' "$0"
       case "$area" in -h|--help) ;; *)

@@ -17,7 +17,8 @@ from transformers import AutoConfig
 
 from salt.agents.thinking import KEEP_MARKS, marks_of, tagged
 from salt.chat.runner import (_model_input_limit, input_budget_for,
-                              NEXT_SPEAKER, render_prompt, TEMPLATE_KEY)
+                              NEXT_SPEAKER, render_prompt, SPECIAL_KEY,
+                              TEMPLATE_KEY)
 from salt.chat.serve import model_cards, server_root, server_session
 from salt.chat.tokload import load_tokenizer
 
@@ -154,6 +155,8 @@ class VLLMServeChatRunner:
         for key in BODY_EXTRAS:
             if gen_cfg.get(key) is not None:
                 payload[key] = gen_cfg[key]
+        if SPECIAL_KEY in overrides:
+            payload[SPECIAL_KEY] = overrides[SPECIAL_KEY]
         if do_sample:
             payload["temperature"] = temperature
             payload["top_p"] = float(gen_cfg.get("top_p", 1.0))

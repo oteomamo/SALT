@@ -26,7 +26,8 @@ from transformers import AutoConfig
 
 from salt.agents.thinking import KEEP_MARKS, marks_of, tagged
 from salt.chat.runner import (_model_input_limit, input_budget_for,
-                              NEXT_SPEAKER, render_prompt, TEMPLATE_KEY)
+                              NEXT_SPEAKER, render_prompt, SPECIAL_KEY,
+                              TEMPLATE_KEY)
 from salt.chat.serve import memory_hint
 from salt.chat.support import OWN_CODE, read_config
 from salt.chat.tokload import engine_tokenizer, load_tokenizer
@@ -183,13 +184,16 @@ class VLLMChatRunner:
                                    self.max_input_len - len(ids))
 
         stop = None if used_chat else list(NEXT_SPEAKER)
+        special = {k: overrides[k] for k in (SPECIAL_KEY,) if k in overrides}
         if do_sample:
             params = SamplingParams(temperature=temperature,
                                     top_p=float(gen_cfg.get("top_p", 1.0)),
-                                    max_tokens=max_new_tokens, stop=stop)
+                                    max_tokens=max_new_tokens, stop=stop,
+                                    **special)
         else:
             params = SamplingParams(temperature=0.0,
-                                    max_tokens=max_new_tokens, stop=stop)
+                                    max_tokens=max_new_tokens, stop=stop,
+                                    **special)
         if marks_of(self.tokenizer):
             for name, value in KEEP_MARKS.items():
                 setattr(params, name, value)
