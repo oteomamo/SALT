@@ -89,6 +89,10 @@ client does, and covers the surface a client depends on:
      plain text, and refuses the two that write on a read-only server.
      Clients that show little of what a server says about itself get the
      point of it in the first line.
+ 25. Files: a question about a file comes back with the passages that
+     answer it, a short file whole and one without a question shorter,
+     the next question reads nothing again, and a changed file is read
+     anew.
 
 Skips with exit 0 when the mcp extra is not installed, so a plain
 install stays green. CPU only, no GPU and no model.
@@ -149,7 +153,7 @@ TEXT = (
 TOOLS = {"salt_recall": ["conversation_id", "max_tokens", "question"],
          "salt_remember": ["replaces", "text"],
          "salt_forget": ["text"],
-         "salt_compress": ["budget_pct", "query", "text"],
+         "salt_compress": ["budget_pct", "path", "query", "text"],
          "session_create": ["conversation_id"],
          "session_resume": ["conversation_id"],
          "session_list": [],
@@ -351,7 +355,7 @@ async def drive(sessions):
                 "the declared surface and the pinned one disagree")
             required = {t.name: set(t.input_schema.get("required", []))
                         for t in listed.tools}
-            assert required["salt_compress"] == {"text"}, required
+            assert required["salt_compress"] == set(), required
             takes = {t.name: t.input_schema["properties"]
                      for t in listed.tools}
             mute = [(tool, arg) for tool, args in takes.items()
@@ -2313,6 +2317,77 @@ async def drive_everyday(root):
           f"{len(told.splitlines()[0])} characters")
 
 
+def check_file_questions(root):
+    from salt.engine import compressor
+    from salt.mcp.errors import ToolError
+    from salt.mcp.server import Engine, compress_call
+    engine = Engine("cpu").ready()
+    page = root / "handbook.txt"
+    rules = [f"Berth {n} is let by the {who} and is {k} metres long."
+             for n, (who, k) in enumerate(
+                 [(w, k) for w in ("harbour office", "rowing club", "museum",
+                                   "fish market", "ferry company")
+                  for k in range(12, 48)], 1)]
+    fact = "A boat that stays over night pays the watchman eleven euro."
+    dogs = "Dogs stay on a lead everywhere on the quay."
+    page.write_text(" ".join(rules[:20] + [dogs] + rules[20:90] + [fact]
+                             + rules[90:]), encoding="utf-8")
+
+    def ask(query=None, path=page, **kw):
+        return compress_call(engine, kw.pop("text", ""), str(path),
+                             kw.pop("budget_pct", None), query, 400000,
+                             kw.pop("doc_root", None), "auto")
+
+    question = "What does a boat pay for the night?"
+    out = ask(question)
+    assert fact in out["compressed"] and out["source"] == page.name, out
+    assert set(out["stats"]) == STAT_KEYS, sorted(out["stats"])
+    kept, n = out["stats"]["kept_words"], out["stats"]["orig_words"]
+    assert 0.15 * n < kept <= 0.2 * n, out["stats"]
+    small = ask(question, budget_pct=0.02)
+    assert fact in small["compressed"], small
+    assert small["stats"]["kept_words"] < 0.04 * small["stats"]["orig_words"]
+    links = root / "links.txt"
+    links.write_text("The homepage: https://harbour.example.org/start\n\n"
+                     + page.read_text(), encoding="utf-8")
+    assert "https://harbour.example.org/start" in ask(
+        "What is the homepage?", links)["compressed"]
+    both = ask("Are dogs on a lead, and what does the watchman get?",
+               budget_pct=0.05)["compressed"]
+    assert re.search(f"{dogs}.*\\n\\.\\.\\. .*{fact}", both, re.S), both
+    assert "may not be in it" in ask("Who wrote the opera Carmen?")["note"]
+    assert "note" not in out, out
+
+    # the file is encoded once
+    encode = compressor.build_prose_sent_data
+    compressor.build_prose_sent_data = None
+    try:
+        assert "rowing club" in ask("Which berths does the rowing club let?")[
+            "compressed"]
+    finally:
+        compressor.build_prose_sent_data = encode
+    page.write_text(f"{fact.replace('eleven', 'twelve')} The rest is free.",
+                    encoding="utf-8")
+    whole = ask(question)
+    assert whole["compressed"] == page.read_text(), whole
+
+    page.write_text(" ".join(rules + [fact]), encoding="utf-8")
+    shorter = ask()["stats"]
+    assert 300 < shorter["kept_words"] < shorter["orig_words"] / 2, shorter
+    for kw in ({"text": TEXT}, {"path": ""}, {"doc_root": root / "other"},
+               {"path": root / "none.txt"}):
+        try:
+            ask(question, **kw)
+            raise AssertionError(f"{kw} was taken")
+        except ToolError as exc:
+            assert exc.code in ("invalid_argument", "not_found"), exc
+    print("25. files: a question about a file comes back with the passage "
+          "that answers it and a mark where something was left out, the "
+          "next question encodes nothing of the file, a changed one is "
+          "read again, a short one comes back whole, and without a question "
+          "it comes back shorter")
+
+
 def main():
     sessions = Path(tempfile.mkdtemp(prefix="salt_mcp_regression_"))
     shared = Path(tempfile.mkdtemp(prefix="salt_mcp_memory_"))
@@ -2336,6 +2411,7 @@ def main():
         check_unsaved(sessions)
         check_memory(shared)
         asyncio.run(drive_everyday(shared))
+        check_file_questions(shared)
     finally:
         shutil.rmtree(sessions, ignore_errors=True)
         shutil.rmtree(shared, ignore_errors=True)

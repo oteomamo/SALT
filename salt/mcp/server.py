@@ -64,6 +64,8 @@ NO_MEMORY = ("salt_compress", "roster_list", "salt_contract",
 # unless the tool says this
 AT_ONCE = {"anthropic/alwaysLoad": True}
 DEFAULT_BUDGET_PCT = 0.20
+# the least said about a file, in words
+LEAST_WORDS = 400
 # what the model of a client is told before it is asked anything. Some
 # clients show it the first line alone until it searches for a tool
 ABOUT = ("SALT is the user's memory across chats, kept on this machine: call "
@@ -87,6 +89,9 @@ SAVE_IT = ("Save without being asked. When the user states something that "
            "When something has changed, call salt_remember with the new "
            "sentence and put the old line in replaces. When the user wants "
            "something forgotten, call salt_forget.")
+FILES = ("For a long PDF or text file, do not read it into the chat: call "
+         "salt_compress with its path and the question as query. Text that is already in "
+         "the chat is shortened by you, not by a tool.")
 SHORTER = "SALT makes a long text shorter and keeps what answers a question."
 READS_ONLY = ("This server is read-only: it answers about conversations and "
               "changes none of them.")
@@ -145,6 +150,7 @@ class Engine:
         self.tokenizer = None
         self.model = None
         self.args = None
+        self.files = {}         # those asked about last, ready to be asked
 
     def ready(self):
         if self.model is not None:
@@ -166,26 +172,25 @@ class Engine:
 
 
 def compress_text(engine, text, budget_pct=None, query=None,
-                  max_chars=DEFAULT_MAX_CHARS):
+                  max_chars=DEFAULT_MAX_CHARS, least=0, most=None):
     """One text compressed under a token budget, optionally biased to a
     query. Returns {"compressed": str, "stats": dict}.
 
     A budget too small for any whole sentence is raised to one, so a
     short text comes back as its best sentence rather than as nothing,
-    and the reply's word_budget says so."""
-    from salt.engine import compressor
-    from salt.engine.celf import coverage_select
-    from salt.engine.chat_text import is_short_unit
-    from salt.mcp.text import prepare_text
+    and the reply's word_budget says so. `least` and `most` bound the
+    budget in words."""
+    from salt.engine.compressor import build_prose_sent_data, count_tokens
+    from salt.mcp.text import asked_for, pick, prepare_text
 
     text = need_text("salt_compress", text, max_chars)
     budget = need_budget(budget_pct, DEFAULT_BUDGET_PCT)
     engine = engine.ready()
-    args, tok, model, device = (engine.args, engine.tokenizer, engine.model,
-                                engine.device)
 
-    sentences, orig_words = prepare_text(text, tok)
-    word_budget = int(orig_words * budget)
+    sentences, orig_words = prepare_text(text, engine.tokenizer)
+    word_budget = max(int(orig_words * budget), least)
+    if most is not None:
+        word_budget = min(word_budget, most)
     if sum(len(s.split()) for s in sentences) > word_budget:
         # what is picked from a text is picked once
         first = {}
@@ -208,63 +213,56 @@ def compress_text(engine, text, budget_pct=None, query=None,
                           "budget_pct": budget,
                           "queried": bool(query)}}
 
-    sent_data, kw_df, theme_keywords = compressor.build_prose_sent_data(
-        sentences, tok, model, device, args.max_keywords_ratio,
-        args.theme_percentile)
-    query_kw, query_emb, query_pns, qtype = compressor.enrich_query(
-        query, tok, model, device, args.extended_stopwords, args.bge_prefix)
-
-    def select(rows, words):
-        return coverage_select(
-            rows, kw_df, theme_keywords, words,
-            query_keywords=query_kw, query_embedding=query_emb,
-            query_proper_nouns=query_pns, lam=args.lam,
-            query_mass_ratio=args.query_mass)
-
-    sizes = [sd["n_words"] for sd in sent_data]
-    whole = [n for n, s in zip(sizes, sentences)
-             if not is_short_unit(s)] or sizes
-    if sum(sizes) <= word_budget:
-        compressed, used_words, sel_stats = compressor.fits_whole(
-            sent_data, theme_keywords, " ",
-            query_uncapped=args.query_uncapped,
-            neighbor_window=args.neighbor_window, qtype=qtype,
-            query_proper_nouns=query_pns)
-    else:
-        asked, tight = word_budget, word_budget < min(whole)
-        if tight:
-            word_budget = max(whole)
-        selected, sel_stats = select(sent_data, word_budget)
-        while tight and len(selected) > 1:
-            left = {sr.sent_idx for sr in selected}
-            word_budget = sel_stats["words_used"] - 1
-            selected, sel_stats = select(
-                [sd for sd in sent_data if sd["sent_idx"] in left],
-                word_budget)
-        if tight and sel_stats["words_used"] <= asked:
-            # a short line serves best, and others fit beside it
-            word_budget = asked
-            selected, sel_stats = select(sent_data, word_budget)
-        sel_stats["qtype"] = qtype
-        # no structural anchors in a bare text: the same merge the command
-        # line runs, with nothing to merge in
-        compressed, used_words = compressor.merge_anchored(
-            selected, [], theme_keywords, query_kw, set(), 0, " ", sel_stats)
+    rows, *_ = build_prose_sent_data(
+        sentences, engine.tokenizer, engine.model, engine.device,
+        engine.args.max_keywords_ratio, engine.args.theme_percentile)
+    chosen, word_budget, coverage = pick(engine, rows,
+                                         asked_for(engine, query), word_budget)
+    compressed = " ".join(sentences[i] for i in chosen)
+    used_words = sum(rows[i]["n_words"] for i in chosen)
 
     return {"compressed": compressed,
             "stats": {"orig_words": orig_words,
                       "kept_words": used_words,
                       "n_sentences": len(sentences),
                       "n_sentences_raw": len(sentences),
-                      "n_selected": sel_stats.get("n_selected", 0),
+                      "n_selected": len(chosen),
                       "word_budget": word_budget,
-                      "actual_tokens": compressor.count_tokens(compressed),
-                      "theme_coverage_pct": sel_stats.get(
-                          "theme_coverage_pct", 0),
+                      "actual_tokens": count_tokens(compressed),
+                      "theme_coverage_pct": coverage,
                       "compression_ratio": round(
                           used_words / max(orig_words, 1), 4),
                       "budget_pct": budget,
                       "queried": bool(query)}}
+
+
+def compress_call(engine, text, path, budget_pct, query, max_chars,
+                  doc_root, memory_cap):
+    """salt_compress on a text or on a file. The reply about a file is the
+    first a client sees of it, so it has at least LEAST_WORDS words unless
+    the call names a share, and is never longer than a memory read."""
+    from salt.mcp.files import ask, read_file
+    if bool(path) == bool(text):
+        raise ToolError("invalid_argument",
+                        "salt_compress takes exactly one of path or text")
+    if text:
+        with engine.lock:
+            return compress_text(engine, text, budget_pct, query,
+                                 max_chars=max_chars)
+    least = LEAST_WORDS if budget_pct is None else 0
+    most = read_ceiling(memory_cap)
+    if query:
+        return ask(engine, path, query,
+                   need_budget(budget_pct, DEFAULT_BUDGET_PCT), max_chars,
+                   doc_root, least, most)
+    body, target, n_pages = read_file(path, max_chars, doc_root)
+    if not body.strip():
+        raise ToolError("invalid_argument",
+                        f"there is no text in {target.name}")
+    with engine.lock:
+        out = compress_text(engine, body, budget_pct, max_chars=0,
+                            least=least, most=most)
+    return {**out, "source": target.name, "pages": n_pages}
 
 
 def session_payload(pool, conversation_id, created=False):
@@ -549,17 +547,8 @@ def ingest_document(engine, pool, conversation_id, path=None, text=None,
     split with the document splitter and filed under its own branch of
     the session, which is what keeps a long file from crowding out the
     conversation at selection time.
-
-    A server started with --doc-root reads paths only from under that
-    folder, where a relative one starts. The check runs on the resolved
-    path, so a symlink pointing out of the root is outside it, and it
-    runs before the file is looked for, so a refusal never reports
-    whether a file beyond the root exists.
     """
-    from pathlib import Path
-    from salt.chat.pdfio import (PLAIN_SUFFIXES, ExtractionError,
-                                 is_protected_unit, read_document,
-                                 split_document_sentences)
+    from salt.chat.pdfio import is_protected_unit, split_document_sentences
     if pool.read_only:
         refuse_write("salt_ingest_document",
                      "put a document into a conversation's memory")
@@ -569,35 +558,8 @@ def ingest_document(engine, pool, conversation_id, path=None, text=None,
                         "or text")
     n_pages = None
     if path:
-        target = Path(doc_root or "", Path(str(path)).expanduser()).resolve()
-        if doc_root is not None and not target.is_relative_to(doc_root):
-            raise ToolError("invalid_argument",
-                            f"this server reads documents only from under "
-                            f"{doc_root} (--doc-root), and that path is "
-                            f"outside it")
-        if not target.is_file():
-            raise ToolError("not_found", f"no such file: {target}")
-        size = target.stat().st_size
-        if (max_chars and size > 4 * max_chars
-                and target.suffix.lower() in PLAIN_SUFFIXES):
-            # no character takes more than four bytes, so nobody has to
-            # read this one to know
-            raise ToolError("too_large",
-                            f"{target.name} is {size} bytes of text and "
-                            f"this server accepts {max_chars} characters "
-                            f"(--max-ingest-chars)")
-        try:
-            body, n_pages = read_document(target)
-        except (ExtractionError, OSError) as exc:
-            raise ToolError("invalid_argument", exc) from exc
-        if max_chars and len(body) > max_chars:
-            # the same bound the text form meets, applied to what the
-            # file turned out to hold - a path is just a text this
-            # server read itself
-            raise ToolError("too_large",
-                            f"{target.name} is {len(body)} characters of "
-                            f"text and this server accepts {max_chars} "
-                            f"(--max-ingest-chars)")
+        from salt.mcp.files import read_file
+        body, target, n_pages = read_file(path, max_chars, doc_root)
         name = safe_source_name(source_name, safe_source_name(target.name))
     else:
         body = need_text("salt_ingest_document's text", text, max_chars)
@@ -649,10 +611,10 @@ def stamped(server, expected):
 def instructions(memory, read_only):
     """What a client is told about this server as it connects."""
     if not memory:
-        return SHORTER
+        return SHORTER + " " + FILES
     if read_only:
-        return "\n\n".join((ABOUT + ".", LOOK_UP, READS_ONLY))
-    return "\n\n".join((ABOUT + SAVE + ".", LOOK_UP, SAVE_IT))
+        return "\n\n".join((ABOUT + ".", LOOK_UP, FILES, READS_ONLY))
+    return "\n\n".join((ABOUT + SAVE + ".", LOOK_UP, SAVE_IT, FILES))
 
 
 def build_server(engine, pool=None, roster=None,
@@ -773,24 +735,26 @@ def build_server(engine, pool=None, roster=None,
         return on_memory("forget", text, max_chars=max_chars)
 
     @server.tool(name="salt_compress",
-                 description="Compress a text to a fraction of its words, "
-                             "keeping what covers its themes and, when a "
-                             "query is given, what answers it.",
+                 description="Read a long file by its path and get back only "
+                             "the passages that answer the query, or, "
+                             "without a query, a shorter version of it. The "
+                             "file itself never enters the chat. A text can "
+                             "be given in place of a path.",
                  annotations=hint(), structured_output=True)
     def salt_compress(
-            text: says(str, "The text to make shorter."),
-            budget_pct: says(float, "The share of its words to keep, over 0 "
-                             "and at most 1.") = DEFAULT_BUDGET_PCT,
-            query: says(str, "What the result is for, such as a question it "
-                        "has to answer. Left out, the result covers the "
-                        "text as a whole.") = "") -> dict[str, Any]:
-        # a call takes its turn first and the encoder inside it: the
-        # other way round, two calls wait for each other for good
-        def alone():
-            with engine.lock:
-                return compress_text(engine, text, budget_pct,
-                                     query or None, max_chars=max_chars)
-        return guarded(alone)
+            text: says(str, "A text to make shorter. Give this or path, not "
+                       "both.") = "",
+            budget_pct: says(float | None, "The share of its words to keep, "
+                             "over 0 and at most 1. Left out, it is a "
+                             "fifth.") = None,
+            query: says(str, "What you want to know. Left out, the result "
+                        "covers the text as a whole.") = "",
+            path: says(str, "A .pdf, .txt, .md, .rst or .text file for the "
+                       "server to read: a full path, or one inside its "
+                       "--doc-root.") = ""
+            ) -> dict[str, Any]:
+        return guarded(compress_call, engine, text, path, budget_pct,
+                       query or None, max_chars, doc_root, memory_cap)
 
     # the handles the delegation tools open outlive the calls that opened
     # them, so shutdown needs a way back to them

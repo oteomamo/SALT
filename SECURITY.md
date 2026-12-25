@@ -45,10 +45,10 @@ Reports about these areas are especially valuable:
 
 - **Document ingestion.** PDFs and text files are parsed by
   `salt/chat/pdfio.py` (built on pypdf) through `salt@`, `attach@`, `/doc`,
-  `salt --doc` and the `salt_ingest_document` tool of `salt-mcp`. A
-  document must never run code or write outside the session folder. One
-  made to use up the time or the memory of the machine is worth a report
-  as well.
+  `salt --doc` and the `salt_ingest_document` and `salt_compress` tools of
+  `salt-mcp`. A document must never run code or write outside the session
+  folder. One made to use up the time or the memory of the machine is worth
+  a report as well.
 - **Saved sessions.** A conversation under `salt/chat/sessions/` keeps its
   state in a pickle file (`state.pkl`), a format that can run code while it
   is read. SALT takes only numbers, text and lists of them from it and

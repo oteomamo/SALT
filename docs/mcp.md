@@ -2,8 +2,9 @@
 
 `salt-mcp` gives any program that speaks the Model Context Protocol a
 memory that lasts longer than one chat. What is saved in one chat is found
-from every other, whatever program saved it. The server speaks JSON-RPC
-over stdio and is started by the client, not by you.
+from every other, whatever program saved it, and a question about a long
+file is answered without the file ever entering the chat. The server speaks
+JSON-RPC over stdio and is started by the client, not by you.
 
 ## Install
 
@@ -119,7 +120,7 @@ document takes up to two gigabytes there, which are given back after it.
 | `--max-open-sessions` | how many conversations stay open at once (default: 8) |
 | `--max-ingest-chars` | longest text one call may carry (default: 400000) |
 | `--doc-root` | read documents by path only from under this folder (default: any PDF or text file the server can read) |
-| `--memory-cap` | ceiling on what a memory read or a lookup returns, in tokens (default: `auto`, which is 4096) |
+| `--memory-cap` | ceiling on what a memory read, a lookup or a question about a file returns, in tokens (default: `auto`, which is 4096) |
 | `--roster` | roster of helper models this server may delegate to |
 | `--read-only` | answer reads and refuse every write |
 
@@ -130,7 +131,7 @@ document takes up to two gigabytes there, which are given back after it.
 | `salt_recall` | look something up in every conversation at once |
 | `salt_remember` | keep one sentence for every later chat |
 | `salt_forget` | take one line out of memory |
-| `salt_compress` | compress one text to a fraction of its words |
+| `salt_compress` | read a long file and return what answers a question, or make a text shorter |
 | `session_create` | start a conversation whose memory this server keeps |
 | `session_resume` | open one that already exists, with the memory it had |
 | `session_list` | every conversation on disk, most recently written first |
@@ -248,18 +249,42 @@ folder.
 
 | Argument | Meaning |
 |---|---|
-| `text` | the text to compress (required) |
-| `budget_pct` | the share of the original words to keep, `0.2` by default |
-| `query` | what the compression should favor, optional |
+| `path` | the file for the server to read, a `.pdf`, `.txt`, `.md`, `.rst` or `.text` one |
+| `query` | what you want to know, optional |
+| `text` | a text to make shorter, in place of `path` |
+| `budget_pct` | the share of the words to keep, optional |
 
-It returns the compressed text and the numbers behind it: how many
-words went in and came back, how many sentences were found and kept,
-the word budget, the token count of the result, and the share of the
-text's themes the result still covers.
+**A question about a file.** Give it a `path` and a `query`, and the server
+reads the file itself and returns the sentences that answer the question, in
+their order, with `...` where something between two of them was left out.
+They are chosen the way a saltChat turn chooses from its memory, and are a
+fifth of the file unless `budget_pct` says otherwise. The model of the client
+never reads the rest, which is what saves its window. A `note` says when no
+sentence of the file is close to the question, so that the answer may not be
+in it.
 
-Without a query the result keeps what covers the text as a whole. With
-one, the selection is biased toward the sentences that answer it, which
-is the same thing a saltChat turn does with its memory.
+The last four files stay ready, so the next question about one of them is
+answered in a fraction of a second. The first one takes longer, since every
+sentence of the file is encoded once. A call spends at most 20 seconds on
+that and begins with the parts that share words with the question. When that
+is not enough for a very long file, the `note` says how many sentences were
+not read yet, and the next question goes on from there.
+
+**A file or a text made shorter.** Without a `query` the result keeps what
+covers the whole, in a fifth of the words. With a `text`, a query biases the
+selection toward the sentences that answer it, the same as for a file.
+
+A reply about a file has at least 400 words, unless `budget_pct` asks for
+fewer, and at most what `--memory-cap` allows.
+
+Which files a `path` may name is set with `--doc-root`, described under
+[Documents in a conversation](#documents-in-a-conversation).
+
+The reply holds the text and the numbers behind it: how many words went in
+and came back, how many sentences were found and kept, the word budget, the
+token count of the result, and the share of the text's themes the result
+still covers. For a file it also names the `source` and the number of
+`pages` of a PDF.
 
 The text is split by line and by sentence, the way a chat message is,
 and selected with the defaults of the `salt` command. Headings, table

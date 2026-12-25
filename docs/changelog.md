@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.98
+## 3.0.0 - 3.0.99
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -337,6 +337,9 @@ the details, and the 2.11 section below lists each step.
   something up and when to save it. `--tools memory` offers the four
   tools a chat needs. Without the flag a client gets all of them, as
   before.
+- **3.0.99** `salt_compress` takes the path of a file, with a question
+  or without one. The file stays ready, so the next question about it
+  takes a fraction of a second.
 
 ## 2.11.0 - 2.11.123
 

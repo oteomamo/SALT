@@ -65,9 +65,10 @@ survive. Any model, plain text out, less compute in.
 
     ---
 
-    `salt-mcp` gives any chat program one memory over all of its chats,
-    over the Model Context Protocol. Agent runtimes reach single
-    conversations, compression and the helper models through it too.
+    `salt-mcp` gives any chat program one memory over all of its chats
+    and answers questions about long files, over the Model Context
+    Protocol. Agent runtimes reach single conversations and the helper
+    models through it too.
 
     [MCP server](mcp.md)
 

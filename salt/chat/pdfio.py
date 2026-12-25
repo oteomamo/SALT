@@ -321,7 +321,7 @@ def _reflow_blocks(lines):
 
     def join(line):
         nonlocal buf
-        if re.search(r"[A-Za-z]-$", buf) and line[:1].isalpha():
+        if re.search(r"[A-Za-z]-$", buf[-2:]) and line[:1].isalpha():
             # wrapped at a hyphen: lowercase continuation is a broken word
             # (re-join), capitalized is a hyphenated compound (keep hyphen)
             buf = (buf[:-1] + line) if line[:1].islower() else (buf + line)

@@ -149,3 +149,55 @@ def prepare_text(text, tokenizer):
         units, lambda u: is_protected_chat_unit(u) or u.startswith("```"))
     # a paragraph without spaces has as many words as sentences
     return units, max(len(text.split()), sum(len(u.split()) for u in units))
+
+
+def asked_for(engine, question):
+    """What the selection looks for, from a question or from none."""
+    from salt.engine.compressor import enrich_query
+    keywords, vector, nouns, _ = enrich_query(
+        question, engine.tokenizer, engine.model, engine.device,
+        engine.args.extended_stopwords, engine.args.bge_prefix)
+    return {"query_keywords": keywords, "query_embedding": vector,
+            "query_proper_nouns": nouns}
+
+
+def pick(engine, rows, asked, word_budget):
+    """The sentences of a text that serve a question best, or that cover
+    the text best without one.
+
+    A budget too small for any whole sentence is raised to one, so a short
+    text comes back as its best sentence rather than as nothing.
+
+    Returns (their places in the text, the word budget, the share of the
+    text's themes they cover).
+    """
+    from salt.engine.celf import coverage_select
+    from salt.engine.chat_text import is_short_unit
+    from salt.engine.trie_core import profile_themes
+    sizes = [row["n_words"] for row in rows]
+    if sum(sizes) <= word_budget:
+        return [row["sent_idx"] for row in rows], word_budget, 1.0
+    args = engine.args
+    kw_df, themes = profile_themes(rows, args.theme_percentile)
+
+    def select(rows, words):
+        return coverage_select(rows, kw_df, themes, words, lam=args.lam,
+                               query_mass_ratio=args.query_mass, **asked)
+
+    whole = [n for n, row in zip(sizes, rows)
+             if not is_short_unit(row["text"])] or sizes
+    wanted, tight = word_budget, word_budget < min(whole)
+    if tight:
+        word_budget = max(whole)
+    selected, stats = select(rows, word_budget)
+    while tight and len(selected) > 1:
+        left = {sr.sent_idx for sr in selected}
+        word_budget = stats["words_used"] - 1
+        selected, stats = select(
+            [row for row in rows if row["sent_idx"] in left], word_budget)
+    if tight and stats["words_used"] <= wanted:
+        # a short line serves best, and others fit beside it
+        word_budget = wanted
+        selected, stats = select(rows, word_budget)
+    return (sorted(sr.sent_idx for sr in selected), word_budget,
+            stats.get("theme_coverage_pct", 0))

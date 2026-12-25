@@ -72,8 +72,8 @@ that needs no vLLM. `saltChat` already defaults to its HF backend.
 through `--vllm-bin`.
 
 **6. (Optional) MCP server.** `salt-mcp` puts SALT behind the Model
-Context Protocol, so a chat program or an editor remembers across chats.
-Install the extra:
+Context Protocol, so a chat program or an editor remembers across chats
+and can ask a long file a question. Install the extra:
 
 ```bash
 pip install -e ".[mcp]"
