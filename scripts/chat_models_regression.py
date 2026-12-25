@@ -30,6 +30,10 @@ CPU only, no model weights. Asserts:
   7. A reply that fills its limit without an end token is told from one
      that ended by itself, on the HF runner and on a served one, and
      --max-new-tokens reaches the model at launch and after a switch.
+  8. An encoder whose files are all on this machine is read without one
+     request, and a copy with a file missing is completed online. The
+     table of the token counter waits for the first count, and its
+     download has a time limit.
 
 Usage:
     python scripts/chat_models_regression.py
@@ -40,8 +44,11 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -51,6 +58,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 if not __debug__:
     sys.exit("this harness is assert-based - run it without python -O")
 
+import huggingface_hub
 import torch
 import transformers
 from tokenizers import (Tokenizer, decoders, models, pre_tokenizers,
@@ -64,8 +72,10 @@ from salt.chat.runner import ChatRunner, dtype_keyword, eos_union
 from salt.chat.runner_serve import VLLMServeChatRunner
 from salt.chat.tokload import (PROBE, engine_tokenizer, faithful,
                                load_tokenizer, resolve_tokenizer)
+from salt.engine import compressor
 
 transformers.logging.set_verbosity_error()
+transformers.logging.disable_progress_bar()
 
 SPECIALS = ["<|endoftext|>", "<|im_start|>", "<|im_end|>"]
 CHATML = ("{% for m in messages %}<|im_start|>{{ m['role'] }}\n"
@@ -515,6 +525,93 @@ def check_limit():
           "at launch and after a switch")
 
 
+class Unreachable(BaseHTTPRequestHandler):
+    """Stands for every other machine, and notes who was called."""
+    called = []
+
+    def do_GET(self):
+        self.called.append(self.path)
+        self.send_error(404)
+
+    do_HEAD = do_CONNECT = do_GET
+
+    def log_message(self, *args):
+        pass
+
+
+START = """
+import sys
+from salt.engine import compressor
+tok, model = compressor.load_bge("org/tiny", "cpu")
+assert "tiktoken" not in sys.modules
+assert len(set(tok("the lazy dog").input_ids)) >= 3
+assert compressor.count_tokens("the lazy dog") is None
+"""
+
+
+def check_start():
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp, "models--org--tiny")
+        copy = repo / "snapshots" / "1"
+        (repo / "refs").mkdir(parents=True)
+        (repo / "refs" / "main").write_text("1")
+        PreTrainedTokenizerFast(
+            tokenizer_object=byte_level_bpe()).save_pretrained(copy)
+        (copy / "special_tokens_map.json").write_text("{}")
+        transformers.BertModel(transformers.BertConfig(
+            vocab_size=600, hidden_size=8, num_hidden_layers=1,
+            num_attention_heads=1, intermediate_size=8)).save_pretrained(copy)
+
+        nobody = HTTPServer(("127.0.0.1", 0), Unreachable)
+        threading.Thread(target=nobody.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{nobody.server_port}"
+        env = {k: v for k, v in os.environ.items()
+               if not k.lower().endswith(("_offline", "_proxy"))}
+        env.update(HF_ENDPOINT=url, HTTPS_PROXY=url, HF_HUB_CACHE=tmp,
+                   HF_HUB_DISABLE_IMPLICIT_TOKEN="1", TIKTOKEN_CACHE_DIR=tmp,
+                   PYTHONPATH=str(Path(__file__).resolve().parents[1]))
+        ran = subprocess.run([sys.executable, "-c", START], env=env,
+                             capture_output=True, text=True)
+        nobody.shutdown()
+        nobody.server_close()
+        assert ran.returncode == 0, (Unreachable.called, ran.stderr[-2000:])
+        assert all("openaipublic" in path for path in Unreachable.called), (
+            Unreachable.called)
+
+        asked, lost = [], []
+
+        def read(name, local_files_only=False, **kw):
+            asked.append(local_files_only)
+            if lost and local_files_only:
+                raise OSError("no file named model.safetensors")
+            return mock.MagicMock()
+
+        stub = SimpleNamespace(from_pretrained=read)
+        with mock.patch.object(huggingface_hub.constants, "HF_HUB_CACHE",
+                               tmp), \
+                mock.patch.multiple(compressor, AutoTokenizer=stub,
+                                    AutoModel=stub):
+            for name in ("config.json", "tokenizer.json",
+                         "tokenizer_config.json", "special_tokens_map.json"):
+                (copy / name).rename(copy / "aside")
+                compressor.load_bge("org/tiny", "cpu")
+                (copy / "aside").rename(copy / name)
+                assert asked == [False, False], (name, asked)
+                asked.clear()
+            compressor.load_bge("org/tiny", "cpu")
+            lost.append("model.safetensors")
+            compressor.load_bge("org/tiny", "cpu")
+            assert asked == [True, True, True, False, False], asked
+
+        with mock.patch.dict(os.environ, TIKTOKEN_CACHE_DIR=tmp), \
+                mock.patch("requests.get", side_effect=OSError) as get:
+            assert compressor._tiktoken.__wrapped__() is None
+        assert max(get.call_args.kwargs["timeout"]) <= 60, get.call_args
+    print("8. start: an encoder that is all here is read without a request, "
+          "a copy with a hole is completed online, and the token table is "
+          "fetched at the first count, with a time limit")
+
+
 def main():
     check_fixtures()
     check_registered()
@@ -522,6 +619,7 @@ def main():
     check_dtype()
     check_no_gpu()
     check_limit()
+    check_start()
     print("PASS")
 
 

@@ -16,10 +16,12 @@ imports a selector directly.
 import json
 import os
 import time
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
 import torch
+from huggingface_hub import try_to_load_from_cache
 from transformers import AutoTokenizer, AutoModel
 
 from salt.engine.embedder import split_sentences as embed_split_sentences
@@ -30,13 +32,6 @@ from salt.engine.trie_core import (
     profile_themes, extract_query_keywords, extract_proper_nouns_in_query,
     detect_question_type, embed_query, SentenceRecord, clean_text_words,
 )
-
-# Optional tiktoken for actual-token budget verification (token-aware logging).
-try:
-    import tiktoken
-    _TIKTOKEN = tiktoken.encoding_for_model("gpt-4")
-except Exception:
-    _TIKTOKEN = None
 
 
 # =============================================================================
@@ -61,13 +56,43 @@ DATASET_JOIN = {
 }
 
 
+def _fetch_table(url):
+    """The download tiktoken makes itself, but with a time limit."""
+    import requests
+    reply = requests.get(url, timeout=(5, 60))
+    reply.raise_for_status()
+    return reply.content
+
+
+@lru_cache(maxsize=None)
+def _tiktoken():
+    """Optional tiktoken for actual-token budget verification (token-aware
+    logging). Its table is a download, once, so the first count loads it."""
+    try:
+        import tiktoken.load
+        own = tiktoken.load.read_file
+        tiktoken.load.read_file = _fetch_table
+        try:
+            return tiktoken.encoding_for_model("gpt-4")
+        finally:
+            tiktoken.load.read_file = own
+    except Exception:
+        return None
+
+
+def __getattr__(name):
+    if name == "_TIKTOKEN":     # salt/compress.py asks for it by this name
+        return _tiktoken()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 def count_tokens(text):
     """GPT-4 BPE token count for actual-budget verification, or None. A
     text that names a control token such as <|endoftext|> is counted as
     text."""
-    if not (_TIKTOKEN and text):
+    if not (text and _tiktoken()):
         return None
-    return len(_TIKTOKEN.encode(text, disallowed_special=()))
+    return len(_tiktoken().encode(text, disallowed_special=()))
 
 
 # =============================================================================
@@ -81,11 +106,28 @@ def load_samples(path, max_samples=None):
     return samples
 
 
+# a tokenizer is built even where these are missing and may then know no
+# words at all, so a copy without one of them is completed first
+TOKENIZER_FILES = ("config.json", "tokenizer.json", "tokenizer_config.json",
+                   "special_tokens_map.json")
+
+
 def load_bge(model_name, device):
-    """Load the BGE encoder. The keyword pass asks for attention maps per
-    call, which needs eager attention, and no other pass keeps them."""
-    tokenizer = AutoTokenizer.from_pretrained(model_name)
-    model = AutoModel.from_pretrained(model_name, attn_implementation="eager")
+    """Load the BGE encoder, from this machine where its files are all
+    there. The keyword pass asks for attention maps per call, which needs
+    eager attention, and no other pass keeps them."""
+    def read(**where):
+        return (AutoTokenizer.from_pretrained(model_name, **where),
+                AutoModel.from_pretrained(
+                    model_name, attn_implementation="eager", **where))
+
+    try:
+        for name in TOKENIZER_FILES:
+            if not try_to_load_from_cache(model_name, name):
+                raise FileNotFoundError(name)
+        tokenizer, model = read(local_files_only=True)
+    except (OSError, ValueError):
+        tokenizer, model = read()
     model.eval()
     if device != "cpu":
         model = model.to(device)
@@ -565,7 +607,7 @@ def print_summary(results, metadata, args, total_raw, total_kept,
         avg_red_skip = np.mean([m["n_redundancy_skips"] for m in metadata])
         print(f"  Avg budget utilization: {avg_util:.1%}")
         print(f"  Avg precision skips: {avg_prec_skip:.0f}, redundancy skips: {avg_red_skip:.0f}")
-        if _TIKTOKEN:
+        if _tiktoken():
             toks = [m.get("actual_tokens") for m in metadata if m.get("actual_tokens")]
             if toks:
                 tk_per_word = np.mean([t / max(m["kept_words"], 1) for t, m

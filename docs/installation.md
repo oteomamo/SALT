@@ -42,6 +42,10 @@ see [Usage](usage.md)), `saltChat` (interactive chat, see
 [Serving](serving.md)) and `salt-mcp` (the MCP server, see
 [MCP server](mcp.md)).
 
+The first use of `salt`, `saltChat` or `salt-mcp` downloads the encoder,
+about 130 MB. After that it is read from this machine, and all three work
+without the internet.
+
 **4. Authenticate with Hugging Face** - the eval model
 (`meta-llama/Llama-3.1-8B-Instruct`) is gated:
 
