@@ -1047,9 +1047,35 @@ def write_caps(state, name, record):
     return caps
 
 
+def server_behind(state, name):
+    """The roster entry whose server answers under this name, None where
+    the session's own chat model does."""
+    base = orchestrator.underlying(state, name)
+    personas = getattr(state, "personas", None)
+    return None if personas and base == CHAT_WORKER else base
+
+
+def without_server(state, args):
+    """Whether the one name given is a persona or the chat model, which
+    have no server of their own to probe, start or stop. Says so."""
+    personas = getattr(state, "personas", None)
+    if not personas or len(args) != 1 or (args[0] not in personas
+                                          and args[0] != CHAT_WORKER):
+        return False
+    name, base = args[0], server_behind(state, args[0])
+    if base is None:
+        print(f"  {name}: answers from the session's own chat model, so there "
+              f"is nothing here to probe, start or stop")
+    else:
+        print(f"  {name}: answers from worker {base!r}, so use that name here")
+    return True
+
+
 def deep_probe_command(state, rest):
     """`/roster probe --deep NAME` - what this worker can actually be
     asked to do, rather than what its version string implies."""
+    if without_server(state, rest):
+        return
     if state.roster is None:
         print_roster(None)
         return
@@ -1189,6 +1215,8 @@ def worker_command(state, rest):
     if not rest:
         print_workers(state.worker_handles())
         return
+    if without_server(state, rest[1:]):
+        return
     if state.roster is None:
         print_workers([])
         return
@@ -1232,23 +1260,39 @@ then start the session with --roster FILE. A copy of that file ships as
 salt/agents/roster_sample.json."""
 
 
+def helper_names(state):
+    """The names a task can go to: the roster's workers, the target
+    personas, and the chat model once personas have made it a worker."""
+    roster = getattr(state, "roster", None)
+    personas = getattr(state, "personas", None) or {}
+    return ([e.name for e in roster.workers] if roster else [],
+            [p.name for p in personas.values() if p.is_target],
+            [CHAT_WORKER] if personas else [])
+
+
 def offload_handle(state, name=None):
-    """The worker a task goes to. With one worker in the roster it needs
-    no naming, and with several the caller has to say which."""
-    if state.roster is None:
+    """The worker a task goes to. With one worker in the roster, or one
+    persona and no roster, it needs no naming, and with several the
+    caller has to say which."""
+    groups = helper_names(state)
+    names = sum(groups, [])
+    if state.roster is None and not names:
         raise RosterError(f"No roster loaded - this session reaches no "
                           f"worker.\n{OFFLOAD_RECIPE}")
+    if name and not known_worker(state, name):
+        raise RosterError(f"No worker is named {name!r} (known: "
+                          f"{', '.join(names) or 'none'}).")
     if name:
         return state.worker(name)
-    workers = state.roster.workers
-    if len(workers) == 1:
-        return state.worker(workers[0].name)
-    if not workers:
+    first = next(filter(None, groups), [])
+    if len(first) == 1:
+        return state.worker(first[0])
+    if not names:
         raise RosterError(f"{state.roster.path} names no worker to "
                           f"delegate to.\n{OFFLOAD_RECIPE}")
-    known = ", ".join(e.name for e in workers)
-    raise RosterError(f"This roster has {len(workers)} workers, so name "
-                      f"one: /offload @NAME <task>. Known: {known}")
+    raise RosterError(f"This session has {len(names)} workers, so name "
+                      f"one: /offload @NAME <task>. Known: "
+                      f"{', '.join(names)}")
 
 
 def session_timeout(state, handle):
@@ -1366,13 +1410,13 @@ def worker_turn(state, line):
         print(exc)
         return
     runner = handle.opened()
-    if runner is None:
+    if runner is None and state.runner is not None:
         print(f"worker {handle.name!r} is not reachable: "
               f"{handle.last_error or 'nothing is serving it yet'}")
         return
     over = call_overrides(handle.entry, DelegationRequest(task=question))
     return chat_turn(state, question, reply_fn=worker_stream(handle, over),
-                     reply_model_id=handle.cfg.get("hf_id"),
+                     reply_model_id=(handle.entry.model or {}).get("hf_id"),
                      reply_tokenizer=getattr(runner, "tokenizer", None),
                      reply_label=handle.name, reply_runner=runner,
                      reply_gen=over)
@@ -3852,14 +3896,15 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
     reply = protocol.reply_text(state.last_reply_raw)
     state.last_end = ("interrupted" if interrupted
                       else getattr(source, "finish_reason", None))
-    knob = limit_knob(None if reply_fn is None else reply_label)
+    worker = None if reply_fn is None else server_behind(state, reply_label)
+    knob = limit_knob(worker)
     if (source is not None and not reply and raw.strip()
             and not interrupted
             and thinking.opens_thinking(state.last_reply_raw)):
         switch = (template_render(state, source, gen=reply_gen)
                   != template_render(state, source, off=True, gen=reply_gen))
         toggle = (THINK_TOGGLE.format(alias=source.alias)
-                  if source is state.runner else WORKER_THINK_TOGGLE)
+                  if worker is None else WORKER_THINK_TOGGLE)
         print(THINK_HINT.format(knob=knob, toggle=toggle if switch else ""))
     elif state.last_end == "length":
         print(LIMIT_HINT.format(limit=source.reply_limit, knob=knob))
@@ -4327,13 +4372,8 @@ def worker_completions(state, text):
     """The @NAME options this session offers for the word being typed:
     roster workers, then target personas, then the chat model itself
     once personas have made it a worker."""
-    names = [e.name for e in state.roster.workers] if state and getattr(
-        state, "roster", None) else []
-    personas = getattr(state, "personas", None) or {} if state else {}
-    names += [p.name for p in personas.values() if p.is_target]
-    if personas:
-        names.append(CHAT_WORKER)
-    return [f"@{n}" for n in names if f"@{n}".startswith(text)]
+    return [f"@{n}" for n in sum(helper_names(state), [])
+            if f"@{n}".startswith(text)]
 
 
 def _setup_completion(state=None):

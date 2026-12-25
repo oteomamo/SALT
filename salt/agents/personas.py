@@ -185,6 +185,11 @@ def bind(personas, roster=None):
     answers to (one name, one meaning, or no plan can be read back).
     """
     entries = {e.name: e for e in roster.entries} if roster else {}
+    if CHAT_WORKER in entries:
+        raise PersonaError(
+            f"{roster.path}: with personas {CHAT_WORKER!r} names the "
+            f"session's own chat model, so this roster entry needs another "
+            f"name")
     out = {}
     for p in personas:
         if p.name in entries:

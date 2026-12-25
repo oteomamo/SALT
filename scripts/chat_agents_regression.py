@@ -3136,10 +3136,88 @@ def check_worker_turns(tmp, tok, mdl):
         finally:
             with redirect_stdout(io.StringIO()):
                 cli.close_ingest(state)
+    check_offered_names(tmp, tok, mdl)
     print("32. worker-answered turns: @NAME hands this turn's own prompt "
           "to a worker and keeps the answer as the session's own, stamped "
           "with the model that gave it, and the next turn is the chat "
-          "model's again")
+          "model's again. With personas loaded, with a roster or without, "
+          "every name TAB offers answers a turn and takes a task, and "
+          "/worker says in one line whose weights it runs on")
+
+
+def typed_line(state, line):
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        cli.handle_input(state, line)
+    return buf.getvalue()
+
+
+def check_offered_names(tmp, tok, mdl):
+    """Every name TAB offers is one that works when typed."""
+    from salt.agents import personas as P
+    samples = P.load_personas([P.sample_dir()])
+    rider = P.Persona(name="rider", worker="w", role="target", notes="n",
+                      body="You are the RIDER helper.", path="rider.md")
+    with Stub(cards=CARDS, pieces=("nine kWh",)) as s:
+        for roster, loaded in ((None, samples),
+                               (delegation_roster(s.url, tmp),
+                                samples + (rider,))):
+            state = replayed_state(tmp, f"offered_{len(loaded)}", tok, mdl,
+                                   roster=roster)
+            state.personas = P.bind(loaded, roster)
+            try:
+                offered = [o[1:] for o in cli.worker_completions(state, "@")]
+                assert offered == (["w", "coder", "explainer", "rider",
+                                    "chat"] if roster else
+                                   ["coder", "explainer", "chat"]), offered
+                for name in offered:
+                    served = name in ("w", "rider")
+                    said = typed_line(state, f"@{name} what size battery")
+                    kept = state.tail[-1]["content"]
+                    assert f"{name}> {kept}" in said, said
+                    assert events_of(state)[-1]["model"] == (
+                        "some/model" if served else "test/fake"), name
+                    if not served:
+                        head = state.runner.prompts[-1][0]["content"]
+                        assert ("the EXPLAINER helper" in head) == (
+                            name == "explainer"), head
+                    said = offload_line(state, f"@{name} size the bank")
+                    assert f"[{name}] ok," in said, said
+                    if name == "w":
+                        continue
+                    whose = "worker 'w'" if served else "own chat model"
+                    for line in ("/worker probe", "/worker start",
+                                 "/worker stop", "/roster probe --deep"):
+                        said = typed_line(state, f"{line} {name}")
+                        assert whose in said and said.count("\n") == 1, (
+                            line, said)
+
+                for line in ("@nobody hello", "/offload @nobody size it"):
+                    said = typed_line(state, line)
+                    assert f"known: {', '.join(offered)}" in said, said
+                said = offload_line(state, "size the bank")
+                assert ("delegating to w " if roster else
+                        "3 workers, so name one") in said, said
+                # what raises the limit of a reply is the entry of the
+                # server behind the name, or the chat model's own flag
+                state.runner.replies = ["<think>still weighing"]
+                s.httpd.pieces = ["<think>still weighing"]
+                for name, knob in (("explainer", cli.limit_knob()),
+                                   ("rider", cli.limit_knob("w")))[
+                                       :2 if roster else 1]:
+                    said = worker_turn_line(state, f"@{name} and in winter")
+                    assert f"not kept - raise {knob}" in said, said
+                s.httpd.pieces = ["nine kWh"]
+                if roster is None:
+                    state.personas = P.bind(samples[1:2])
+                    said = offload_line(state, "size the bank")
+                    assert "delegating to coder " in said, said
+                    state.runner = None
+                    said = typed_line(state, "@chat hello")
+                    assert "No chat model loaded" in said, said
+            finally:
+                with redirect_stdout(io.StringIO()):
+                    cli.close_ingest(state)
 
 
 def check_snapshot(tmp, tok, mdl):
@@ -9013,6 +9091,8 @@ def check_persona_binding(tmp):
     refused((persona("ex", "boss"),),
             R.Roster(path="r", entries=(w, orch)), "already deciding")
     refused((persona("ex", "w"),), None, "no roster is loaded")
+    refused((chatty,), R.Roster(path="r", entries=(spawn_entry(tmp, "chat"),)),
+            "needs another name")
 
     # resolution: the chat model and the personas become handles on
     # first use, and a persona's base IS the handle its worker's own

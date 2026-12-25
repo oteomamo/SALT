@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.163
+## 3.0.0 - 3.0.164
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -540,6 +540,10 @@ the details, and the 2.11 section below lists each step.
 - **3.0.163** A line that starts with `@NAME` now sends the worker's own
   `think` setting, as `/offload` and planned pieces do, so a worker told
   not to reason answers instead of spending its reply on reasoning.
+- **3.0.164** The persona names that TAB offers, such as `@explainer`,
+  `@coder` and `@chat`, now work when typed, with or without a roster.
+  They answer a turn or take an `/offload` task, and `/worker` says
+  whose weights they run on.
 
 ## 2.11.0 - 2.11.123
 

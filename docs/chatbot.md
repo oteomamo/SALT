@@ -165,7 +165,9 @@ one that does not, every line is still sent on its own.
 ## Letting another model answer
 
 A line that starts with `@NAME` gives this one turn to a worker from the
-[roster](agents.md). The prompt is the turn's own, memory and recent
+[roster](agents.md), or to a
+[persona](agents.md#personas-roles-without-a-second-gpu), whose own
+prompt then comes first. The prompt is the turn's own, memory and recent
 messages and question together, so the worker answers exactly what the
 chat model would have been asked. What comes back is this session's
 reply: it joins the recent messages, it is remembered, and the next turn

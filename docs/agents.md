@@ -127,6 +127,12 @@ persona's `notes` to decide which piece goes where, so two personas
 described in the same words will never split a task between them: give
 each role its own vocabulary.
 
+A persona's name works like a worker's when you type it. A line that
+starts with `@explainer` gives it one turn, `/offload @coder <task>`
+hands it a task, and TAB completes the names. Once any persona is loaded,
+`@chat` names the session's own model. A persona has no server of its
+own, so `/worker` only tells you whose weights it runs on.
+
 `role` is `target` for a persona the planner may pick, or `verify` for
 one that only checks. A verify persona is never handed a piece of the
 work, and a plan that names it is refused with the reason. Personas
@@ -397,9 +403,9 @@ naming, and with several `/offload @NAME <task>` picks the one. Typing
 answer the same question from the same memory without you typing it
 twice. It takes a name and nothing else.
 
-Asking for a delegation with no roster loaded prints the recipe for
-enabling one: the `saltServe` command that runs a second model, and the
-roster file that names it.
+Asking for a delegation with no roster and no personas loaded prints the
+recipe for enabling one: the `saltServe` command that runs a second
+model, and the roster file that names it.
 
 A worker can also answer a whole turn rather than take a task off to one
 side: a line starting `@NAME` gives that turn to it, and the answer is
