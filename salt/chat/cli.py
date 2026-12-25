@@ -2905,15 +2905,17 @@ def saved_line(trie, closed):
 
 
 def ingest_doc(state, path):
+    """Attach one file to the session. Returns why it could not be, None
+    when its text is in memory."""
     p = Path(path).expanduser()
     if not p.is_file():
         print(f"No such file: {p}")
-        return
+        return "no such file"
     try:
         text, n_pages = read_document(p)
     except ExtractionError as exc:
         print(exc)
-        return
+        return str(exc)
     units = split_document_sentences(text)
     if len(units) >= 25:   # half a minute on a busy CPU
         print(f"Indexing {len(units)} sentences of {shown(p)} ...")
@@ -2923,11 +2925,11 @@ def ingest_doc(state, path):
     if not added + gone:
         if info["kept"]:
             print(f"{name}: nothing has changed since it was attached.")
-        else:
-            print(f"{name}: no ingestible sentences - all "
-                  f"{info['filtered']} extracted units were filtered "
-                  f"(references/fragments).")
-        return
+            return None
+        print(f"{name}: no ingestible sentences - all "
+              f"{info['filtered']} extracted units were filtered "
+              f"(references/fragments).")
+        return "no ingestible sentences"
     pages = f"{n_pages} pages, " if n_pages else ""
     if gone + info["kept"]:
         print(f"Updated {name}: {pages}{added} sentence{'s' * (added != 1)} "
@@ -4382,6 +4384,27 @@ def unanswered(state, answer, result=None):
     return "the reply was empty"
 
 
+def attach_docs(state, docs):
+    """Attach the files a scripted run was started with, and return those
+    that are not in memory afterwards."""
+    lost = list(docs)
+    try:
+        lost = [doc for doc in docs if ingest_doc(state, doc)]
+    except KeyboardInterrupt:
+        print("\n[interrupted]")
+    if lost:
+        print(f"[stopping the run: {', '.join(lost)} not attached]")
+    return lost
+
+
+def shortfall_line(unanswered, items, lost, docs):
+    """What a scripted run did not get done, None when it did it all."""
+    parts = [f"{what}: {n} of {total}" for what, n, total in (
+        ("turns without an answer", unanswered, items),
+        ("documents not attached", lost, docs)) if n]
+    return "[" + ", ".join(parts) + "]" if parts else None
+
+
 def clock(seconds):
     seconds = int(round(seconds))
     if seconds < 60:
@@ -4401,18 +4424,19 @@ def turn_interrupted(state, before):
 
 
 def run_turns(state, turns, out_path=None, mode="conversation",
-              timeout=None, resume=False):
+              timeout=None, resume=False, docs=()):
     """Feed a scripted list of user turns through the chat path one after
     another. Under `conversation` (the default) they enter the same
     session, so SALT's memory builds across them exactly as in a live
     session. Under `independent` every item that is not a document runs
     in a fresh session of its own, named after the launch id and the
     item's id, and a document is attached to the session the item after
-    it runs in, so unrelated items never see each other's memory. Every
-    backend works, including --backend vllm-serve. With out_path, each
-    answer is appended to a JSONL file. An item that carries a reference
-    answer is scored, and the run ends with the count, which is also
-    what this returns."""
+    it runs in, so unrelated items never see each other's memory. The
+    files in ``docs`` go into the session, or into every item's own.
+    Every backend works, including --backend vllm-serve. With out_path,
+    each answer is appended to a JSONL file. An item that carries a
+    reference answer is scored, and the run ends with the count, which is
+    also what this returns, beside how much of the run ``failed``."""
     if mode not in TURNS_MODES:
         raise ValueError(f"unknown --turns-mode {mode!r}")
     if timeout is not None:
@@ -4433,10 +4457,20 @@ def run_turns(state, turns, out_path=None, mode="conversation",
     out = (open(out_path, "a" if resume else "w", encoding="utf-8")
            if out_path else None)
     base = state.trie.conversation_id
-    fresh_needed = True
+    fresh_needed, seed, missing = True, None, None
     started, ran, scored = time.monotonic(), 0, []
+    items = sum(item.kind != "doc" for item in turns)
+    got = sum(turns[i].kind != "doc" for i in skip)
+    if len(skip) == len(turns):
+        docs = ()
+    if docs and mode == "independent":
+        # encoded once: every item's session starts as a copy of this one
+        seed = item_session_id(base, "docs")
+        state.new_trie(seed)
+        print(f"\n[session {seed}]")
     try:
-        for i, item in enumerate(turns):
+        lost = attach_docs(state, docs)
+        for i, item in enumerate(() if lost else turns):
             label = item.id if item.id is not None else i
             if i in skip:
                 print(f"\n=== turn {i + 1}/{len(turns)} [{label}] skipped, "
@@ -4455,14 +4489,20 @@ def run_turns(state, turns, out_path=None, mode="conversation",
                 settle(state)
                 if mode == "independent" and fresh_needed:
                     cid = item_session_id(base, label)
+                    if seed:
+                        shutil.copytree(SESSIONS_DIR / seed,
+                                        SESSIONS_DIR / cid, dirs_exist_ok=True)
                     state.new_trie(cid)
                     before = state.last_round
                     print(f"\n[session {cid}]")
-                    fresh_needed = False
+                    fresh_needed, missing = False, None
                 print(f"\n=== turn {i + 1}/{len(turns)} [{label}] ===")
                 print(f"{TURN_PROMPTS[item.kind]} {item.text}")
                 if item.kind == "doc":
-                    ingest_doc(state, item.text)
+                    error = ingest_doc(state, item.text)
+                elif missing:
+                    error = f"not asked, {missing} was not attached"
+                    print(f"[{error}]")
                 elif item.kind == "agent":
                     answer = run_agent_turn(state, item.text)
                 elif item.offload:
@@ -4484,6 +4524,11 @@ def run_turns(state, turns, out_path=None, mode="conversation",
                 stop, error = True, "interrupted"
             elif error is None and item.kind != "doc":
                 error = unanswered(state, answer, result)
+            if item.kind != "doc":
+                got += error is None
+            elif error is not None:
+                lost.append(item.text)
+                missing = item.text if mode == "independent" else None
             fresh_needed = fresh_needed or item.kind != "doc"
             ran += 1
             took, elapsed = time.monotonic() - t0, time.monotonic() - started
@@ -4535,9 +4580,12 @@ def run_turns(state, turns, out_path=None, mode="conversation",
             out.flush()
             scored = output_rows(out_path)
         score = scoring.summary(scored, repeated)
-        line = scoring.summary_line(score)
-        if line:
-            print(line, file=sys.stderr)
+        score["failed"] = items - got + len(lost)
+        for line in (scoring.summary_line(score), shortfall_line(
+                items - got, items, len(lost),
+                len(docs) + len(turns) - items)):
+            if line:
+                print(line, file=sys.stderr)
         return score
     finally:
         if out is not None:
@@ -5206,8 +5254,9 @@ def build_parser():
                         "them into one session so memory builds across "
                         "them, 'independent' runs each item in a fresh "
                         "session of its own (a document is attached to the "
-                        "item after it) so unrelated items never see each "
-                        "other's memory (default: conversation)")
+                        "item after it, and --doc files to every one) so "
+                        "unrelated items never see each other's memory "
+                        "(default: conversation)")
     p.add_argument("--turns-timeout", type=float, default=None,
                    metavar="SECONDS",
                    help="under --turns, give up on a turn whose server "
@@ -5502,6 +5551,12 @@ def main(argv=None):
             if (args.turns_resume and args.turns_mode == "conversation"
                     and not args.conversation_id):
                 args.conversation_id = resumed_session(args.turns_out)
+            gone = [d for d in (*args.doc, *(t.text for t in turns
+                                             if t.kind == "doc"))
+                    if not Path(d).expanduser().is_file()]
+            if gone and not args.turns_resume:
+                raise ValueError(
+                    f"no such file to attach: {', '.join(gone)}")
         except (OSError, ValueError, json.JSONDecodeError) as exc:
             print(f"--turns: {exc}", file=sys.stderr)
             return 1
@@ -5639,13 +5694,16 @@ def main(argv=None):
         print("--workers-autostart starts the workers of a --roster FILE, "
               "and this session has none.")
 
-    for doc in args.doc:
-        ingest_doc(state, doc)
+    if turns is None:
+        for doc in args.doc:
+            ingest_doc(state, doc)
 
+    code = 0
     try:
         if turns is not None:
-            run_turns(state, turns, args.turns_out, args.turns_mode,
-                      args.turns_timeout, args.turns_resume)
+            score = run_turns(state, turns, args.turns_out, args.turns_mode,
+                              args.turns_timeout, args.turns_resume, args.doc)
+            code = 1 if score["failed"] else 0
         else:
             repl(state)
     finally:
@@ -5660,7 +5718,7 @@ def main(argv=None):
                 state.runner.unload()
             except KeyboardInterrupt:
                 pass
-    return 0
+    return code
 
 
 if __name__ == "__main__":

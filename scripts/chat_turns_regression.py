@@ -80,6 +80,13 @@ sessions kept under a temporary directory. Groups:
      carries the reason and no verdict, resume asks exactly those again,
      items that share an id stay apart by their place, and a file an
      earlier version wrote resumes the same way.
+  N. DOCUMENTS AND THE EXIT STATUS - --doc reaches the session of every
+     independent item and is encoded once, a document line that cannot be
+     attached says why in its row and an independent item is not asked
+     without its document, a --doc file that cannot be attached stops the
+     run before the first question and a missing one before the model
+     loads, and the run ends with status 1 and a line counting what was
+     not done, or with 0 and no such line.
 
 Needs the BGE encoder (downloaded to the HF cache on first use). CPU is
 the default device; the run takes about a minute.
@@ -546,7 +553,7 @@ def check_scoring(tmp, tok, mdl, device):
         assert 0 < rows[2]["f1"] < 1 and rows[2]["gold"] == "two bar", rows[2]
         mean = round(sum(r["f1"] for r in rows[:3]) / 3, 4)
         assert score == {"scored": 3, "correct": 2, "f1": mean,
-                         "unanswered": 0,
+                         "unanswered": 0, "failed": 0,
                          "categories": {"128": [2, 2], "256": [0, 1]}}, score
         assert (f"[scored 2/3 correct, mean F1 {mean:.3f}, by category "
                 f"128 2/2, 256 0/1]") in err.getvalue(), err.getvalue()
@@ -1081,6 +1088,83 @@ def check_unanswered(tmp, tok, mdl, device):
           "stay apart, and rows of an earlier version resume the same way")
 
 
+def check_documents(tmp, tok, mdl, device):
+    from salt.chat import cli
+    root = tmp / "documents"
+    root.mkdir()
+    notes, empty = root / "notes.txt", root / "empty.txt"
+    notes.write_text(DOC_TEXT, encoding="utf-8")
+    empty.write_text("", encoding="utf-8")
+    items = [{"id": "a", "puzzle": "When does the timer valve open?"},
+             {"id": "b", "puzzle": "What pauses the watering schedule?"}]
+    n = [0]
+
+    def go(items, *flags, resume=False, **runner):
+        n[0] += not resume
+        out = root / f"out{n[0]}.jsonl"
+        code, said, err, runner = launch(
+            root / "s", tok, mdl, "--turns", write_items(root, items),
+            "--turns-out", out, *flags, *(["--turns-resume"] if resume else []),
+            **runner)
+        return code, said, err, runner, read_rows(out) if out.exists() else []
+
+    # --doc reaches every item's session, which holds nothing else
+    alone = ("--turns-mode", "independent", "--conversation-id", "run")
+    added, add = [], cli.add_to_trie
+    with mock.patch.object(cli, "add_to_trie", lambda state, text, role, **kw: (
+            added.append(role), add(state, text, role, **kw))[1]):
+        code, said, err, runner, rows = go(items, *alone, "--doc", notes)
+    assert code == 0 and "without an answer" not in err, err
+    assert [r["conversation"] for r in rows] == ["run-a", "run-b"], rows
+    first, second = map(prompt_text, runner.prompts)
+    assert "opens the drip line" in first and "Rain sensors" in second, (
+        "an independent item never saw the --doc file")
+    assert "timer valve open?" not in second, second
+    assert added.count("doc") == 1, added
+    for cid in ("run-a", "run-b"):
+        saved = SessionTrie(cid, cache_dir=root / "s", model_name=BGE_MODEL)
+        assert saved.attached_sources == ["notes.txt"], cid
+        assert saved.config["conversation_id"] == cid, saved.config
+
+    # a line whose document has nothing to attach
+    script = [{"id": "d", "doc": str(empty)}, *items]
+    code, _, err, runner, rows = go(script)
+    assert code == 1 and "[documents not attached: 1 of 1]" in err, err
+    assert rows[0]["error"], rows[0]
+    assert len(runner.prompts) == 2 and "error" not in rows[1], rows
+    code, said, err, runner, rows = go(script, *alone)
+    assert code == 1 and "answer: 1 of 2, documents not attached: 1 of 1]" in err, err
+    assert rows[1]["error"] == f"not asked, {empty} was not attached", rows
+    assert len(runner.prompts) == 1 and "error" not in rows[2], rows
+    empty.write_text(DOC_TEXT, encoding="utf-8")
+    code, _, err, runner, rows = go(script, *alone, resume=True)
+    assert code == 0 and len(runner.prompts) == 1 and len(rows) == 5, rows
+    assert "drip line" in prompt_text(runner.prompts[0]), "the retry lacks its document"
+
+    # a --doc file that cannot be read, and one that is not there
+    raw = root / "notes.bin"
+    raw.write_text(DOC_TEXT, encoding="utf-8")
+    for flags in ((), alone):
+        code, said, err, runner, rows = go(items, *flags, "--doc", raw)
+        assert code == 1 and not runner.prompts and not rows, rows
+        assert "stopping the run" in said and "answer: 2 of 2, documents" in err, err
+    for flags, script in ((("--doc", root / "gone.txt"), items),
+                          ((), [{"doc": str(root / "gone.txt")}, *items])):
+        code, _, err, runner, rows = go(script, *flags)
+        assert code == 1 and runner is None and "no such file to attach" in err, err
+    # a turn that failed is counted too
+    code, _, err, _, _ = go(items, fail_on=1)
+    assert code == 1 and "[turns without an answer: 1 of 2]" in err, err
+    code, _, err, _, _ = go(items, resume=True)
+    assert code == 0 and "without an answer" not in err, err
+    print("N. documents and the exit status: --doc reaches every independent "
+          "item and is encoded once, a document that is not attached says "
+          "why in its row, keeps an independent item from being asked and "
+          "stops the run when it came with --doc, a missing file is named "
+          "before the model loads, and the status is 1 with one line "
+          "counting what was not done")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--device", default="cpu")
@@ -1103,6 +1187,7 @@ def main():
         check_background_writer(tmp, tok, mdl, args.device)
         check_interrupt(tmp, tok, mdl, args.device)
         check_unanswered(tmp, tok, mdl, args.device)
+        check_documents(tmp, tok, mdl, args.device)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("PASS")

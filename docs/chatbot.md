@@ -216,8 +216,9 @@ unrelated items, such as a set of puzzles, `--turns-mode independent` runs
 each item in a fresh session named after the launch id and the item's id,
 so no item sees another's memory. A name that is taken gets a number, so
 running the same file again never opens the sessions of the first run. A
-document item is attached to the session of the item that follows it. Every
-session stays on disk and can be resumed by its id.
+document item is attached to the session of the item that follows it, and
+the `--doc` files to the session of every item. Every session stays on disk
+and can be resumed by its id.
 
 A long run reports itself and survives interruptions. After every turn a
 line on the error stream gives that turn's time, the elapsed time and an
@@ -227,6 +228,14 @@ nothing for that long and goes on to the next item, with the row noting
 the error, which needs `--backend vllm-serve` since an in-process backend
 cannot be given up on mid-generation. Ctrl-C ends the run with the turn it
 interrupts, whose row keeps what was written.
+
+The exit status is 0 when every turn got an answer and every document was
+attached. Otherwise it is 1, and a last line on the error stream counts
+what is missing. A document that does not exist stops the run before the
+model loads. One that holds nothing to read says so in its row under
+`error`, and an independent item is not asked without its document. A
+`--doc` file like that stops the run, since every question would go without
+it.
 
 `--turns-resume` keeps an existing `--turns-out` file and skips every item
 it already holds an answer for, so a run that was stopped continues where

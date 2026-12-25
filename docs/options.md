@@ -52,7 +52,7 @@ Session:
 | Flag | Default | What it does |
 |---|---|---|
 | `--conversation-id ID` | fresh id | resume or name the session |
-| `--doc PATH` | none | ingest a PDF, web page or text file into the trie at startup, repeatable. One that is there already is brought up to date |
+| `--doc PATH` | none | ingest a PDF, web page or text file into the trie at startup, repeatable. One that is there already is brought up to date. An independent scripted run puts it into every item's session |
 | `--tail N` | `4` | exchanges kept verbatim after compaction |
 | `--max-new-tokens N` | the registry entry's, `512` | longest reply, in tokens. A reply that stops there says so |
 | `--turns FILE` | none | replay a JSON or JSONL file of user turns into one session |
