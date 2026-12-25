@@ -254,7 +254,8 @@ def session_payload(pool, conversation_id, created=False):
     trie = session.trie
     session.drain()     # what a stopped server left may still be queued
     if created:
-        trie.save()
+        trie.dirty = True
+        session.save()
     out = {"conversation_id": trie.conversation_id,
            "created": created,
            "n_turns": trie.n_turns,
@@ -263,6 +264,13 @@ def session_payload(pool, conversation_id, created=False):
     warnings = session.told()
     if warnings:
         out["warnings"] = warnings
+    return out
+
+
+def answered(session, out):
+    """A reply, and in it what went wrong since the one before."""
+    if session.failed or session.unsaved:
+        out["warnings"] = session.told()
     return out
 
 
@@ -393,11 +401,9 @@ def add_turns(engine, pool, conversation_id, exchange, sync=False,
            "n_sentences": session.trie.n_sentences,
            "new_sentences": sum(stored),
            "pending": session.ingest.pending,
-           "failures": len(failures),
+           "failures": len(failures) + bool(sync and session.unsaved),
            "sync": bool(sync)}
-    if session.failed:
-        out["warnings"] = session.told()
-    return out
+    return answered(session, out)
 
 
 def read_ceiling(memory_cap):
@@ -470,7 +476,8 @@ def session_memory(engine, pool, conversation_id, query,
     # the selection happened, the session did not move
     commit = comp.get("commit")
     if commit is not None and not pool.read_only:
-        commit(save=True)
+        commit(save=False)
+        session.save()
     stats = session.last_stats = comp["stats"]
     return {"conversation_id": trie.conversation_id,
             "memory": block,
@@ -579,16 +586,18 @@ def ingest_document(engine, pool, conversation_id, path=None, text=None,
                              model=engine.model, device=engine.device,
                              source=name,
                              sentences=split_document_sentences(body),
-                             keep=is_protected_unit, save=True)
-    return {"conversation_id": trie.conversation_id,
-            "source": name,
-            "merged_into_existing": merging,
-            "pages": n_pages,
-            "added": info["added"],
-            "filtered": info["filtered"],
-            "n_sentences": trie.n_sentences,
-            "new_sentences": trie.n_sentences - before,
-            "attachments": list(trie.attached_sources)}
+                             keep=is_protected_unit, save=False)
+    session.save()
+    return answered(session, {
+        "conversation_id": trie.conversation_id,
+        "source": name,
+        "merged_into_existing": merging,
+        "pages": n_pages,
+        "added": info["added"],
+        "filtered": info["filtered"],
+        "n_sentences": trie.n_sentences,
+        "new_sentences": trie.n_sentences - before,
+        "attachments": list(trie.attached_sources)})
 
 
 def stamped(server, expected):

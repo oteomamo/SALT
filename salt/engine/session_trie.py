@@ -268,11 +268,14 @@ class SessionTrie:
     def __init__(self, conversation_id, cache_dir=None,
                  model_name=DEFAULT_MODEL, theme_percentile=0.9,
                  lam=0.5, query_mass_ratio=1.0, max_keywords_ratio=0.4,
-                 budget_pct_default=0.20, max_sentences=None):
+                 budget_pct_default=0.20, max_sentences=None,
+                 read_only=False):
         base = Path(cache_dir) if cache_dir else (Path(__file__).parent / "session_cache")
         self.conversation_id = conversation_id
         self.cache_dir = base / conversation_id
-        self.make_folder()
+        self.read_only = read_only      # opening it leaves no trace
+        if not read_only:
+            self.make_folder()
         self.config = {
             "conversation_id": conversation_id,
             "model_name": model_name,
@@ -1963,6 +1966,7 @@ class SessionTrie:
         their place and the new ones here go after them, which this trie
         itself only sees at the next `refresh`."""
         self.dirty = True           # until the files hold it
+        self.make_folder()          # somebody may have deleted it
         whole = self
         while True:
             with self._locked():
@@ -2191,6 +2195,8 @@ class SessionTrie:
         # dropped sentence texts so external damage never destroys
         # transcript text with no trace. Best-effort: a logging failure
         # must never block opening the session.
+        if self.read_only:
+            return
         try:
             with open(self._p("load_repairs.jsonl"), "a",
                       encoding="utf-8") as fh:

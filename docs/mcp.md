@@ -237,7 +237,8 @@ finished first, so a turn added a moment earlier is never missed.
 
 Open sessions are held warm, up to `--max-open-sessions` of them. Past
 that the one used longest ago is closed, and closing writes it first,
-so a conversation is never dropped with unsaved turns in it.
+so a conversation is never dropped with unsaved turns in it. One that
+cannot be written stays open.
 
 Anything a client should know about a conversation that is not a refusal
 comes back in a `warnings` list on the reply, such as a message that
@@ -248,6 +249,11 @@ opens as its last complete save left it. Sentence vectors that were lost
 are computed again from the text, and the reply says what was repaired.
 Only a damaged `state.pkl`, the file with the text, is refused, with a
 reason that names it.
+
+A conversation that cannot be saved, on a full disk for example, goes on
+in memory. Until a save works, every reply about it that comes after the
+failure says so and gives the reason, `session_stats` included, and
+every further call tries again.
 
 `session_add_turn` answers before its messages are stored, and a server
 that is stopped after the answer does not lose them. When a client hangs
@@ -417,7 +423,8 @@ written down.
 A memory read normally counts as a turn: the selection is committed, so
 what has already surfaced shapes what surfaces next. Read-only drops
 that commit, and says so in the reply with `committed: false`. Nothing
-in the session folder is written at all.
+in the session folder is written at all. A conversation whose files need
+a repair is repaired in memory only.
 
 This is what to point a shared or automated client at when it should
 be able to look at conversations without being able to change them.

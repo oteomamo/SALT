@@ -59,6 +59,8 @@ client does, and covers the surface a client depends on:
      added. A message that could not be stored after its call was answered
      is named once, by the next read, and can be sent again, and
      conversations that store at the same time take turns at the encoder.
+     A read-only server repairs in memory and leaves the files as they
+     are.
  13. Acceptance: one whole client session over the wire - a document, a
      six exchange conversation, a query, stats - and then a second
      server, cold, resuming the same conversation and answering the
@@ -68,6 +70,11 @@ client does, and covers the surface a client depends on:
      killed is stored once by the next programs, whatever moment that one
      is killed at, and left alone by a read-only server and by one whose
      encoder does not load.
+ 20. Disk trouble: a conversation that cannot be saved is still answered
+     for, every reply about it gives the reason, the cap does not drop
+     it, other conversations go on, and the next call after the trouble
+     saves all of it. What a stopped server had left stays in its file
+     until then.
 
 Skips with exit 0 when the mcp extra is not installed, so a plain
 install stays green. CPU only, no GPU and no model.
@@ -85,6 +92,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from unittest import mock
 
 if not __debug__:
     sys.exit("this harness is assert-based - run it without python -O")
@@ -960,6 +968,7 @@ def check_hardening(root):
     (Path(root) / "mcp-evicted" / "config.json").unlink()
     said = TALK[0][1]
     for read_only in (True, False):
+        before = digest(root)
         damaged = SessionPool(root, read_only=read_only)
         listed = [s for s in list_payload(damaged)["sessions"]
                   if s["conversation_id"] == "mcp-evicted"]
@@ -975,6 +984,9 @@ def check_hardening(root):
         assert got["stats"]["n_selected"] == rows, got
         assert trie.embeddings.any(axis=1).all(), "a vector is still missing"
         damaged.close_all()
+        assert (digest(root) == before) is read_only, (
+            "a read-only server wrote down its repair")
+        assert ("load_repairs.jsonl" in notes[0]) is not read_only, notes
     whole = session_payload(SessionPool(root), "mcp-evicted")
     assert "warnings" not in whole and whole["n_sentences"] == rows, whole
     check_planted(root)
@@ -1442,9 +1454,11 @@ def check_killed(root):
     # cut off as it was written had not been answered for
     session = pools[0].get(cid)
     session.waiting.folder = folder / "nowhere"
-    told = add_turns(engine, pools[0], cid, [{"role": "user", "text":
-                     "Berth 7 has no power."}], sync=True)
-    assert told["new_sentences"] == 1 and len(told["warnings"]) == 1, told
+    with engine.lock:
+        told = add_turns(engine, pools[0], cid, [{"role": "user", "text":
+                         "Berth 7 has no power."}])
+    assert "nowhere" in told["warnings"][0], told
+    assert not session_stats_payload(pools[0], cid)["warnings"]
     for pool in pools:
         pool.close_all()
     chat.refresh()
@@ -1464,6 +1478,87 @@ def check_killed(root):
           "once by the programs after it, one of them killed as well, under "
           "the time they were said, and a read-only server and one without "
           "an encoder left them where they were")
+
+
+def check_unsaved(root):
+    """A disk that is full for one conversation, and then no longer."""
+    from salt.engine.session_trie import SessionTrie
+    from salt.mcp.pool import SessionPool
+    from salt.mcp.server import (Engine, add_turns, create_session,
+                                 ingest_document, session_memory,
+                                 session_stats_payload)
+    engine, pool = Engine("cpu").ready(), SessionPool(root, capacity=1)
+    cid, real = "mcp-full", SessionTrie._write
+    create_session(pool, cid)
+    said = [{"role": role, "text": text} for role, text in TALK]
+    asked = (engine, pool, cid, "what do the panels produce", 1.0)
+
+    def full(trie):
+        if trie.conversation_id == cid:
+            raise OSError(28, "No space left on device")
+        real(trie)
+
+    SessionTrie._write = full
+    try:
+        told = [add_turns(engine, pool, cid, said[:2], sync=True)]
+        assert told[0]["new_sentences"] == 2, told
+        assert told[0]["failures"] == 1, told
+        other = create_session(pool, "mcp-room")
+        assert other["created"] and "warnings" not in other, other
+        assert cid in pool.open, "the cap dropped what was never saved"
+        read = session_memory(*asked)
+        assert "In December" in read["memory"], read
+        filed = ingest_document(engine, pool, cid, text=DOC)
+        assert filed["added"] >= 3, filed
+        told += [read, filed, add_turns(engine, pool, cid, said[2:]),
+                 session_stats_payload(pool, cid),
+                 session_stats_payload(pool, cid)]
+    finally:
+        SessionTrie._write = real
+    for reply in told:
+        assert len(reply["warnings"]) == 1 and (
+            "No space left" in reply["warnings"][0]), reply
+    kept = session_stats_payload(pool, cid)
+    assert not kept["warnings"], kept
+    assert kept["n_sentences"] == 3 + filed["added"], kept
+
+    # another server was stopped before it had stored this one
+    left = Path(root) / cid / "pending-1.jsonl"
+    left.write_text(json.dumps({"ts": 1.0, "role": "user",
+                                "text": "The spare key is in the shed."}))
+    pool.engine = engine
+
+    def no_room(path, mode, **how):
+        if mode == "x":
+            raise OSError(28, "No space left on device")
+        return open(path, mode, **how)
+
+    with mock.patch("salt.chat.ingest.open", no_room, create=True), \
+            mock.patch.object(SessionTrie, "_write", full):
+        for _ in range(2):
+            more = session_stats_payload(pool, cid)
+            assert more["n_sentences"] == kept["n_sentences"] + 1, more
+            assert "No space left" in more["warnings"][-1], more
+            assert left.exists(), "it is nowhere but in memory now"
+    kept = session_stats_payload(pool, cid)
+    assert not kept["warnings"] and not left.exists(), kept
+    there = session_stats_payload(SessionPool(root, read_only=True), cid)
+    assert there["n_sentences"] == kept["n_sentences"] == (
+        more["n_sentences"]), (there, kept)
+
+    # a conversation is erased by deleting its folder, open or not
+    shutil.rmtree(Path(root) / cid)
+    told = [add_turns(engine, pool, cid, said[i:i + 1], sync=bool(i))
+            for i in range(2)]
+    assert not any(t.get("warnings") for t in told), told
+    anew = SessionTrie(cid, cache_dir=root, model_name=BGE_MODEL)
+    assert anew.texts == [m["text"] for m in said[:2]], anew.texts
+    assert anew.cache_dir.stat().st_mode & 0o777 == 0o700
+    pool.close_all()
+    print(f"20. disk trouble: the replies about a conversation on a full "
+          f"disk were answered and named the reason, another conversation "
+          f"went on, all {kept['n_sentences']} sentences were saved once "
+          f"there was room, and a deleted folder is made again")
 
 
 TALK = [("user", "The house has 9 kW of solar panels and a 5 kW inverter."),
@@ -1834,6 +1929,7 @@ def main():
         check_shutdown_signal()
         check_killed(sessions)
         check_ceiling(sessions)
+        check_unsaved(sessions)
     finally:
         shutil.rmtree(sessions, ignore_errors=True)
     print("PASS")

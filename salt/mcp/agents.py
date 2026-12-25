@@ -273,7 +273,7 @@ def run_delegation(runtime, task, conversation_id="", target=None,
     from salt.engine.trie_core import embed_query
     from salt.mcp.errors import DEFAULT_MAX_CHARS, ToolError, need_budget, \
         need_text
-    from salt.mcp.server import known, refuse_write
+    from salt.mcp.server import answered, known, refuse_write
     cap = DEFAULT_MAX_CHARS if max_chars is None else max_chars
     task = need_text("salt_delegate's task", task, cap)
     if context_query:
@@ -325,23 +325,24 @@ def run_delegation(runtime, task, conversation_id="", target=None,
             # claimed only once the queue has actually taken it: the
             # submit alone would report a memory the conversation might
             # journal away a moment later
-            remembered = not session.drain()
+            remembered = not (session.drain() or session.unsaved)
         recorded = (file_record(state, result, remembered)
                     if session is not None and not runtime.read_only
                     else False)
-    return {"conversation_id": state.conversation_id,
-            "id": result.id,
-            "target": result.target,
-            "task": task,
-            "status": result.status,
-            "answer": result.text,
-            "error": result.error,
-            "seconds": round(result.seconds, 3),
-            "usage": dict(result.usage or {}),
-            "context": {"n_selected": context.n_selected,
-                        "words_used": context.words_used},
-            "remembered": remembered,
-            "recorded": recorded}
+    out = {"conversation_id": state.conversation_id,
+           "id": result.id,
+           "target": result.target,
+           "task": task,
+           "status": result.status,
+           "answer": result.text,
+           "error": result.error,
+           "seconds": round(result.seconds, 3),
+           "usage": dict(result.usage or {}),
+           "context": {"n_selected": context.n_selected,
+                       "words_used": context.words_used},
+           "remembered": remembered,
+           "recorded": recorded}
+    return out if session is None else answered(session, out)
 
 
 def delegation_error(exc):

@@ -40,6 +40,7 @@ class OpenSession:
         # open, and a message that could not be stored, once
         self.warnings = list(warnings)
         self.failed = []
+        self.unsaved = None     # what the last save failed on
         self.read_only = read_only
         self.touched = time.monotonic()
         # what the last read of this conversation measured, kept so the
@@ -88,11 +89,10 @@ class OpenSession:
                 self.waiting.done += 1
 
         try:
+            self.trie.make_folder()
             self.waiting.add(rows, renew)
         except OSError as exc:
-            self.failed.append(
-                f"what was just added is held in memory alone until it is "
-                f"saved, because no file could be written for it ({exc})")
+            self.unsaved = exc
         for row in rows:
             self.ingest.submit(lambda row=row: store(*row),
                                label=f"{row[1]}-message ingest",
@@ -101,19 +101,38 @@ class OpenSession:
         return stored
 
     def save(self):
-        if self.trie.dirty:
-            self.trie.save()
-        self.waiting.saved()
+        """Write what changed. What kept it from the disk is told with
+        every reply until a later save works."""
+        try:
+            if self.trie.dirty:
+                self.trie.save()
+            self.waiting.saved()
+            self.unsaved = None
+        except Exception as exc:
+            self.unsaved = exc.with_traceback(None)
+
+    def finish(self):
+        """Store and save all it has taken on. False when that could not
+        be written, which leaves this session the only one to know it."""
+        self.failed += map(failure_note, self.ingest.drain())
+        if not self.read_only:
+            self.save()
+        return self.unsaved is None
 
     def take_in(self, engine):
         """Store what a stopped server had answered for and not saved. It
-        stays in its file when the encoder does not load."""
+        stays in its file when the encoder does not load, or when there is
+        no room to write it down again."""
         try:
             with left_behind(self.trie) as rows:
                 if rows:
                     engine.ready()
                 for *row, renew in rows:
+                    # each with a save of its own, so that a server which
+                    # is stopped again soon gets somewhere all the same
                     self.submit(engine, [row], renew)
+                    if self.unsaved:
+                        raise self.unsaved
         except Exception as exc:
             self.failed.append(
                 f"messages that a stopped server had taken on wait in this "
@@ -123,6 +142,12 @@ class OpenSession:
     def told(self):
         """The warnings of one reply."""
         notes, self.failed = self.warnings + self.failed, []
+        if self.unsaved:
+            why = f"{type(self.unsaved).__name__}: {self.unsaved}"
+            notes.append(
+                f"this conversation could not be saved ({why}). What is not "
+                f"on disk yet is kept in memory, and the next call about it "
+                f"tries again")
         return notes
 
     def close(self):
@@ -137,13 +162,17 @@ class OpenSession:
         was not told yet is returned.
         """
         try:
-            return self.failed + list(map(failure_note, self.ingest.close()))
+            failed = self.failed + list(map(failure_note,
+                                            self.ingest.close()))
         finally:
             try:
                 if not self.read_only:
                     self.save()
             finally:
                 self.waiting.close()
+        if self.unsaved:
+            raise self.unsaved
+        return failed
 
 
 def repair_note(trie):
@@ -163,8 +192,9 @@ def repair_note(trie):
         done.append(f"the lost vectors of {repair['lost_vectors']} "
                     f"sentence(s) are computed again from their text")
     return (f"this conversation was repaired as it opened: "
-            f"{', and '.join(done)}. The full record is in "
-            f"load_repairs.jsonl beside the conversation.")
+            f"{', and '.join(done)}."
+            + ("" if trie.read_only else " The full record is in "
+               "load_repairs.jsonl beside the conversation."))
 
 
 class SessionPool:
@@ -193,7 +223,8 @@ class SessionPool:
         try:
             trie = SessionTrie(conversation_id, cache_dir=self.cache_dir,
                                model_name=BGE_MODEL,
-                               budget_pct_default=self.budget_pct)
+                               budget_pct_default=self.budget_pct,
+                               read_only=self.read_only)
         except ValueError as exc:
             # its files were refused, and the reason names them
             raise ToolError(
@@ -227,9 +258,11 @@ class SessionPool:
             self._evict_down()
         elif not session.ingest.pending:
             session.refresh()
-        if self.engine is not None and not (self.read_only
-                                            or session.ingest.pending):
-            session.take_in(self.engine)
+        if not (self.read_only or session.ingest.pending):
+            if session.unsaved:
+                session.save()
+            if self.engine is not None and not session.unsaved:
+                session.take_in(self.engine)
         session.touched = time.monotonic()
         return session
 
@@ -241,10 +274,13 @@ class SessionPool:
 
     # ── closing ──────────────────────────────────────────────────────
     def _evict_down(self):
-        while len(self.open) > self.capacity:
-            oldest = min(self.open.values(), key=lambda s: s.touched)
-            self.close(oldest.conversation_id)
-            self.evictions += 1
+        """Close what is past the cap, the ones used longest ago first.
+        One that cannot be saved stays open."""
+        by_use = sorted(self.open.values(), key=lambda s: s.touched)
+        for session in by_use[:-self.capacity]:
+            if session.finish():
+                self.close(session.conversation_id)
+                self.evictions += 1
 
     def close(self, conversation_id):
         session = self.open.pop(conversation_id, None)
