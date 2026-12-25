@@ -87,6 +87,14 @@ def alone():
 
 
 def guarded(fn, *args, **kwargs):
+    """Run one tool body, no other one beside it."""
+    def body():
+        with alone():
+            return fn(*args, **kwargs)
+    return typed(body)
+
+
+def typed(body):
     """Run one tool body, and let nothing out of it untyped.
 
     The order matters: anything that already knows what it is passes
@@ -98,8 +106,7 @@ def guarded(fn, *args, **kwargs):
     from salt.agents.roster import RosterError
     from salt.mcp.pool import SessionError
     try:
-        with alone():
-            out = fn(*args, **kwargs)
+        out = body()
         if MISNAMED.get() and isinstance(out, str):
             out += "\n\n" + MISNAMED.get()
         elif MISNAMED.get():

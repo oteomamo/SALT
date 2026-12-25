@@ -173,13 +173,71 @@ records which build it spoke to.
 Three tools work on every conversation in the sessions folder at once, so
 a client never has to name one. They answer in plain text, for the model to
 read. What you say in a chat gets there when its model saves it with
-`salt_remember`. saltChat keeps all of it by itself.
+`salt_remember`, or without its help when you let the client
+[save every message](#save-every-message). saltChat keeps all of it by
+itself.
 
 The server tells the model of the client when to use them: to look things
 up before it answers about you, your work or an earlier chat, and to save
 what will still matter later. How well that works depends on the model.
 When it does not do it on its own, ask it to check its memory or to
 remember something.
+
+### Save every message
+
+A model saves what looks important to it, and it misses a lot. Claude Code
+and Codex can send every message to this server on their own, with two
+hooks. Each chat then becomes a conversation, and `salt_recall` finds what
+was said in it from every other chat.
+
+For Claude Code, put this into `~/.claude/settings.json`. When the file
+has settings already, add the `hooks` part to them:
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [{"hooks": [{
+      "type": "mcp_tool", "server": "salt", "tool": "session_add_turn",
+      "input": {"conversation_id": "${session_id}", "role": "user",
+                "text": "${prompt}", "hook": true},
+      "timeout": 10
+    }]}],
+    "Stop": [{"hooks": [{
+      "type": "mcp_tool", "server": "salt", "tool": "session_add_turn",
+      "input": {"conversation_id": "${session_id}", "role": "assistant",
+                "text": "${last_assistant_message}", "hook": true},
+      "timeout": 10
+    }]}]
+  }
+}
+```
+
+For Codex, the same block goes into `~/.codex/hooks.json`. At its next
+start Codex says that hooks need review. Trust them there, because it runs
+none of them before that. In both, `salt` is the name you gave the server.
+
+What you type and paste is saved, a password too, and so is the last answer
+of every turn, but not the steps in between. Web addresses are not saved: a
+long sentence keeps `<url>` in place of one, and a short one is left out.
+Codex also sends the tasks that it gives to helper agents, as if you had
+typed them. The files stay on this machine, and a lookup gives what it
+finds in them to the model you are talking to.
+
+When you ask for something to be forgotten, that message is not kept
+either, nor is the answer to it. The same holds for something that you say
+and take back in one message.
+
+Each open chat takes about 800 MB of memory after your first message in
+it, because its server loads the encoder to store what was said.
+
+To stop, take the block out. To erase a chat, delete the folder of its
+conversation. The folder has the id as its name that a lookup shows in
+brackets, and it is in `salt/chat/sessions` in the `SALT` folder unless
+`--sessions-dir` names another place.
+
+Claude Code asks before a tool runs for the first time. To allow the tools
+of SALT once and for all, add `"permissions": {"allow": ["mcp__salt"]}` to
+the same file.
 
 ### salt_recall
 

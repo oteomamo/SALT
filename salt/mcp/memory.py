@@ -72,6 +72,9 @@ GAP = "[...]"
 # somebody who speaks there may, does not tell one line from another
 NAME_SHARE = 0.1
 NAME_LINES = 200
+# how long salt_forget waits for another server that is storing the message
+# which asks for it, in seconds
+STORED_IN_S = 10
 
 
 def stems(text):
@@ -82,13 +85,16 @@ class Book:
     """One conversation as a lookup reads it: the lines that are not hidden,
     the parts they make, and which parts hold a word."""
 
-    def __init__(self, trie, before=None):
+    def __init__(self, trie, before=None, asked=()):
         self.name = trie.conversation_id
         self.texts, self.roles, self.turns = trie.texts, trie.roles, trie.turns
         self.sources, self.origins = trie.sources, trie.origins
         self.times = trie.timestamps
         self.n_words = trie.n_words
-        self.rows = [i for i, on in enumerate(trie.alive) if on]
+        # the message that is being answered is no answer to itself
+        alive = [i for i, on in enumerate(trie.alive) if on]
+        self.asked = [i for i in alive if self.times[i] in asked]
+        self.rows = [i for i in alive if self.times[i] not in asked]
         self.vectors = trie.embeddings
         n = 0 if before is None else len(before.words)
         same = n and before.texts[:n] == self.texts[:n]
@@ -169,7 +175,8 @@ class Library:
     def all(self, only=""):
         self.unread = []
         names = [Path(s["path"]).name for s in list_sessions(
-            self.pool.cache_dir) if s["saved"]]
+            self.pool.cache_dir)
+            if s["saved"] or self.pool.waits(Path(s["path"]).name)]
         names += [n for n in self.pool.open if n not in names]
         if only and only not in names:
             raise ToolError("not_found", f"no conversation named {only!r}")
@@ -177,13 +184,25 @@ class Library:
         self.books = {n: b for n, b in self.books.items() if n in names}
         return [b for b in out if b is not None and b.rows]
 
+    def settled(self):
+        """All of them, once no other server has the message that is being
+        answered: it stands in no book while that one stores it."""
+        books, until = self.all(), time.monotonic() + STORED_IN_S
+        while (self.pool.chat and self.pool.waits(self.pool.chat)
+               and time.monotonic() < until):
+            time.sleep(0.05)
+            books = self.all()
+        return books
+
     def book(self, name):
         pool, session = self.pool, self.pool.open.get(name)
-        if session is None and not pool.read_only and any(
-                (pool.cache_dir / name).glob("pending-*.jsonl")):
-            # a stopped server left messages in it that are not stored yet
+        if not pool.read_only and pool.waits(name):
+            # a hook or a stopped server left messages in it
             try:
                 session = pool.get(name)
+                if session.ingest.pending:
+                    session.drain()
+                    session = pool.get(name)
             except ToolError:
                 self.unread.append(name)
                 return None
@@ -195,7 +214,8 @@ class Library:
             stamp = trie._disk, trie.n_sentences, trie.n_alive
         else:
             trie, stamp = None, self.stamp(name)
-        before = self.books.get(name)
+        asked = tuple(pool.turn.open) if name == pool.chat else ()
+        before, stamp = self.books.get(name), (stamp, asked)
         if before is not None and before.stamp == stamp:
             return before
         if trie is None:
@@ -212,7 +232,7 @@ class Library:
                                      engine.device)
         if trie.n_sentences and trie.embeddings is None:
             trie.embeddings = np.zeros((trie.n_sentences, 1), np.float32)
-        book = self.books[name] = Book(trie, before)
+        book = self.books[name] = Book(trie, before, asked)
         book.stamp = stamp
         return book
 
@@ -222,6 +242,33 @@ class Library:
         except OSError:
             return None
         return at.st_mtime_ns, at.st_size, at.st_ino
+
+    def asking(self, text):
+        """The lines of the message that is being answered, if they have all
+        the words and numbers of a text between them."""
+        book, core = self.books.get(self.pool.chat), carrying(text)
+        said = {i: core & carrying(book.texts[i])
+                for i in (book.asked if book else ())}
+        if core != set().union(*said.values()):
+            return []
+        return [(book, i) for i in said if said[i]]
+
+    def unsay(self, text):
+        """The lines of the message that is being answered, which asks to
+        forget a text and so holds it once more. The answer may too, and is
+        not kept. Of several messages those go that have a word of the text,
+        and all of them when none has."""
+        turn, book = self.pool.turn, self.books.get(self.pool.chat)
+        turn.unsaid, turn.over = True, False    # its answer is to come
+        if book is None:
+            return []
+        core, lines = carrying(text), book.asked + book.rows
+        for sent in (turn.open, turn.before) if turn.open else (turn.last,):
+            said = {book.times[i] for i in lines if book.times[i] in sent
+                    and core.intersection(book.words[i])}
+            if said:
+                return [(book, i) for i in lines if book.times[i] in said]
+        return [(book, i) for i in book.asked]
 
 
 def closeness(books, vector):
@@ -815,6 +862,7 @@ def remember(engine, library, text, replaces="", max_chars=0):
                 "replaces."] + [not_read(library)] * bool(library.unread)
         near = near or closest(engine, books, replaces, CLOSE, 1)
     if near:
+        library.pool.turn.outdated.update(plain(b.texts[i]) for b, i in near)
         out.append(f"Already in memory about the same: {quoted(near)}. If "
                    f"one is out of date, call salt_forget with it.")
     return "\n".join(out)
@@ -826,20 +874,31 @@ def forget(engine, library, text, max_chars=0):
         refuse_write("salt_forget", "take a line out of memory")
     text = need_text("text", text, max_chars)
     engine.ready()
-    books = library.all()
-    found = lines_like(books, text)
+    books = library.settled()
+    # said and taken back at once, it is only in the message being answered
+    found, here, told = lines_like(books, text), library.asking(text), []
+    # a line that salt_remember found out of date is corrected, as with
+    # replaces, unless the message says it once more
+    fixed = found and library.pool.turn.outdated.issuperset(
+        plain(b.texts[i]) for b, i in found) and not any(
+            carrying(text) <= carrying(b.texts[i]) for b, i in here)
+    if found or here:
+        told = hide(library, found + ([] if fixed else library.unsay(text)))
     if not found:
         near = closest(engine, books, text, CLOSE, words=True)
         more = "\n" * bool(library.unread) + not_read(library)
-        if not near:
+        if near:
+            return "\n".join([
+                ("The message you are answering is not kept. Nothing else was "
+                 "forgotten yet." if here else "Nothing was forgotten yet.")
+                + " These lines are the closest. To take one out, call "
+                  "salt_forget again with the whole line:",
+                *(f"- {b.texts[i]}" for b, i in near), *told]) + more
+        if not here:
             return ("Nothing was forgotten: no line in memory is about that."
                     + more)
-        return ("Nothing was forgotten yet. These lines are the closest. To "
-                "take one out, call salt_forget again with the whole line:\n"
-                + "\n".join(f"- {b.texts[i]}" for b, i in near) + more)
-    told = hide(library, found)
-    out = [f"Forgotten: {quoted(found)}. No later lookup shows it. Its text "
-           f"stays in the files on this machine."] + told
+    out = [f"Forgotten: {quoted(found or here)}. No later lookup shows it. "
+           f"Its text stays in the files on this machine."] + told
     out += [not_read(library)] * bool(library.unread)
     near = closest(engine, library.all(), text, SAME)
     if near:

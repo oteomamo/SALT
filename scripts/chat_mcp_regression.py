@@ -96,6 +96,11 @@ client does, and covers the surface a client depends on:
  26. Full card: the encoder loads on the CPU, unless a card was named.
  27. Stopped: a call its client stops ends before the next pass of the
      encoder, and a document is stored to its end.
+ 28. Hooks: a client that sends every message of a chat by itself gets an
+     empty answer without waiting for the encoder, whatever tools its model
+     is offered. The messages are stored when the chat is quiet or when a
+     lookup asks for them, a question is no answer to itself, and one that
+     asks to forget a line is not kept, nor is the answer to it.
 
 Skips with exit 0 when the mcp extra is not installed, so a plain
 install stays green. CPU only, no GPU and no model.
@@ -161,8 +166,8 @@ TOOLS = {"salt_recall": ["conversation_id", "max_tokens", "question"],
          "session_resume": ["conversation_id"],
          "session_list": [],
          "session_stats": ["conversation_id"],
-         "session_add_turn": ["conversation_id", "exchange", "role", "sync",
-                              "text"],
+         "session_add_turn": ["conversation_id", "exchange", "hook", "role",
+                              "sync", "text"],
          "session_memory": ["budget_pct", "conversation_id", "query"],
          "salt_ingest_document": ["conversation_id", "path", "source_name",
                                   "text"],
@@ -2359,6 +2364,11 @@ async def drive_everyday(root):
                 "salt_recall", "salt_remember"], tools
             hidden = await session.call_tool("session_list", {})
             assert hidden.is_error, "a tool that is not offered answered"
+            sent = await session.call_tool("session_add_turn", {
+                "conversation_id": "0f3c-41", "hook": True,
+                "text": "The lock of the boat shed sticks."})
+            assert [c.text for c in sent.content] == ["{}"], sent
+            assert not sent.is_error and sent.structured_content == {}, sent
             for name, args, want in (
                     ("salt_remember", {"text": "The ferry leaves at noon."},
                      "Remembered."),
@@ -2384,6 +2394,170 @@ async def drive_everyday(root):
           f"and answers in plain text, a read-only one refuses to write, "
           f"and its first line says what it is for in "
           f"{len(told.splitlines()[0])} characters")
+
+
+def check_hooks(root):
+    import threading
+    from copy import copy
+    from salt.mcp import memory, pool as pools
+    from salt.mcp.pool import SessionPool
+    from salt.mcp.server import Engine, ToolError, add_turns, hand_in
+
+    class Unasked(Engine):
+        def ready(self):
+            raise AssertionError("a hook waited for the encoder")
+
+    def opened(engine, at=root, **kw):
+        pool = SessionPool(at, **kw)
+        pool.engine = engine
+        return pool, memory.Library(pool)
+
+    def say(pool, cid, text, role="user"):
+        return hand_in(pool, cid, [{"role": role, "text": text}])
+
+    def held(cid):
+        return sorted((root / cid).glob("pending-*.jsonl"))
+
+    engine, question = Engine("cpu").ready(), "When is the ferry inspected?"
+    first, _ = opened(Unasked("cpu"))
+    assert say(first, "chat-a", "The ferry is inspected on May 4.") == {}
+    with held("chat-a")[0].open("a") as fh:
+        fh.write('{"ts": 1.0, "ro')     # by a server that was killed
+    assert say(first, "chat-a", "Noted, May 4.", "assistant") == {}
+    assert len(held("chat-a")) == 1 and not first.open
+    assert (root / "chat-a").stat().st_mode & 0o777 == 0o700
+    assert say(first, "chat-o", "<task-notification>\n<status>completed"
+               "</status>\n</task-notification>") == {}
+    assert say(first, "chat-o", " ", "assistant") == {}
+    assert not (root / "chat-o").exists(), "a notice was taken for a message"
+    say(first, "chat-p", "<note>The pier light is out of order.</note>")
+    assert held("chat-p"), "a message in a tag was not taken"
+    first.close_all()           # its client is gone before it was quiet
+
+    pool, library = opened(engine)
+    say(pool, "chat-b", question)
+    out = memory.recall(engine, library, question)
+    assert "[chat-a]" in out and "Noted, May 4" in out, out
+    assert f"user: {question}" not in out, "the question answers itself"
+    assert not held("chat-a") and not held("chat-b"), "still not stored"
+    say(pool, "chat-b", "It is on May 4.", "assistant")
+    assert question in memory.recall(engine, library, question,
+                                     conversation_id="chat-b")
+    say(pool, "chat-b", "The ferry inspector is called Mr Oduya. The code "
+                        "of his office is 5518.")
+    say(pool, "chat-b", "I will remember it.", "assistant")
+    say(pool, "chat-b", "Remind me what the ferry inspector is called.")
+    out = memory.recall(engine, library, "What is the ferry inspector called?")
+    assert "Mr Oduya" in out and "Remind me" not in out, out
+    say(pool, "chat-b", "Mr Oduya.", "assistant")
+    say(pool, "chat-b", "Please forget that the code of his office is 5518.")
+    told = memory.forget(engine, library, "The code of his office is 5518.")
+    assert told.startswith("Forgotten: ") and "Still" not in told, told
+    say(pool, "chat-b", "Done, 5518 is out of memory.", "assistant")
+    say(pool, "chat-b", "His deputy is called Mrs Lindqvist.")
+    say(pool, "chat-b", "Noted.", "assistant")
+    for question in ("What is the code of the inspector's office?", "5518"):
+        assert "5518" not in memory.recall(engine, library, question).replace(
+            question, ""), question
+    assert "Lindqvist" in memory.recall(engine, library, "Oduya's deputy")
+
+    slow = copy(engine)
+    slow.lock = threading.Lock()
+    other, _ = opened(slow)
+
+    def chat(cid, *events, keeps):
+        """A chat in the order it went, an answer behind a "> ", None where
+        the turn forgets the code of the bell, and a new code to remember.
+        At ... another server stores what waits, half a second long."""
+        for said in ("The bell code is 4471.", "> Noted.", *events):
+            if said is None:
+                told = memory.forget(engine, library, "The bell code is 4471.")
+                assert told.startswith("Forgotten: "), told
+            elif said is ...:
+                memory.recall(engine, library, "The bell code?")
+                say(pool, cid, ask)
+                slow.lock.acquire()
+                other.get(cid)
+                threading.Timer(0.5, slow.lock.release).start()
+            elif isinstance(said, int):
+                told = memory.remember(engine, library,
+                                       f"The bell code is {said}.")
+                assert "about the same:" in told and "4471" in told, told
+            else:
+                say(pool, cid, said.removeprefix("> "),
+                    "assistant" if said.startswith("> ") else "user")
+        other.close_all()
+        pool.get(cid).drain()
+        trie = pool.get(cid).trie
+        left = [t for t, on in zip(trie.texts, trie.alive) if on]
+        assert left == ["Noted.", *keeps], (cid, left)
+
+    ask, done = "Please forget that the bell code is 4471.", "> 4471 is gone."
+    buoy, crane = "The red buoy marks the reef.", "Crane two needs a cable."
+    both = [buoy, "It does.", crane, "It is ordered."]
+    # the turn before was stopped, so nothing answers it
+    chat("chat-e", buoy, ask, None, done, keeps=[buoy])
+    # sent while the turn before runs, then one more while this one does
+    chat("chat-f", buoy, ask, "> It does.", None, crane, done,
+         "> It is ordered.", keeps=both)
+    chat("chat-g", buoy, ask, "> It does.", crane, None, done,
+         "> It is ordered.", keeps=both)
+    # sent on after its answer by a hook of the user, then a notice
+    chat("chat-h", ask, "> Crane two works.", None, done,
+         "<task-notification>done</task-notification>", "> The build is done.",
+         keeps=["Crane two works.", "The build is done."])
+    # stopped, and a new chat begins
+    say(pool, "chat-h", "The net loft has a new roof.")
+    say(pool, "chat-i", "What has a new roof?")
+    add_turns(engine, pool, "chat-i", [{"text": "The slipway is shut."}])
+    out = memory.recall(engine, library, "What has a new roof?")
+    assert "net loft" in out and "What has" not in out, out
+    assert "slipway" in memory.recall(engine, library, "Is the slipway shut?")
+    # a line that salt_remember found is corrected, unless it is said again
+    chat("chat-l", "The bell code is 7788 now. Boat 4471 is wet.", 7788, None,
+         "> 7788, not 4471.", keeps=["The bell code is 7788 now.",
+                                     "Boat 4471 is wet.", "7788, not 4471."])
+    chat("chat-m", ask + " It is 7799 now.", 7799, None, done, keeps=[])
+    chat("chat-n", ..., None, done, keeps=[])
+    # said and taken back in one message, with other lines there or none
+    for at, reply, text in (
+            (root / "none", "Forgotten: ",
+             "The gate code is 9034. Do not keep that."),
+            (root, "The message you are answering is not kept. ",
+             "The gate code is 9034, but do not keep that.")):
+        other, its = opened(engine, at)
+        say(other, "chat-j", text)
+        told = memory.forget(engine, its, "The gate code is 9034.")
+        assert told.startswith(reply), told
+        say(other, "chat-j", "The code 9034 is not kept.", "assistant")
+        say(other, "chat-k", "What is the gate code?")
+        assert "9034" not in memory.recall(engine, its, "The gate code?")
+        other.close_all()
+    with mock.patch.object(pools, "QUIET_S", 0.05):
+        say(pool, "chat-c", "The winch was oiled in June.")
+        for _ in range(200):
+            if (root / "chat-c" / "state.pkl").exists() and not held("chat-c"):
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError("a quiet chat was not stored")
+    pool.close_all()
+    reader, _ = opened(engine, read_only=True)
+    try:
+        say(reader, "chat-d", "The pier is closed.")
+        raise AssertionError("a read-only server took a message")
+    except ToolError as exc:
+        assert exc.code == "read_only", exc
+    try:
+        add_turns(engine, pool, "chat-x", [{"text": "The pier is closed."}])
+        raise AssertionError("a conversation nobody made was made")
+    except ToolError as exc:
+        assert exc.code == "not_found", exc
+    print("28. hooks: every message a client sends by itself is answered "
+          "with nothing and before the encoder is loaded, it is found by a "
+          "lookup also when that server has ended, a quiet chat is stored, "
+          "the message being answered is not its own answer, and one that "
+          "asks to forget a line does not keep it")
 
 
 def check_file_questions(root):
@@ -2482,6 +2656,7 @@ def main():
         check_unsaved(sessions)
         check_memory(shared)
         asyncio.run(drive_everyday(shared))
+        check_hooks(shared)
         check_file_questions(shared)
     finally:
         shutil.rmtree(sessions, ignore_errors=True)

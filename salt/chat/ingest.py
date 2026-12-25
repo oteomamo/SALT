@@ -206,6 +206,17 @@ class PendingFile:
         self._fh = None
         self._lock = threading.Lock()
 
+    def go_on(self):
+        """Write into the newest file there, unless somebody has it or no
+        lock can tell. A program may only open so many files at once."""
+        for path in sorted(self.folder.glob("pending-*.jsonl"))[-1:]:
+            with suppress(OSError, AttributeError):
+                fh = open(path, "r+", encoding="utf-8")
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fh.seek(0, os.SEEK_END)
+                fh.write("\n")          # its last line may be cut off
+                self._fh = fh
+
     def add(self, rows, renew):
         """Write down messages, each a (time, role, text), and whether a
         repeat among them moves to where it was said last."""

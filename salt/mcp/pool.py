@@ -14,14 +14,18 @@ its own saves keep what they added.
 """
 
 import sys
+import threading
 import time
 from pathlib import Path
 
 from salt.chat.ingest import PendingFile, failure_note, left_behind
+from salt.mcp.errors import alone
 
 # how many conversations stay open at once. Each one costs its trie and
 # its embeddings in memory, so this is a memory bound, not a policy
 DEFAULT_CAPACITY = 8
+# what a hook handed in is stored when no more came for so many seconds
+QUIET_S = 3.0
 
 
 class SessionError(Exception):
@@ -197,6 +201,36 @@ def repair_note(trie):
                "load_repairs.jsonl beside the conversation."))
 
 
+class Turn:
+    """Which messages of a chat are being answered, by the time they were
+    sent. More may be sent while one is, and a turn that is stopped ends
+    without an answer."""
+
+    def __init__(self):
+        self.open = []          # they have no answer yet
+        self.before = []        # nor have these, and newer ones came
+        self.last = []          # the one that was answered last
+        self.over = False       # an answer came since the newest one
+        self.unsaid = False     # the next answer is not kept
+        self.outdated = set()   # the lines salt_remember found to be so
+
+    def asked(self, at):
+        if self.over:
+            self.before, self.open, self.unsaid = self.open, [], False
+        # a client may never send the answers, so only so many wait for one
+        self.open, self.over = self.open[-7:] + [at], False
+        self.outdated = set()
+
+    def answered(self):
+        """Take note of an answer. Returns whether to keep it."""
+        keep, self.over = not self.unsaid, True
+        waiting = self.before or self.open
+        if waiting:
+            self.last = [waiting.pop(0)]
+            self.unsaid = self.unsaid and not self.before + self.open
+        return keep
+
+
 class SessionPool:
     """The open sessions, newest use first, bounded by `capacity`."""
 
@@ -211,6 +245,10 @@ class SessionPool:
         self.open = {}
         self.untold = {}    # by conversation, what a closed session kept
         self.evictions = 0
+        self.chat = None    # the one a hook sent a message of last
+        self.turns = {None: Turn()}     # by conversation
+        self.handed_in = set()
+        self._timer, self._timing = None, threading.Lock()
 
     # ── opening ──────────────────────────────────────────────────────
     def _build(self, conversation_id):
@@ -269,8 +307,68 @@ class SessionPool:
     def exists(self, conversation_id):
         """Whether this conversation is on disk, saved by anyone."""
         folder = self.cache_dir / validate_id(conversation_id)
-        return any((folder / name).is_file()
-                   for name in ("state.pkl", "config.json"))
+        return self.waits(conversation_id) or any(
+            (folder / name).is_file() for name in ("state.pkl", "config.json"))
+
+    def waits(self, conversation_id):
+        """Whether messages lie in its folder that are not stored yet."""
+        return any((self.cache_dir / conversation_id).glob("pending-*.jsonl"))
+
+    # ── messages a client's hook sends ───────────────────────────────
+    def hand_in(self, conversation_id, rows):
+        """Take messages, each a (time, role, text), without waiting for
+        anything: a hook holds up the chat until it is answered. They lie
+        in the conversation's folder until the chat is quiet for a moment
+        or a lookup asks for them. One without a text only says that the
+        chat went on."""
+        folder = self.cache_dir / validate_id(conversation_id)
+        turn = self.turns.setdefault(conversation_id, Turn())
+        if rows[-1][1] == "user":
+            turn.asked(rows[-1][0])
+            self.chat = conversation_id
+        elif not turn.answered():
+            return
+        rows = [row for row in rows if row[2].strip()]
+        if not rows:
+            return
+        folder.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        folder.mkdir(mode=0o700, exist_ok=True)
+        waiting = PendingFile(folder)
+        try:
+            waiting.go_on()
+            waiting.add(rows, True)
+        finally:
+            waiting.close()
+        self._later(conversation_id)
+
+    @property
+    def turn(self):
+        """The turn of the chat that a message came from last."""
+        return self.turns[self.chat]
+
+    def _later(self, conversation_id):
+        with self._timing:
+            self.handed_in.add(conversation_id)
+            self._no_timer()
+            self._timer = threading.Timer(QUIET_S, self.store_handed_in)
+            self._timer.daemon = True
+            self._timer.start()
+
+    def _no_timer(self):
+        if self._timer is not None:
+            self._timer.cancel()
+
+    def store_handed_in(self):
+        with self._timing:
+            names, self.handed_in = self.handed_in, set()
+        for name in names:
+            try:
+                with alone():
+                    if self.get(name).ingest.pending and self.waits(name):
+                        self._later(name)
+            except Exception as exc:
+                print(f"salt-mcp: what a hook sent for {name!r} is not "
+                      f"stored yet ({exc})", file=sys.stderr)
 
     # ── closing ──────────────────────────────────────────────────────
     def _evict_down(self):
@@ -294,6 +392,8 @@ class SessionPool:
     def close_all(self):
         """Every open session closed, each on its own account: one
         session's disk trouble must not cost the others their saves."""
+        with self._timing:
+            self._no_timer()
         first = None
         for cid in list(self.open):
             try:

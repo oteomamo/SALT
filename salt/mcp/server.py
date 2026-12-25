@@ -41,7 +41,7 @@ from contextvars import ContextVar
 from typing import Annotated, Any
 
 from salt.mcp.errors import (DEFAULT_MAX_CHARS, MISNAMED, ToolError, guarded,
-                             need_budget, need_text, refuse_write)
+                             need_budget, need_text, refuse_write, typed)
 
 SERVER_NAME = "salt"
 # the tool contract's own number, bumped only when a tool is renamed or
@@ -414,6 +414,30 @@ def add_turns(engine, pool, conversation_id, exchange, sync=False,
     to where it was said last, a longer list may be a history sent once
     more and leaves it in place.
     """
+    rows = checked_rows(pool, exchange, max_chars)
+    if not rows:
+        raise ToolError("invalid_argument",
+                        "session_add_turn needs a text or an exchange")
+
+    engine = engine.ready()
+    session = pool.get(known(pool, conversation_id))
+    # more than one exchange is a client that sends its history again
+    stored = session.submit(engine, rows, renew=len(rows) <= 2)
+    failures = session.drain() if sync else []
+    out = {"conversation_id": session.conversation_id,
+           "added": len(rows),
+           "n_turns": session.trie.n_turns,
+           "n_sentences": session.trie.n_sentences,
+           "new_sentences": sum(stored),
+           "pending": session.ingest.pending,
+           "failures": len(failures) + bool(sync and session.unsaved),
+           "sync": bool(sync)}
+    return answered(session, out)
+
+
+def checked_rows(pool, exchange, max_chars, hook=False):
+    """The messages of one call, each with a time of its own. A hook may
+    send one without a text."""
     if pool.read_only:
         refuse_write("session_add_turn", "add to a conversation's memory")
     rows = []
@@ -433,26 +457,30 @@ def add_turns(engine, pool, conversation_id, exchange, sync=False,
             raise ToolError("invalid_argument",
                             f"turn {i} has a text and a content, and they "
                             f"differ")
-        rows.append((time.time() + i / 1e6, role,
-                     need_text(f"turn {i}", text or content, max_chars)))
-    if not rows:
-        raise ToolError("invalid_argument",
-                        "session_add_turn needs a text or an exchange")
+        said = text or content or ""
+        if not hook or not isinstance(said, str) or said.strip():
+            need_text(f"turn {i}", said, max_chars)
+        rows.append((time.time() + i / 1e6, role, said))
+    return rows
 
-    engine = engine.ready()
-    session = pool.get(known(pool, conversation_id))
-    # more than one exchange is a client that sends its history again
-    stored = session.submit(engine, rows, renew=len(rows) <= 2)
-    failures = session.drain() if sync else []
-    out = {"conversation_id": session.conversation_id,
-           "added": len(rows),
-           "n_turns": session.trie.n_turns,
-           "n_sentences": session.trie.n_sentences,
-           "new_sentences": sum(stored),
-           "pending": session.ingest.pending,
-           "failures": len(failures) + bool(sync and session.unsaved),
-           "sync": bool(sync)}
-    return answered(session, out)
+
+# a notice such as <task-notification>, which a client puts among the
+# messages of the user when a program has ended
+_NOTICE_RE = re.compile(r"\s*<([a-z]+(?:-[a-z]+)+)\b[^>]*>.*</\1>\s*",
+                        re.DOTALL)
+
+
+def hand_in(pool, conversation_id, exchange, max_chars=DEFAULT_MAX_CHARS):
+    """The messages of a client's hook, which sends every one of a chat: the
+    first starts the conversation, and a turn that ended without a text is
+    no mistake. A notice begins a turn and is not kept. The reply does not
+    wait for them to be stored, and it is empty, because a client reads
+    anything else as an order."""
+    pool.hand_in(conversation_id, [
+        (at, role, "" if role == "user" and _NOTICE_RE.fullmatch(text)
+         else text)
+        for at, role, text in checked_rows(pool, exchange, max_chars, True)])
+    return {}
 
 
 def read_ceiling(memory_cap):
@@ -623,18 +651,18 @@ def ingest_document(engine, pool, conversation_id, path=None, text=None,
         "attachments": list(trie.attached_sources)})
 
 
-def stamped(server, expected):
+def stamped(server, expected, offered):
     """Fix this server's tool list, and refuse to start with a surface
     that has drifted from the one written down. A tool name is a
     contract with every client, so a rename is caught here, once, rather
     than in somebody else's editor."""
-    names = tuple(server._tool_manager._tools)
-    if names != tuple(expected):
+    names = list(server._tool_manager._tools)
+    if names != expected:
         raise RuntimeError(
-            f"the MCP tool surface has drifted: {list(names)} were "
-            f"registered where {list(expected)} were declared. A tool name "
+            f"the MCP tool surface has drifted: {names} were "
+            f"registered where {expected} were declared. A tool name "
             f"is forever, so change TOOL_NAMES only to ADD.")
-    server.tool_names = names
+    server.tool_names = tuple(offered)
     return server
 
 
@@ -658,6 +686,10 @@ def build_server(engine, pool=None, roster=None,
     from salt.mcp.agents import AgentRuntime, roster_payload, run_delegation
 
     class Server(MCPServer):
+        async def list_tools(self):
+            return [tool for tool in await super().list_tools()
+                    if tool.name in self.tool_names]
+
         async def call_tool(self, name, arguments, context=None):
             """An argument that is null counts as left out, one the tool
             does not have is named in the reply, and one that is missing or
@@ -756,7 +788,8 @@ def build_server(engine, pool=None, roster=None,
 
     @server.tool(name="salt_forget", title="Remove from memory",
                  description="Take one line out of memory. Only when the user "
-                             "asks for it or the line is wrong.",
+                             "asks for it. A line that is wrong is corrected "
+                             "by salt_remember, with replaces.",
                  annotations=hint(writes=True, removes=True),
                  structured_output=False)
     def salt_forget(
@@ -901,8 +934,15 @@ def build_server(engine, pool=None, roster=None,
                            "order they were said, each with its role and "
                            "its text.") = None,
             sync: says(bool, "Answer only when the messages are stored, and "
-                       "name one that could not be.") = False
-            ) -> dict[str, Any]:
+                       "name one that could not be.") = False,
+            hook: says(bool, "Set by a client's own hook that sends every "
+                       "message of a chat: the first one starts the "
+                       "conversation, and the answer is empty and comes at "
+                       "once.") = False) -> dict[str, Any]:
+        if hook:
+            return typed(lambda: hand_in(
+                pool, conversation_id, call_rows(text, role, exchange)
+                or [{"role": role}], max_chars))
         return guarded(lambda: add_turns(
             engine, pool, conversation_id, call_rows(text, role, exchange),
             sync=sync, max_chars=max_chars))
@@ -951,9 +991,12 @@ def build_server(engine, pool=None, roster=None,
     offered = [name for name in TOOL_NAMES
                if (tools == "all" or name in EVERYDAY)
                and (pool is not None or name in NO_MEMORY)]
-    for name in set(TOOL_NAMES).difference(offered):
+    # a client's hook can save every message, whatever its model is offered
+    here = [name for name in TOOL_NAMES if name in offered
+            or pool is not None and name == "session_add_turn"]
+    for name in set(TOOL_NAMES).difference(here):
         server.remove_tool(name)
-    return stamped(server, offered)
+    return stamped(server, here, offered)
 
 
 def load_roster(path):

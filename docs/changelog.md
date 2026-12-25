@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.102
+## 3.0.0 - 3.0.103
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -348,6 +348,11 @@ the details, and the 2.11 section below lists each step.
 - **3.0.102** `salt-mcp` stops working on a call when its client gives
   up on it. The next call waited behind it before, for a minute with a
   long file.
+- **3.0.103** Every message of a chat can be saved. A model saves what
+  looks important to it and misses a lot, so Claude Code and Codex can
+  now send each message to `salt-mcp` on their own, with two hooks that
+  the MCP page gives. `session_add_turn` has a new `hook` argument for
+  them.
 
 ## 2.11.0 - 2.11.123
 
