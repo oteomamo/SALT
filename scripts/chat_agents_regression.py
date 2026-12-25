@@ -32,8 +32,8 @@ on, so every check runs on CPU with no vLLM, no GPU and no chat model.
      starts the roster with the session, and a server that a killed
      session left up.
  15. Delegation context: the memory a worker is handed is the same
-     selection the chat model would get, and building it commits
-     nothing.
+     selection the chat model would get, a short conversation whole,
+     and building it commits nothing.
  16. Executing a delegation: what the worker answered, what it cost,
      and how each way of failing is named.
  17. The /offload command: who a task goes to, what is printed and
@@ -1439,8 +1439,14 @@ def check_delegation_context(tmp, tok, mdl):
         assert state.tail, "the fixture built no verbatim tail to exclude"
         assert state.tail_exclude, "the fixture session has tail exclusion off"
         before, tail_before = trie_snapshot(state.trie), list(state.tail)
+        share = D.DelegationRequest(task=req.task, budget_pct=state.budget)
         with redirect_stdout(io.StringIO()):
-            ctx = D.build_context(state, req)
+            ctx = D.build_context(state, share)
+            short = D.build_context(state, req)
+        assert sum(state.trie.n_words) < D.LEAST_WORDS and (
+            short.n_selected == state.trie.n_sentences), (
+            f"a helper was given {short.n_selected} sentences of a short "
+            f"conversation that has {state.trie.n_sentences}")
         assert ctx.text and ctx.n_selected, "the delegation context is empty"
         assert ctx.words_used == ctx.stats["words_used"], ctx.stats
         assert ctx.stats["excluded_sent"] == 0, (
@@ -1478,11 +1484,11 @@ def check_delegation_context(tmp, tok, mdl):
 
         with redirect_stdout(io.StringIO()):
             for _ in range(50):
-                D.build_context(state, req)
+                D.build_context(state, share)
         after = trie_snapshot(state.trie)
         for key in before:
             assert before[key] == after[key], (
-                f"51 delegations moved trie.{key}, so delegating is visible "
+                f"52 delegations moved trie.{key}, so delegating is visible "
                 f"in the session's own memory")
         assert state.tail == tail_before, "delegating moved the verbatim tail"
 
@@ -1510,8 +1516,8 @@ def check_delegation_context(tmp, tok, mdl):
         with redirect_stdout(io.StringIO()):
             cli.close_ingest(empty)
     print("15. delegation context: byte-identical to the same deferred "
-          "compress, tail-resident rows kept, and 51 of them moved nothing "
-          "in the session's memory")
+          "compress, tail-resident rows kept, a short conversation whole, "
+          "and 52 of them moved nothing in the session's memory")
 
 
 def delegation_roster(url, tmp, name="w", **kw):
@@ -7380,7 +7386,7 @@ def check_acceptance(tmp, tok, mdl):
 
 
 def check_hardening_fixes(tmp, tok, mdl):
-    """The audited seams, pinned: the parallel round's token allowance,
+    """Where parts meet: the parallel round's token allowance,
     a per-call timeout that cannot leak across queued calls, a cold
     worker's failure arithmetic, a previous run's live server protected
     from a spawn over its record, degenerate reasoning output, and a
@@ -10279,21 +10285,26 @@ def check_piece_switches(tmp, tok, mdl):
         with watched_compress(state.trie) as sent:
             with redirect_stdout(io.StringIO()):
                 D.build_context(state, D.DelegationRequest(task="the bank"))
-        for name, kwarg in kwargs.items():
-            assert sent[0][kwarg] == getattr(state, name), (
+        want = {kwarg: getattr(state, name) for name, kwarg in kwargs.items()}
+        assert want["memory_floor"] is None
+        want["memory_floor"] = D.LEAST_WORDS
+        for kwarg in want:
+            assert sent[0][kwarg] == want[kwarg], (
                 f"a piece selected {kwarg}={sent[0][kwarg]!r} under a "
-                f"session that runs {getattr(state, name)!r}")
+                f"session that runs {want[kwarg]!r}")
         assert (sent[0]["query_identifiers"], sent[0]["row_coverage"],
                 sent[0]["episode_gap"], sent[0]["assistant_weight"]) == \
             (True, True, 6.0, 0.5), sent[0]
         assert sent[0]["exclude_sent_idx"] is None, sent[0]
-        decided = {"row_coverage": False, "episode_gap": None}
+        decided = {"row_coverage": False, "episode_gap": None,
+                   "memory_floor": 900}
         with watched_compress(state.trie) as sent:
             with redirect_stdout(io.StringIO()):
                 D.build_context(state, D.DelegationRequest(
                     task="the bank", switches=decided))
         assert (sent[0]["row_coverage"], sent[0]["episode_gap"],
-                sent[0]["query_identifiers"]) == (False, None, True), sent[0]
+                sent[0]["query_identifiers"],
+                sent[0]["memory_floor"]) == (False, None, True, 900), sent[0]
     finally:
         with redirect_stdout(io.StringIO()):
             cli.close_ingest(state)

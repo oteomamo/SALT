@@ -34,6 +34,8 @@ FALLBACK_INSTRUCTIONS = (
     "the task, do not invent material, and return the answer itself with no "
     "preamble.")
 TASK_HEADER = "TASK: "
+# a share of a young conversation is less than one sentence of it
+LEAST_WORDS = 400
 # only used to size the FIRST cut when a context has to be trimmed; the
 # loop that follows measures, so a wrong guess costs a pass, not accuracy
 TOKENS_PER_WORD = 1.6
@@ -183,6 +185,11 @@ def build_context(state, req):
     def switch(name):
         return sw[name] if name in sw else getattr(state, name)
 
+    selection = selection_kwargs(switch)
+    if req.budget_pct is None:      # never above a hold that was asked for
+        selection["memory_floor"] = max(
+            selection["memory_floor"] or 0,
+            min(LEAST_WORDS, selection["memory_hold"] or LEAST_WORDS))
     comp = state.trie.compress(query=query, budget_pct=budget,
                                tokenizer=state.bge_tok,
                                model=state.bge_model,
@@ -190,8 +197,7 @@ def build_context(state, req):
                                max_words=min(caps) if caps else None,
                                defer_commit=True,
                                exclude_sent_idx=None,
-                               hold_ok=may_hold(query)[0],
-                               **selection_kwargs(switch))
+                               hold_ok=may_hold(query)[0], **selection)
     # the commit is deliberately dropped on the floor: dropping it is what
     # keeps a delegation invisible to the session's own memory
     selected = comp["selected_sent_idx"]

@@ -399,9 +399,11 @@ is a winter evening drawing for about 4 hours ...
 `/offload <task>` sends one task to a worker together with this
 conversation's memory, selected for that task the same way a chat turn
 selects it. The worker answers from what it was given and its reply is
-printed as it arrives. With one worker in the roster it needs no
-naming, and with several `/offload @NAME <task>` picks the one. Typing
-`@` and pressing TAB completes the worker names the roster holds.
+printed as it arrives. It does not see the recent messages, so it is
+given at least 400 words of the conversation, or all of a shorter one.
+With one worker in the roster it needs no naming, and with several
+`/offload @NAME <task>` picks the one. Typing `@` and pressing TAB
+completes the worker names the roster holds.
 
 `/offload! @NAME` puts the last task to a second worker, so two models
 answer the same question from the same memory without you typing it
