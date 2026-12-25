@@ -1,6 +1,6 @@
 # Attachable files
 
-Staging area for `saltChat` attachments. Drop `.pdf` (or `.txt`/`.md`/`.rst`)
+Staging area for `saltChat` attachments. Drop `.pdf` (or `.html`/`.txt`/`.md`)
 files here; inside a chat, `salt@` lists them and `salt@<name>` attaches one:
 
 ```text

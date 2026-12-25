@@ -13,13 +13,14 @@ import re
 # a page is told by how it opens, and nothing between angle brackets in it
 # is text. A piece of one is told by its closing tags, and only the names
 # HTML has are taken for tags there
-_PAGE_RE = re.compile(r"[\s\ufeff]*(?:<\?xml[^>]*>\s*|<!--.*?-->\s*)*"
+_PAGE_RE = re.compile(r"[\s\ufeff]*(?:<\?xml[^>]*>\s*"
+                      r"|<!--[^-]*(?:-(?!->)[^-]*)*-->\s*)*"
                       r"<(?:!doctype\s+html|html|head|body)\b",
-                      re.IGNORECASE | re.DOTALL)
+                      re.IGNORECASE)
 _OPENS_RE = re.compile(r"^[ \t\ufeff]*<(?:!doctype\s+html|html)\b",
                        re.IGNORECASE | re.MULTILINE)
-_HIDDEN_RE = re.compile(r"<(script|style|svg|template|noscript)\b.*?</\1\s*>"
-                        r"|<!--.*?-->", re.IGNORECASE | re.DOTALL)
+_HIDDEN_RE = re.compile(r"<(script|style|svg|template|noscript)\b|<!--",
+                        re.IGNORECASE)
 _INLINE = ("a|abbr|b|bdi|big|cite|code|del|dfn|em|font|i|img|ins|kbd|label|"
            "mark|q|s|samp|small|span|strike|strong|sub|sup|time|tt|u|var|wbr")
 _BLOCK = ("address|article|aside|blockquote|body|br|button|caption|center|"
@@ -27,13 +28,16 @@ _BLOCK = ("address|article|aside|blockquote|body|br|button|caption|center|"
           "header|hr|html|iframe|input|li|link|main|meta|nav|ol|option|p|"
           "picture|pre|section|select|source|summary|table|tbody|textarea|"
           "tfoot|thead|title|tr|ul|video")
-_CELL_RE = re.compile(r"</t[dh]\s*>\s*(?=<t[dh]\b)", re.IGNORECASE)
+_ROW_RE = re.compile(r"</?(?:tr|table)\b[^<>]*>", re.IGNORECASE)
+_CELL_RE = re.compile(r"<t[dh]\b[^<>]*>", re.IGNORECASE)
 _TAG_RE = re.compile(
     rf"</?(?:(?P<inline>{_INLINE}|t[dh])|{_BLOCK})(?:\s[^<>]*)?/?>",
     re.IGNORECASE)
 _ANY_TAG_RE = re.compile(
     rf"</?(?:(?P<inline>(?:{_INLINE}|t[dh])\b)|[a-z!?])[^<>]*>", re.IGNORECASE)
 _CLOSING_RE = re.compile(rf"</(?:{_INLINE}|{_BLOCK}|t[dh])\s*>", re.IGNORECASE)
+# no sign has a number this long, and unescape fails on a very long one
+_CODE_RE = re.compile(r"&#\d{8,};?")
 # this many closing tags make a text a piece of a page rather than a text
 # about tags
 PAGE_TAGS = 5
@@ -70,6 +74,33 @@ def _page_at(text):
             else None)
 
 
+def _shown(text):
+    """A page without its scripts, styles, drawings and comments. One that
+    is never closed stays, and is looked for once."""
+    out, at, endless = [], 0, set()
+    for m in _HIDDEN_RE.finditer(text):
+        name = (m[1] or "").lower()
+        if m.start() < at or name in endless:
+            continue
+        end = re.compile(rf"</{name}\s*>" if name else "-->",
+                         re.IGNORECASE).search(text, m.end())
+        if end is None:
+            endless.add(name)
+            continue
+        out += [text[at:m.start()], " "]
+        at = end.end()
+    return "".join(out) + text[at:]
+
+
+def _row(text):
+    """The cells of a row on one line, unless they hold whole paragraphs."""
+    cells = text.split("\x1f")
+    row = " | ".join(" ".join(cell.split()) for cell in cells)
+    if len(cells) < 3 or len(row) > 500:
+        row = " | ".join(map(str.strip, cells))
+    return row.removeprefix(" | ")
+
+
 def page_text(text):
     """A web page without its tags, and any other text as it is. A row of
     a table is one line."""
@@ -78,14 +109,14 @@ def page_text(text):
         return (text[:at[0]] + page_text(text[at[0]:at[1]]) + "\n"
                 + text[at[1]:])
     if at:
-        text, tags = _HIDDEN_RE.sub(" ", text), _ANY_TAG_RE
+        text, tags = _shown(text), _ANY_TAG_RE
     elif len(_CLOSING_RE.findall(text)) >= PAGE_TAGS:
         tags = _TAG_RE
     else:
         return text
-    return html.unescape(tags.sub(
-        lambda m: "" if m.group("inline") else "\n",
-        _CELL_RE.sub(" | ", text)))
+    text = _CELL_RE.sub("\x1f", _ROW_RE.sub("\x1e", _CODE_RE.sub("", text)))
+    text = tags.sub(lambda m: "" if m.group("inline") else "\n", text)
+    return "\n\n".join(map(_row, html.unescape(text).split("\x1e")))
 
 
 def _odd(words):

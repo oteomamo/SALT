@@ -64,10 +64,11 @@ Reports about these areas are especially valuable:
 - **`salt-mcp`.** The client of this server is often a model that acts on
   text from elsewhere. It can read every conversation in the sessions
   folder, add to it and hide lines of it. By default it can also have any
-  `.pdf`, `.txt`, `.md`, `.rst` or `.text` file read that your account can
-  read. `--doc-root` limits those to one folder and `--read-only` refuses
-  every change. A way around either flag is a vulnerability. The server
-  talks to the program that started it and opens no port.
+  `.pdf`, `.html`, `.htm`, `.txt`, `.md`, `.rst` or `.text` file read that
+  your account can read. `--doc-root` limits those to one folder and
+  `--read-only` refuses every change. A way around either flag is a
+  vulnerability. The server talks to the program that started it and opens
+  no port.
 - **Roster files.** An entry of a roster can name any command to start
   (`spawn.command`), and `/worker start` or `--workers-autostart` runs it.
   Read a roster somebody else wrote before you pass it to `--roster`, as

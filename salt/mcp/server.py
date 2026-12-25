@@ -608,6 +608,7 @@ def ingest_document(engine, pool, conversation_id, path=None, text=None,
     conversation at selection time.
     """
     from salt.chat.pdfio import is_protected_unit, split_document_sentences
+    from salt.mcp.text import page_text
     if pool.read_only:
         refuse_write("salt_ingest_document",
                      "put a document into a conversation's memory")
@@ -621,7 +622,8 @@ def ingest_document(engine, pool, conversation_id, path=None, text=None,
         body, target, n_pages, warnings = read_file(path, max_chars, doc_root)
         name = safe_source_name(source_name, safe_source_name(target.name))
     else:
-        body = need_text("salt_ingest_document's text", text, max_chars)
+        body = page_text(need_text("salt_ingest_document's text", text,
+                                   max_chars))
         name = safe_source_name(source_name)
     if not body or not body.strip():
         raise ToolError("invalid_argument",
@@ -814,9 +816,9 @@ def build_server(engine, pool=None, roster=None,
                              "fifth.") = None,
             query: says(str, "What you want to know. Left out, the result "
                         "covers the text as a whole.") = "",
-            path: says(str, "A .pdf, .txt, .md, .rst or .text file for the "
-                       "server to read: a full path, or one inside its "
-                       "--doc-root.") = ""
+            path: says(str, "A .pdf, .html, .txt, .md, .rst or .text file "
+                       "for the server to read: a full path, or one inside "
+                       "its --doc-root.") = ""
             ) -> dict[str, Any]:
         return guarded(compress_call, engine, text, path, budget_pct,
                        query or None, max_chars, doc_root, memory_cap)
@@ -970,9 +972,9 @@ def build_server(engine, pool=None, roster=None,
                  annotations=hint(writes=True), structured_output=True)
     def salt_ingest_document(
             conversation_id: conversation,
-            path: says(str, "A .pdf, .txt, .md, .rst or .text file for the "
-                       "server to read: a full path, or one inside its "
-                       "--doc-root. Give this or text, not both.") = "",
+            path: says(str, "A .pdf, .html, .txt, .md, .rst or .text file "
+                       "for the server to read: a full path, or one inside "
+                       "its --doc-root. Give this or text, not both.") = "",
             text: says(str, "The text of the document.") = "",
             source_name: says(str, "The name its excerpts are shown under. "
                               "Left out, it is the name of the file.") = ""

@@ -7,6 +7,6 @@ uses. Installed from the repository root with the optional extra:
 ``pip install -e ".[mcp]"``.
 
 Nothing is imported here. The server pulls in the SDK and the engine only
-when it runs, so an install without the extra still imports this package,
-and saltChat never loads a line of it.
+when it runs, so an install without the extra still imports this package.
+Of all this saltChat only uses text.py, to read a web page as a file.
 """

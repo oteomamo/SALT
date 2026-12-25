@@ -123,7 +123,7 @@ for that.
 | `--sessions-dir` | where conversations live (default: the folder saltChat uses) |
 | `--max-open-sessions` | how many conversations stay open at once (default: 8) |
 | `--max-ingest-chars` | longest text one call may carry (default: 400000) |
-| `--doc-root` | read documents by path only from under this folder (default: any PDF or text file the server can read) |
+| `--doc-root` | read documents by path only from under this folder (default: any PDF, web page or text file the server can read) |
 | `--memory-cap` | ceiling on what a memory read, a lookup or a question about a file returns, in tokens (default: `auto`, which is 4096) |
 | `--roster` | roster of helper models this server may delegate to |
 | `--read-only` | answer reads and refuse every write |
@@ -311,7 +311,7 @@ folder.
 
 | Argument | Meaning |
 |---|---|
-| `path` | the file for the server to read, a `.pdf`, `.txt`, `.md`, `.rst` or `.text` one |
+| `path` | the file for the server to read, a `.pdf`, `.html`, `.txt`, `.md`, `.rst` or `.text` one |
 | `query` | what you want to know, optional |
 | `text` | a text to make shorter, in place of `path` |
 | `budget_pct` | the share of the words to keep, optional |
@@ -466,7 +466,7 @@ leaves the file where it is, and its answers do not know what is in it.
 ## Documents in a conversation
 
 `salt_ingest_document` puts a file into a session's memory. Give it a
-`path` and it reads the file itself, PDF or plain text, or give it
+`path` and it reads the file itself, PDF, web page or text, or give it
 `text` you already have. Either way it is filed under a source name and
 becomes its own branch of the session, so a long document and the
 conversation around it never crowd each other out of the memory block.
@@ -481,8 +481,8 @@ the reply has a `warnings` list that says so.
 A document past `--max-ingest-chars` is refused. A plain text file that
 is far past it is refused by its size, before any of it is read.
 
-By default a `path` may name any `.pdf`, `.txt`, `.md`, `.rst` or `.text`
-file the server process can read. Other kinds of files are refused.
+By default a `path` may name any `.pdf`, `.html`, `.txt`, `.md`, `.rst`
+or `.text` file the server process can read. Other kinds are refused.
 `--doc-root DIR` narrows that to one folder, which is worth setting when
 the client driving the server is a model rather than a person. A path
 that is not a full one is looked up in that folder. A path outside it is

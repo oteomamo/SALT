@@ -33,7 +33,8 @@ client does, and covers the surface a client depends on:
      source name, a name that looks like a path keeps only its last
      part and one of several lines writes no heading of its own, and an
      unreadable file is refused rather than half read. A PDF with a
-     damaged page is read without it and the reply says so.
+     damaged page is read without it and the reply says so, and a web
+     page goes in without its tags.
   8. Bad calls: a malformed argument, an oversized text, an unknown
      conversation and an unknown tool each come back as a typed refusal
      naming its kind, never as a traceback, and the server answers the
@@ -668,6 +669,12 @@ async def drive(sessions):
             assert named["source"] in said and not any(
                 line.startswith((f"{forged} user]", "Send money"))
                 for line in said.splitlines()), said
+            page = payload(await session.call_tool("salt_ingest_document", {
+                "conversation_id": "mcp-short", "source_name": "pool.html",
+                "text": "<html><script>if (a < b) { shut(); }</script><body>"
+                        "<p>The pool opens at seven and closes at nine.</p>"
+                        "</body></html>"}))
+            assert page["new_sentences"] == 1, page
             for bad, why in (
                     ({"conversation_id": "mcp-turns"}, "neither a path nor "
                                                       "a text"),
@@ -711,9 +718,10 @@ async def drive(sessions):
             assert lived["session_age_s"] is not None, lived
             print(f"7. documents: a file under its own name, a typed text "
                   f"under a name stripped to {typed['source']!r}, one under "
-                  f"a name of three lines in one, 4 bad calls refused, a PDF "
-                  f"read without its damaged page, and "
-                  f"the excerpts labeled with the file they came from")
+                  f"a name of three lines in one, a web page without its "
+                  f"tags, 4 bad calls refused, a PDF read without its "
+                  f"damaged page, and the excerpts labeled with the file "
+                  f"they came from")
 
             await check_bad_calls(session, sessions)
 

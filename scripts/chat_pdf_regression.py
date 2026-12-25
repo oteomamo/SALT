@@ -30,6 +30,9 @@ following invariants hold:
             is not lost; a list stays below its introduction; wrapped
             prose and small Markdown tables are not cut up, a long one is
             by its rows; a number on its own and a picture still drop
+  pages     a web page, or a piece of one, is read without its tags,
+            scripts and comments: a row of a table is a line, a link
+            keeps its words, and a text file keeps every sign
   time      a line of any length and a file of any number of lines take
             time by their length: values with no space between them, long
             runs of dots, dashes, spaces or digits, a paragraph and a
@@ -62,6 +65,7 @@ from salt.chat.pdfio import (ExtractionError, _restore_math_glyphs,
                              clean_pdf_pages, is_protected_unit,
                              read_document, split_document_sentences)
 from salt.engine.sentence_filter import filter_texts
+from salt.mcp.text import page_text
 
 REPO = Path(__file__).resolve().parents[1]
 PDF = REPO / "salt" / "files" / "SALT.pdf"
@@ -374,6 +378,36 @@ def line_checks():
           stored("4471\n") == stored("[3]\n") == [])
 
 
+def page_checks():
+    page = ("<!DOCTYPE html>\n<html><head><title>Harbour pool</title><style>"
+            "p > b {color: red}</style><script>if (a < b) { shut(); }</script>"
+            "</head>\n<body><!-- old hours -->\n<table><tr><td>Adult</td>\n"
+            "<td>4 euro</td></tr>\n<tr><td><p>Child</p></td>\n"
+            "<td><p>2 euro</p></td></tr>\n<tr><td>Dog<td>free"
+            "</table>\n<p>The pool opens at <b>seven</b> &amp; closes at nine."
+            " The key is with Mr&nbsp;Abels, see <a href=\"https://pool.example"
+            "/keys?id=4471\">the list</a> of keys.</p></body></html>\n")
+
+    def read(name, text):
+        path = Path(tmp) / name
+        path.write_text(text, encoding="utf-8")
+        return stored(read_document(path)[0])
+
+    with tempfile.TemporaryDirectory() as tmp:
+        check("a web page is read without its tags and scripts",
+              read("pool.html", page) == [
+                  "Harbour pool", "Adult | 4 euro", "Child | 2 euro",
+                  "Dog | free",
+                  "The pool opens at seven & closes at nine.",
+                  "The key is with Mr\xa0Abels, see the list of keys."])
+        check("so is a piece of one", read("NOTE.HTM", "<p>Door code: <b>4471"
+                                           "</b></p>") == ["Door code: 4471"])
+        check("a text file keeps what stands in angle brackets",
+              read("page.txt", "Close it with </div> and never with </span> "
+                   "here.") == ["Close it with </div> and never with </span> "
+                                "here."])
+
+
 def late(*_):
     raise TimeoutError("this should have come to an end")
 
@@ -400,7 +434,14 @@ def time_checks():
              "---|\n" + "\n".join(row.format(i, i) for i in range(5000))),
             ("numbers between lines of text", stored,
              "\n".join(f"{i} 2 3 4 5 6 7\n{line.format(i)}"
-                       for i in range(9000)))):
+                       for i in range(9000))),
+            ("comments above a text", page_text, "<!-- a -->\n" * 60 + many),
+            ("comments that never end", page_text,
+             "<html>" + "<!-- a " * 60000),
+            ("scripts that never end", page_text,
+             "<html>" + "<script> " * 60000),
+            ("a sign with a long number", page_text,
+             "<html>&#" + "1" * 200000 + ";")):
         signal.alarm(20)
         try:
             in_time = reader(text) is not None
@@ -585,6 +626,7 @@ def real_pdf_checks():
 def main():
     synthetic_checks()
     line_checks()
+    page_checks()
     time_checks()
     damaged_checks()
     real_pdf_checks()

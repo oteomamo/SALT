@@ -84,7 +84,7 @@ conversation for both. The [MCP server](mcp.md) page has the setup.
 |---|---|
 | `/help` | list the commands |
 | `salt@` | list attachable files staged in `salt/files/` |
-| `salt@<file>` | attach a `.pdf`/`.txt`/`.md`/`.rst`: whole text, own trie branch |
+| `salt@<file>` | attach a `.pdf`/`.html`/`.txt`/`.md`: whole text, own trie branch |
 | `attach@<file>` | attach in full: uncompressed text rides in every prompt |
 | `/model` | list registered models, `/model <name>` switches (session kept) |
 | `/add <hf_id> [alias]` | download and register another model |
@@ -470,6 +470,9 @@ takes more than 30 seconds of work, is left out, and a note says how many
 pages are missing. A file that takes longer than 5 minutes in all goes in
 with the pages read by then. When there is no page to read, SALT says why
 and attaches nothing.
+
+A web page (`.html`) goes in without its tags, scripts and comments. A
+row of a table in it is one line, and a link keeps its words.
 
 Text and Markdown files go through the same steps, and their short lines
 are kept. The lines of a list with bullets, numbers or labels are

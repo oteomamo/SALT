@@ -58,7 +58,7 @@ from salt.chat.folder import (BGE_MODEL, SESSIONS_DIR, fresh_conversation_id,
                               parse_memory_cap, valid_session_id)
 from salt.chat.ingest import IngestWorker, failure_note, left_behind
 from salt.chat.kvtrace import KVTrace
-from salt.chat.pdfio import (PLAIN_SUFFIXES, ExtractionError,
+from salt.chat.pdfio import (FILE_SUFFIXES, ExtractionError,
                              is_protected_unit, read_document,
                              split_document_sentences)
 from salt.chat.registry import (RegistryError, list_models, register_model,
@@ -84,7 +84,6 @@ from salt.engine.trie_core import (embed_query, extract_proper_nouns_in_query,
                                    extract_query_keywords)
 
 FILES_DIR = Path(__file__).resolve().parents[1] / "files"
-FILE_SUFFIXES = {".pdf"} | PLAIN_SUFFIXES
 
 # seam: system-prompt wording is a later tuning knob
 SYSTEM_PROMPT = "You are a helpful assistant."
@@ -145,7 +144,7 @@ def load_instructions():
 
 HELP = """\
 salt@              list attachable files staged in salt/files/
-salt@<file>        attach via SALT (.pdf/.txt/.md/.rst): whole text ingested
+salt@<file>        attach via SALT (.pdf/.html/.txt/.md): whole text ingested
                    under its own trie branch; compressed into the prompt per turn
 attach@<file>      attach IN FULL: the whole text rides in every prompt,
                    uncompressed (the full-context counterpart of salt@)
@@ -170,7 +169,7 @@ attach@<file>      attach IN FULL: the whole text rides in every prompt,
                    model, with the turn kept as any other
 /agent <task>      answer this turn by planning it out first: the chat model
                    splits the task, workers take the pieces, it writes the reply
-/doc <path>        ingest a text or PDF file into the trie (role=doc)
+/doc <path>        ingest a PDF, web page or text file into the trie (role=doc)
 /budget <pct>      set memory token budget (0.3 or 30 for 30%)
 /scope             which attached files a turn searches: /scope auto lets
                    the rule choose, /scope off searches every file, and
@@ -2662,7 +2661,8 @@ def resolve_staged(name):
 def list_staged(state):
     files = staged_files()
     if not files:
-        print(f"No attachable files - drop .pdf/.txt/.md/.rst into {FILES_DIR}")
+        print(f"No attachable files - drop .pdf/.html/.txt/.md into "
+              f"{FILES_DIR}")
         return
     in_trie = set(state.trie.attached_sources)
     in_full = set(state.full_attachments)
@@ -4388,7 +4388,7 @@ def build_parser():
                         "best-sentence similarity to the question a file "
                         "may sit and stay in scope (default: %(default)s)")
     p.add_argument("--doc", action="append", default=[], metavar="PATH",
-                   help="text or PDF file to ingest into the trie at startup "
+                   help="PDF, web page or text file to ingest at startup "
                         "(repeatable)")
     p.add_argument("--tail", type=int, default=4,
                    help="exchanges kept verbatim after tail compaction (the "

@@ -51,7 +51,7 @@ Session:
 | Flag | Default | What it does |
 |---|---|---|
 | `--conversation-id ID` | fresh id | resume or name the session |
-| `--doc PATH` | none | ingest a text or PDF into the trie at startup, repeatable |
+| `--doc PATH` | none | ingest a PDF, web page or text file into the trie at startup, repeatable |
 | `--tail N` | `4` | exchanges kept verbatim after compaction |
 | `--max-new-tokens N` | the registry entry's, `512` | longest reply, in tokens. A reply that stops there says so |
 | `--turns FILE` | none | replay a JSON or JSONL file of user turns into one session |
@@ -195,7 +195,7 @@ the [MCP](mcp.md) page.
 | `--sessions-dir DIR` | the saltChat folder | where conversations live |
 | `--max-open-sessions N` | `8` | how many conversations stay open at once |
 | `--max-ingest-chars N` | `400000` | longest text one call may carry |
-| `--doc-root DIR` | any PDF or text file the server can read | read documents by path only from under this folder |
+| `--doc-root DIR` | any PDF, web page or text file the server can read | read documents by path only from under this folder |
 | `--memory-cap N\|auto\|off` | `auto` | ceiling on what a memory read, a lookup or a question about a file returns, in tokens: `auto` is 4096, `off` sizes the block of a read by the budget alone |
 | `--read-only` | off | answer reads and refuse every write, leaving every conversation exactly as it was found |
 | `--roster FILE` | none | roster of helper models this server may delegate to |

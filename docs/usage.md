@@ -44,7 +44,7 @@ output starts over and replaces it, so move the file first to keep it.
 
 ## Compress a single file
 
-`--doc` compresses one `.pdf`, `.txt`, or `.md` instead of a dataset. The file
+`--doc` compresses one PDF, web page or text file instead of a dataset. The file
 goes through the same PDF pipeline the chatbot uses (tables and pseudocode
 grouped under their captions, sentences re-joined across figure interruptions,
 headings, equations and short lines preserved), then through the same selector.

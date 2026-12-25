@@ -34,7 +34,7 @@ has no column meaning on its own; stray single numeric rows are still
 dropped.
 
 Plain-text files (.txt/.md and friends) skip extraction but share the
-reflow + sentence stage.
+reflow + sentence stage. A web page (.html) goes in without its tags.
 """
 
 import json
@@ -58,6 +58,8 @@ _MIN_TEXT_CHARS = 200
 PAGE_SECONDS, FILE_SECONDS = 30, 300
 
 PLAIN_SUFFIXES = {".txt", ".md", ".rst", ".text"}
+PAGE_SUFFIXES = {".html", ".htm"}
+FILE_SUFFIXES = {".pdf"} | PAGE_SUFFIXES | PLAIN_SUFFIXES
 
 
 class ExtractionError(Exception):
@@ -953,11 +955,16 @@ def read_document(path, say=print):
     suffix = p.suffix.lower()
     if suffix == ".pdf":
         return extract_pdf_text(p, say)
-    if suffix not in PLAIN_SUFFIXES:
+    if suffix not in FILE_SUFFIXES:
         raise ExtractionError(
             f"{p}: unsupported file type {suffix or '(no suffix)'!r} - attach "
-            f".pdf or plain text ({', '.join(sorted(PLAIN_SUFFIXES))}).")
+            f".pdf, .html or plain text "
+            f"({', '.join(sorted(PLAIN_SUFFIXES))}).")
     try:
-        return p.read_text(encoding="utf-8", errors="replace"), None
+        text = p.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
         raise ExtractionError(f"Could not read {p}: {exc}") from exc
+    if suffix in PAGE_SUFFIXES:
+        from salt.mcp.text import page_text
+        text = page_text(f"<html>{text}")   # also when it is a piece of one
+    return text, None
