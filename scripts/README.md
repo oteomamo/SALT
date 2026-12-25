@@ -17,6 +17,9 @@ plain install stays green.
 - `chat_theme_regression.py` covers the theme-coverage selection engine.
 - `salt_command_regression.py` covers the `salt` command and the files
   it writes.
+- `selection_regression.py` covers the text `salt --data` selects: seven
+  small records through each selector that takes them, every text
+  compared with a stored one.
 - `chat_dedup_regression.py` covers the near-duplicate memory gate
   (`--dedup-cos`).
 - `chat_pdf_regression.py` covers PDF and text ingestion.

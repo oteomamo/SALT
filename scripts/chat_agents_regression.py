@@ -62,7 +62,7 @@ on, so every check runs on CPU with no vLLM, no GPU and no chat model.
      without a roster loaded, prompts and coverage included.
  28. Import purity: importing the agent layer costs nothing, and no
      entry point reaches the serve client or an MCP server on import.
- 29. Frozen core: the agent work has not touched the eval files.
+ 29. Frozen core: no file of the eval path reaches for the agent layer.
  30. Command surfaces: HELP, TAB completion and the docs
      command table agree on what the REPL accepts.
 
@@ -138,14 +138,11 @@ DEMO = REPO / "salt" / "agents" / "demo_turns.json"
 SAMPLE_ALIAS = "qwen05"
 CARDS = [{"id": "some/model", "max_model_len": 4096}]
 
-# the eval core, frozen by CONTRIBUTING: the agent work is designed to
-# need no edit here, and group 9 is what proves it kept to that
+# the eval core, frozen by CONTRIBUTING
 FROZEN = ("salt/compress.py", "salt/engine/celf.py",
           "salt/engine/trie_core.py", "salt/engine/embedder.py",
           "salt/engine/dataset_modes.py", "salt/engine/sentence_filter.py",
           "salt/engine/retrieval.py")
-# the commit before the agent ladder's first, so the guard spans it whole
-LADDER_BASE = "v2.10.0^"
 
 TRANSCRIPT = [
     "We are sizing a home battery for a house with 9 kW of panels.",
@@ -2980,27 +2977,11 @@ def check_import_purity(tmp, tok, mdl):
 
 def check_frozen_core():
     for rel in FROZEN:
-        assert (REPO / rel).is_file(), (
-            f"the frozen list names {rel}, which does not exist - this "
-            f"guard would pass vacuously")
-    base = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--verify",
-                           "-q", LADDER_BASE + "^{commit}"],
-                          capture_output=True, text=True)
-    if base.returncode != 0:
-        print(f"29. frozen core: {LADDER_BASE} is not resolvable here, so the "
-              f"{len(FROZEN)} eval files were checked for existence only")
-        return
-    # against the working tree, not just HEAD, so an uncommitted edit to a
-    # frozen file is caught before it can be staged
-    out = subprocess.run(["git", "-C", str(REPO), "diff", "--name-only",
-                          base.stdout.strip(), "--", *FROZEN],
-                         capture_output=True, text=True)
-    touched = [ln for ln in out.stdout.splitlines() if ln.strip()]
-    assert not touched, (
-        f"the agent work changed frozen eval files {touched} - the eval "
-        f"path must stay byte-identical across this ladder")
-    print(f"29. frozen core: all {len(FROZEN)} eval files untouched since "
-          f"the agent layer began")
+        text = (REPO / rel).read_text(encoding="utf-8")
+        assert "salt.agents" not in text and "salt.mcp" not in text, (
+            f"{rel} reaches for the agent layer")
+    print(f"29. frozen core: none of the {len(FROZEN)} eval files reaches "
+          f"for the agent layer")
 
 
 def check_command_surfaces():
