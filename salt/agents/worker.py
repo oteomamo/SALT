@@ -230,7 +230,7 @@ def schema_smoke(handle, fixtures=SCHEMA_SMOKE):
     """
     import json as _json
 
-    from salt.agents.protocol import find_object, strip_think
+    from salt.agents.protocol import reply_object
     passes, notes = 0, []
     for ask, want in fixtures:
         messages = [{"role": "system", "content": SMOKE_SYSTEM},
@@ -241,7 +241,7 @@ def schema_smoke(handle, fixtures=SCHEMA_SMOKE):
         except (WorkerError, OSError) as exc:
             notes.append(f"{type(exc).__name__}: {exc}")
             continue
-        body = find_object(strip_think(text))
+        body = reply_object(text)
         try:
             got = _json.loads(body) if body else None
         except ValueError:

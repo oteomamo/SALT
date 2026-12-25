@@ -19,6 +19,7 @@ input, and the answer is worth caching beside the session rather than
 asking twice.
 """
 
+import functools
 import re
 
 # the word each answer goes by. `unset` is deliberately not called
@@ -66,7 +67,40 @@ def template_opens(tokenizer, template_kwargs=None):
 
 def reopened(text):
     """A reply from a template that opened the block, with the tag back."""
-    return text if _OPEN.match(text.lstrip()) else "<think>" + text
+    return text if _OPEN.match(text.lstrip()) else "<think>\n" + text
+
+
+def _reopened(pieces):
+    """The same for a reply that is still coming."""
+    held = ""
+    for piece in pieces:
+        if held is not None:
+            held += piece
+            if "<think>".startswith(held.strip()):
+                continue  # nothing yet, or a tag the model wrote itself
+            piece, held = reopened(held), None
+        yield piece
+    if (held or "").strip():
+        yield reopened(held)
+
+
+def tagged(stream_chat):
+    """A runner's ``stream_chat`` with the reasoning of every model
+    between think tags. A template that writes the opening one leaves
+    the model to send only the closing one, and a reply that ended
+    before it got there would read as an answer."""
+    @functools.wraps(stream_chat)
+    def stream(self, messages, **overrides):
+        from salt.chat.runner import TEMPLATE_KEY
+        gen = dict(self.cfg.get("gen") or {}, **overrides)
+        pieces = stream_chat(self, messages, **overrides)
+        try:
+            yield from (_reopened(pieces) if template_opens(
+                self.tokenizer, gen.get(TEMPLATE_KEY)) else pieces)
+        finally:
+            pieces.close()
+
+    return stream
 
 
 def template_thinking(tokenizer, key=KEY):
@@ -192,8 +226,8 @@ class ThinkGuard:
         self._chars += len(piece)
         if self._chars / CHARS_PER_TOKEN < self.limit:
             return False
-        from salt.agents.protocol import strip_think
-        self.tripped = not strip_think("".join(self._pieces))
+        from salt.agents.protocol import object_text
+        self.tripped = not object_text("".join(self._pieces))
         # asked and answered: either it stops here, or it has said
         # something and is not the shape this guards against
         self.settled = True

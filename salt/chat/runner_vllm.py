@@ -24,6 +24,7 @@ import psutil
 import torch
 from transformers import AutoConfig
 
+from salt.agents.thinking import tagged
 from salt.chat.runner import (_model_input_limit, input_budget_for,
                               NEXT_SPEAKER, render_prompt, TEMPLATE_KEY)
 from salt.chat.serve import memory_hint
@@ -153,6 +154,7 @@ class VLLMChatRunner:
         return input_budget_for(self.max_input_len, self.cfg.get("gen"),
                                 max_new_tokens)
 
+    @tagged
     def stream_chat(self, messages, **overrides):
         from vllm import SamplingParams
         from vllm.inputs import TokensPrompt

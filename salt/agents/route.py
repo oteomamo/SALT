@@ -406,8 +406,8 @@ def read_decision(text):
     refusal a written rule meets, so nothing reaches the guard by having
     been generated rather than typed.
     """
-    from salt.agents.protocol import find_object, strip_think
-    body = find_object(strip_think(text or ""))
+    from salt.agents.protocol import reply_object
+    body = reply_object(text)
     if body is None:
         raise RouteError("the reply carries no JSON object")
     try:

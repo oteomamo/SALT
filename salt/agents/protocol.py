@@ -29,6 +29,8 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from salt.agents.thinking import opens_thinking
+
 SCHEMA = "salt-agent-directive/1"
 ACTIONS = ("answer", "delegate")
 # a plan wider than this is a model that has misunderstood the job, not
@@ -267,6 +269,23 @@ def find_object(text):
     return None
 
 
+def object_text(text):
+    """Where the JSON object of a reply is looked for: in what was said
+    and never in what was thought, with one exception. A server that
+    holds a model to a schema writes the object right where the template
+    had opened the thought, so a thought that starts as an object and
+    never ends is that object."""
+    said, thought = split_think(text)
+    if not said and thought.startswith("{") and opens_thinking(text):
+        return thought
+    return said
+
+
+def reply_object(text):
+    """The JSON object a model replied with, as a string, or None."""
+    return find_object(object_text(text))
+
+
 def _refuse_constant(word):
     raise ProtocolError("bad_number",
                         f"{word} is not a value a directive may carry")
@@ -358,7 +377,7 @@ def parse_directive(text):
     The think strip runs first, so a model that reasons in the open is
     read by what it decided rather than by what it considered.
     """
-    body = find_object(strip_think(text or ""))
+    body = reply_object(text)
     if body is None:
         raise ProtocolError("no_json", "the reply carries no JSON object")
     try:
@@ -534,7 +553,7 @@ def ask_directive(send, messages, guided=False):
                 break
             # its start is enough to correct, and leaves the first ask
             # its room
-            said = strip_think(raw)[:600] or "..."
+            said = object_text(raw)[:600] or "..."
             messages = list(messages) + [
                 {"role": "assistant", "content": said},
                 {"role": "user", "content": repair_prompt(exc)}]

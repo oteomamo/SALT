@@ -581,7 +581,7 @@ def check_template_thinking(tmp, tok, mdl, device):
     from salt.agents import thinking
     from salt.chat import cli
     from salt.chat.runner import render_prompt
-    assert thinking.reopened("a</think>b") == "<think>a</think>b"
+    assert thinking.reopened("a</think>b") == "<think>\na</think>b"
     assert thinking.reopened(" <think>a</think>b") == " <think>a</think>b"
     root = tmp / "opened"
     root.mkdir()

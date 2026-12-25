@@ -10866,6 +10866,133 @@ def check_unreadable_plan(tmp, tok, mdl):
           f"memory, and an answer in plain words is kept as before")
 
 
+def check_cut_off_thought(tmp, tok, mdl):
+    """A reply that ends inside the thought its template opened answers
+    nothing, whether a helper, the planner or the write-up gave it."""
+    from salt.agents import protocol as P
+    from salt.agents import thinking as TH
+    from salt.chat.runner_serve import VLLMServeChatRunner
+    from salt.chat.runner_vllm import VLLMChatRunner
+
+    for runner in (runner_mod.ChatRunner, VLLMChatRunner,
+                   VLLMServeChatRunner):
+        assert hasattr(runner.stream_chat, "__wrapped__"), (
+            f"{runner.__name__} hands on replies without their opening tag")
+
+    class Told:
+        """A runner that says the pieces it is given."""
+
+        cfg, closed = {"gen": {}}, 0
+        tokenizer = templated(TOGGLE_TEMPLATE)
+
+        @TH.tagged
+        def stream_chat(self, messages, **overrides):
+            try:
+                yield from messages
+            finally:
+                self.closed += 1
+
+    told = Told()
+    for pieces, want in ((["", "Okay", " so", "</think>", "yes"],
+                          "<think>\nOkay so</think>yes"),
+                         (["<", "think>", "x</think>y"], "<think>x</think>y"),
+                         (["\n", "<think>x"], "\n<think>x"),
+                         (["<b>x"], "<think>\n<b>x"),
+                         (["<thi"], "<think>\n<thi"),
+                         (["", ""], ""), ([], "")):
+        assert "".join(told.stream_chat(pieces)) == want, pieces
+        assert list(told.stream_chat(
+            pieces, **TH.gen_kwargs(False))) == pieces, pieces
+    told.closed, stream = 0, told.stream_chat(["a", "b"])
+    next(stream)
+    stream.close()
+    assert told.closed == 1, "walking away left the model generating"
+
+    # a server that holds a model to a schema writes the object where the
+    # template had opened the thought
+    ask = "what size battery does that argue for"
+    plan = json.dumps({"version": P.SCHEMA, "action": "delegate",
+                       "subtasks": [{"id": "1", "task": "size the bank",
+                                     "target": "w"}]})
+    for text, want in ((plan, plan), (f"<think>\n{plan}", plan),
+                       (f"<think>\n{{}}</think>{plan}", plan),
+                       (f"<think>\n{plan}</think>", None),
+                       (f"<think>\nmaybe {plan}", None)):
+        assert P.reply_object(text) == want, text
+    assert not TH.ThinkGuard(100).add("<think>\n" + plan * 9), (
+        "a long plan was given up on as reasoning")
+    assert TH.ThinkGuard(100).add("<think>\n" + "maybe " * 99)
+
+    muse = "Okay, so they want the evening draw. Let me size the bank from"
+    direct = "A bank of 9 kWh covers the evening."
+    with Stub(cards=CARDS) as w, Stub(cards=CARDS, guided=HONOR) as boss:
+        entries = (delegation_roster(w.url, tmp).entries[0],
+                   boss_roster(boss.url, tmp).entries[1])
+        state = canned_state(tmp, "cut_off", tok, mdl, [],
+                             R.Roster(path="<test>", entries=entries),
+                             flags=("--offload-ingest",))
+
+        def turn(line, piece, *planner):
+            """What one line shows, and that none of a thought is kept."""
+            w.httpd.pieces = [piece]
+            boss.httpd.canned = CannedReplies(planner)
+            state.runner.canned = CannedReplies([direct])
+            out = agent_line(state, line)
+            state.ingest.drain()
+            for thought in (muse, plan):
+                assert not any(thought[:30] in m["content"]
+                               for m in state.tail), (line, state.tail)
+            assert not any("size the bank" in t and t != ask
+                           for t in state.trie.texts), (line, out)
+            return out
+
+        try:
+            for name in ("w", "boss"):
+                templated(ALWAYS_TEMPLATE,
+                          state.worker(name).opened().tokenizer)
+            w.httpd.pieces = ['{"n": 3}']
+            assert W.schema_smoke(state.worker("w"),
+                                  (("the object", {"n": 3}),))[0] == 1
+
+            out = turn("/offload size it", muse)
+            assert f"<think>\n{muse}" in out and "[w] error" in out, out
+            assert "all reasoning, with no answer" in out, out
+
+            out = turn(f"/agent {ask}", muse, plan)
+            assert "1. w: failed: the reply was all reasoning" in out, out
+            assert state.tail[-1]["content"] == direct, (out, state.tail)
+
+            out = turn(f"/agent {ask}", muse, muse, muse + " here")
+            assert "no plan could be read" in out, out
+            assert state.tail[-1]["content"] == direct, (out, state.tail)
+
+            # a write-up that ran out keeps nothing and says what raises
+            # its limit, for the roster's model and for the session's own
+            tail = list(state.tail)
+            out = turn(f"/agent {ask}", "maybe</think>9 kWh.", plan, muse)
+            hint = cli.THINK_HINT.format(knob=cli.limit_knob("boss"),
+                                         toggle="")
+            assert "1. w: answered, 2 words" in out, out
+            assert out.count(hint) == 1 and state.tail == tail, out
+
+            state.roster = R.Roster(path="<test>", entries=entries[:1])
+            state.runner = VLLMServeChatRunner(
+                dict(entries[1].model, gen={}), server_url=boss.url)
+            templated(ALWAYS_TEMPLATE, state.runner.tokenizer)
+            boss.httpd.canned = CannedReplies([plan, muse])
+            out = agent_line(state, f"/agent {ask}")
+            hint = cli.THINK_HINT.format(knob=cli.limit_knob(), toggle="")
+            assert out.count(hint) == 1 and state.tail == tail, out
+        finally:
+            with redirect_stdout(io.StringIO()):
+                cli.close_ingest(state)
+    print("99. a thought cut short: the opening tag a template wrote comes "
+          "back in front of the reply once, a helper that only reasoned "
+          "failed, a plan or a write-up that is only reasoning is not "
+          "remembered, and an object written in place of a thought is "
+          "still read")
+
+
 def check_lone_piece(tmp, tok, mdl):
     """The time limit ends a piece that runs by itself too, whatever it
     is doing and whoever it runs on."""
@@ -11080,6 +11207,7 @@ def main():
         check_round_context(tmp, tok, mdl)
         check_silent_helper(tmp, tok, mdl)
         check_unreadable_plan(tmp, tok, mdl)
+        check_cut_off_thought(tmp, tok, mdl)
         check_lone_piece(tmp, tok, mdl)
         check_add_config(tmp)
         print("PASS")

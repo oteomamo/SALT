@@ -1956,6 +1956,11 @@ def run_agent_turn(state, task, quiet=False, decision=None):
                       reply_tokenizer=getattr(endpoint, "tokenizer", None),
                       reply_label=AGENT_LABEL)
     file_trace(state, round_.record, routed, round_.planning)
+    if (reply == "" and state.last_end != "interrupted"
+            and thinking.opens_thinking(state.last_reply_raw)):
+        writer = round_.writer
+        print(THINK_HINT.format(toggle="", knob=limit_knob(
+            None if writer is None or writer.main else writer.label)))
     if quiet:
         agent_notice(state, round_)
     return reply

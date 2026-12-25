@@ -1365,7 +1365,7 @@ def verify(state, draft, results, memory_block="", recent=(), attached=""):
                                    read_timeout_s=VERIFY_TIMEOUT_S, **over))
     except Exception as exc:
         return skipped(f"{type(exc).__name__}: {exc}")
-    body = protocol.find_object(protocol.strip_think(text))
+    body = protocol.reply_object(text)
     try:
         got = json.loads(body) if body else None
     except ValueError:

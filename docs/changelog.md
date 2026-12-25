@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.156
+## 3.0.0 - 3.0.157
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -509,6 +509,11 @@ the details, and the 2.11 section below lists each step.
   was shown and remembered as the reply.
 - **3.0.156** An answer that mentions a `<think>` tag, in a sentence or
   in a code block, is now remembered whole.
+- **3.0.157** A reply that runs out of room inside its reasoning is no
+  longer taken for an answer when the model's chat template opens the
+  `<think>` block. A helper's is reported as failed, and a planned turn
+  that ends that way is not remembered and says which setting gives it
+  more room.
 
 ## 2.11.0 - 2.11.123
 

@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from salt.agents.policy import selection_kwargs
+from salt.agents.protocol import reply_text
 from salt.agents.thinking import ThinkGuard, gen_kwargs, settle
 from salt.agents.worker import (DEAD, WorkerError, is_connection_error,
                                 is_read_timeout)
@@ -443,6 +444,9 @@ def delegate(state, req, context=None, seq=None, off_thread=False,
     if cut:
         status, error = stop.status, stop.why
     text = "".join(pieces)
+    if status == "ok" and text.strip() and not reply_text(text):
+        status = "error"
+        error = "the reply was all reasoning, with no answer in it"
     return DelegationResult(id=seq, target=handle.name,
                             task=req.task, status=status, text=text,
                             error=error,

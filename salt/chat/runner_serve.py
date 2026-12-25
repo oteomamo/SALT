@@ -15,6 +15,7 @@ import re
 import requests
 from transformers import AutoConfig
 
+from salt.agents.thinking import tagged
 from salt.chat.runner import (_model_input_limit, input_budget_for,
                               NEXT_SPEAKER, render_prompt, TEMPLATE_KEY)
 from salt.chat.serve import model_cards, server_root, server_session
@@ -115,6 +116,7 @@ class VLLMServeChatRunner:
             raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:300]}")
         return resp.json()
 
+    @tagged
     def stream_chat(self, messages, **overrides):
         gen_cfg = dict(self.cfg.get("gen") or {})
         gen_cfg.update(overrides)

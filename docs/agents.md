@@ -759,9 +759,12 @@ considered and dropped. An answer that only mentions a `<think>` tag, in
 a sentence or in a code block, is kept whole.
 
 Some of these models carry the opening `<think>` tag in their chat
-template rather than writing it, so the reply holds only the closing
-one. That counts as a thought that began at the start, which is worth
-knowing if you are reading raw output and wondering where the tag went.
+template rather than writing it. It is put back in front of the reply,
+so you can see where the thought begins.
+
+A reply that ends inside its reasoning has answered nothing. A helper's
+is reported as failed, and one that would have been a turn's answer is
+not kept, with a note that names the setting for longer replies.
 
 ### The trace file
 

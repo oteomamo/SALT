@@ -22,6 +22,7 @@ import transformers
 from transformers import (AutoModelForCausalLM, StoppingCriteria,
                           StoppingCriteriaList, TextIteratorStreamer)
 
+from salt.agents.thinking import tagged
 from salt.chat.tokload import load_tokenizer
 
 DTYPES = {"bfloat16": torch.bfloat16, "float16": torch.float16,
@@ -275,6 +276,7 @@ class ChatRunner:
         return input_budget_for(self.max_input_len, self.cfg.get("gen"),
                                 max_new_tokens)
 
+    @tagged
     def stream_chat(self, messages, **overrides):
         """Yield decoded text pieces for a chat turn as they are generated."""
         gen_cfg = dict(self.cfg.get("gen") or {})
