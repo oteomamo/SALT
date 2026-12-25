@@ -17,8 +17,9 @@ Covers the seam from both sides:
   6. Ledger contract: events stay format v1, engine fields are additive,
      and a session recorded without them resumes and appends cleanly.
 
-Skips with exit 0 when vLLM, a GPU, or the qwen05 registry entry is
-missing, so default HF-only environments stay green.
+Runs with the smallest registered chat model that has weights. Exits with
+code 77 and one line when it cannot: without vLLM, a free GPU or such a
+model.
 """
 
 import argparse
@@ -27,12 +28,7 @@ import shutil
 import subprocess
 import sys
 
-MODEL_ALIAS = "qwen05"
-
-
-def skip(reason):
-    print(f"SKIP: {reason}")
-    sys.exit(0)
+from _gpu_model import pick_model
 
 
 def gpu_used_mib(index):
@@ -42,12 +38,13 @@ def gpu_used_mib(index):
     return int(out.strip())
 
 
-def run_repl(lines, conversation_id, gpu, backend="vllm"):
+def run_repl(lines, conversation_id, gpu, picked, backend="vllm"):
+    cfg, cap, share = picked
     script = "".join(l + "\n" for l in lines) + "/exit\n"
     proc = subprocess.run(
-        [sys.executable, "-m", "salt.chat.cli", "--model", MODEL_ALIAS,
-         "--backend", backend, "--gpu", str(gpu),
-         "--conversation-id", conversation_id],
+        [sys.executable, "-m", "salt.chat.cli", "--model", cfg["alias"],
+         "--backend", backend, "--gpu", str(gpu), "--max-model-len", str(cap),
+         "--gpu-mem-util", str(share), "--conversation-id", conversation_id],
         input=script, capture_output=True, text=True, timeout=600)
     assert proc.returncode == 0, proc.stderr[-2000:]
     return proc.stdout
@@ -73,20 +70,7 @@ def main():
     assert probe.returncode == 0, "importing salt.chat.cli imported vllm"
     print("1. off-path: CLI import does not import vllm")
 
-    try:
-        import vllm  # noqa: F401
-    except ImportError:
-        skip('vllm not installed (pip install -e ".[vllm]")')
-    import torch
-    if not torch.cuda.is_available():
-        skip("no CUDA device")
-    from salt.chat.registry import RegistryError, resolve_model
-    try:
-        cfg = resolve_model(MODEL_ALIAS)
-    except RegistryError:
-        skip(f"model {MODEL_ALIAS!r} not registered")
-    if not cfg["downloaded"]:
-        skip(f"model {MODEL_ALIAS!r} has no weights")
+    picked = cfg, cap, share = pick_model(args.gpu)
 
     from salt.chat.cli import SESSIONS_DIR
     from salt.chat.runner import make_runner, render_prompt
@@ -98,8 +82,6 @@ def main():
          {"role": "user", "content": "Name two rivers."},
          {"role": "assistant", "content": "The Nile and the Amazon."},
          {"role": "user", "content": "[SALT memory]\nfacts here.\n\nLonger?"}],
-        # over-window turn: exercises the shared keep-the-tail truncation
-        [{"role": "user", "content": "pad " * 40000 + "Say OK."}],
     ]
 
     def drive(runner):
@@ -113,11 +95,16 @@ def main():
 
     device = f"cuda:{args.gpu}"
     hf = make_runner(cfg, device=device, backend="hf")
+    hf.max_input_len = cap or hf.max_input_len
+    # over-window turn: exercises the shared keep-the-tail truncation
+    turns.append([{"role": "user", "content": "pad " * hf.max_input_len
+                   + "Say OK."}])
     hf_counts, hf_prompts = drive(hf)
     hf.unload()
 
     base_mib = gpu_used_mib(args.gpu)
-    vl = make_runner(cfg, device=device, backend="vllm")
+    vl = make_runner(cfg, device=device, backend="vllm", max_model_len=cap,
+                     gpu_memory_utilization=share)
     vl_counts, vl_prompts = drive(vl)
     assert vl_prompts == hf_prompts, "rendered prompt text diverged"
     assert vl_counts == hf_counts, \
@@ -150,7 +137,7 @@ def main():
     shutil.rmtree(session, ignore_errors=True)
     try:
         run_repl(["tell me about the sun", "what about the moon",
-                  "and mars"], cid, args.gpu)
+                  "and mars"], cid, args.gpu, picked)
         ev = load_events(session)
         assert all(e["v"] == 1 for e in ev)
         assert all("apc_cached_tokens" in e and "apc_prompt_tokens" in e
@@ -173,8 +160,8 @@ def main():
     shutil.rmtree(session, ignore_errors=True)
     try:
         run_repl(["hello there, remember the number 41"], cid, args.gpu,
-                 backend="hf")
-        run_repl(["what number did I mention?"], cid, args.gpu)
+                 picked, backend="hf")
+        run_repl(["what number did I mention?"], cid, args.gpu, picked)
         ev = load_events(session)
         assert [e["turn"] for e in ev] == [0, 1]
         assert "apc_cached_tokens" not in ev[0]

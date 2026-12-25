@@ -48,9 +48,9 @@ the serve seam end to end:
  13. The server outlives its clients: after every client exited,
      /v1/models still answers.
 
-Skips with exit 0 when vLLM, a GPU, the qwen05 registry entry, or the
-scratch port is unavailable, so default HF-only environments stay green
-(checks 2 and 3 are pure and run regardless).
+Runs with the smallest registered chat model that has weights. Exits with
+code 77 and one line when it cannot: without vLLM, a free GPU, such a
+model or the scratch port (checks 1 to 3 are pure and run regardless).
 Assert-based: refuses to run under python -O.
 """
 
@@ -71,7 +71,7 @@ from pathlib import Path
 
 import requests
 
-MODEL_ALIAS = "qwen05"
+from _gpu_model import pick_model, skip
 
 
 class _StubHandler(BaseHTTPRequestHandler):
@@ -84,7 +84,7 @@ class _StubHandler(BaseHTTPRequestHandler):
         self.wfile.flush()
 
     def do_GET(self):
-        body = json.dumps({"data": [{"id": MODEL_ALIAS,
+        body = json.dumps({"data": [{"id": self.server.model,
                                      "max_model_len": 4096}]}).encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
@@ -120,15 +120,10 @@ if not __debug__:
     sys.exit("chat_serve_regression is assert-based; run without -O")
 
 
-def skip(reason):
-    print(f"SKIP: {reason}")
-    sys.exit(0)
-
-
-def run_repl(lines, conversation_id, gpu, server_url):
+def run_repl(lines, model, conversation_id, gpu, server_url):
     script = "".join(l + "\n" for l in lines) + "/exit\n"
     proc = subprocess.run(
-        [sys.executable, "-m", "salt.chat.cli", "--model", MODEL_ALIAS,
+        [sys.executable, "-m", "salt.chat.cli", "--model", model,
          "--backend", "vllm-serve", "--server-url", server_url,
          "--gpu", str(gpu), "--conversation-id", conversation_id],
         input=script, capture_output=True, text=True, timeout=600)
@@ -331,20 +326,8 @@ def main():
           "needs correcting, --vllm-bin's bin directory and its resolved "
           "target's lead PATH, PATH untouched without it")
 
-    try:
-        import vllm  # noqa: F401
-    except ImportError:
-        skip('vllm not installed (pip install -e ".[vllm]")')
-    import torch
-    if not torch.cuda.is_available():
-        skip("no CUDA device")
-    from salt.chat.registry import RegistryError, resolve_model
-    try:
-        cfg = resolve_model(MODEL_ALIAS)
-    except RegistryError:
-        skip(f"model {MODEL_ALIAS!r} not registered")
-    if not cfg["downloaded"]:
-        skip(f"model {MODEL_ALIAS!r} has no weights")
+    cfg, cap, share = pick_model(args.gpu)
+    model = cfg["alias"]
     try:
         with socket.socket() as s:
             # REUSEADDR matches the server's own bind, so a just-finished
@@ -355,21 +338,21 @@ def main():
         try:
             resp = requests.get(f"{url}/v1/models", timeout=3)
             stale = (resp.status_code == 200
-                     and resp.json()["data"][0]["id"] == MODEL_ALIAS)
+                     and resp.json()["data"][0]["id"] == model)
         except Exception:
             stale = False
         if stale:
-            sys.exit(f"port {args.port} is held by a stale {MODEL_ALIAS} "
+            sys.exit(f"port {args.port} is held by a stale {model} "
                      f"server from an earlier run - kill it and rerun")
         skip(f"port {args.port} is busy")
 
     r = serve_cmd("no-such-model")
     assert r.returncode != 0 and "No registered model" in r.stderr, r.stderr
-    r = serve_cmd(MODEL_ALIAS, "--vllm-bin", "/no/such/vllm")
+    r = serve_cmd(model, "--vllm-bin", "/no/such/vllm")
     assert r.returncode != 0 and "not an executable" in r.stderr, r.stderr
-    r = serve_cmd(MODEL_ALIAS, "--port", "99999")
+    r = serve_cmd(model, "--port", "99999")
     assert r.returncode != 0 and "--port" in r.stderr, r.stderr
-    r = serve_cmd(MODEL_ALIAS, "--gpu", "0,x")
+    r = serve_cmd(model, "--gpu", "0,x")
     assert r.returncode != 0 and "--gpu takes GPU indices" in r.stderr, r.stderr
     print("4. launcher refusals: unknown model, bad --vllm-bin, bad port, "
           "bad --gpu")
@@ -379,6 +362,7 @@ def main():
 
     stub = ThreadingHTTPServer(("127.0.0.1", 0), _StubHandler)
     stub.mode, stub.last_prompt = "unicode-then-error", None
+    stub.model = model
     stub.aborted = threading.Event()
     threading.Thread(target=stub.serve_forever, daemon=True).start()
     stub_url = f"http://127.0.0.1:{stub.server_address[1]}"
@@ -417,9 +401,9 @@ def main():
     log = tempfile.NamedTemporaryFile(prefix="saltserve-reg-", suffix=".log",
                                       delete=False)
     server = subprocess.Popen(
-        [sys.executable, "-m", "salt.chat.serve", MODEL_ALIAS,
+        [sys.executable, "-m", "salt.chat.serve", model,
          "--gpu", str(args.gpu), "--port", str(args.port),
-         "--gpu-mem-util", "0.45"],
+         "--gpu-mem-util", str(share), "--max-model-len", str(cap)],
         stdout=log, stderr=log)
     try:
         deadline = time.time() + 240
@@ -439,7 +423,7 @@ def main():
             time.sleep(3)
         assert card, ("server never became ready; log tail:\n"
                       + Path(log.name).read_text()[-2000:])
-        assert card["id"] == MODEL_ALIAS and card.get("max_model_len")
+        assert card["id"] == model and card.get("max_model_len")
         print(f"6. saltServe serves {card['id']} "
               f"(window {card['max_model_len']})")
 
@@ -448,21 +432,22 @@ def main():
                         server_url="http://127.0.0.1:9")
             raise AssertionError("dead port did not raise")
         except RuntimeError as exc:
-            assert f"saltServe {MODEL_ALIAS}" in str(exc), exc
+            assert f"saltServe {model}" in str(exc), exc
         wrong = dict(cfg, alias="other-model", hf_id="org/other",
                      path="/nonexistent")
         try:
             make_runner(wrong, "cuda", "vllm-serve", server_url=url)
             raise AssertionError("wrong model did not raise")
         except RuntimeError as exc:
-            assert MODEL_ALIAS in str(exc) and "other-model" in str(exc), exc
+            assert model in str(exc) and "other-model" in str(exc), exc
         print("7. client errors: dead port and wrong model are actionable")
 
         runner = make_runner(cfg, "cuda", "vllm-serve", server_url=url)
         turns = [
             [{"role": "system", "content": "You are a careful assistant."},
              {"role": "user", "content": "Name two rivers."}],
-            [{"role": "user", "content": "pad " * 40000 + "Say OK."}],
+            [{"role": "user", "content": "pad " * runner.max_input_len
+              + "Say OK."}],
         ]
         for msgs in turns:
             list(runner.stream_chat(msgs, max_new_tokens=8,
@@ -495,7 +480,7 @@ def main():
         shutil.rmtree(session, ignore_errors=True)
         fox = "The quick brown fox jumps over the lazy dog. " * 8
         run_repl([f"My favorite color is teal. {fox}Remember it.",
-                  "name one planet, one word"], cid, args.gpu, url)
+                  "name one planet, one word"], model, cid, args.gpu, url)
         ev = load_events(session)
         assert all(e["v"] == 1 for e in ev)
         assert all(e["engine_backend"] == "vllm-serve" for e in ev)
@@ -510,7 +495,7 @@ def main():
         assert [m["role"] for m in tail] == \
             ["user", "assistant"] * (len(tail) // 2)
         run_repl(["what is my favorite color, one word"],
-                 cid, args.gpu, url)
+                 model, cid, args.gpu, url)
         ev2 = load_events(session)
         resumed = ev2[len(ev)]
         # a dropped tail cannot fake this: without it the resumed prompt

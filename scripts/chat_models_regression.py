@@ -18,7 +18,7 @@ CPU only, no model weights. Asserts:
   3. Every registered model's tokenizer stays faithful to its
      tokenizer.json, with any fallback named, and the vLLM engine gets a
      corrected tokenizer exactly when the loader fell back (SKIP when none
-     is registered).
+     has weights here). The models it could not test are named.
   4. The HF runner also stops at the tokenizer's end token: generate gets
      the union of the model's stop ids and the tokenizer's only when the
      tokenizer's id is missing, and nothing extra when they agree.
@@ -53,6 +53,9 @@ CPU only, no model weights. Asserts:
      of the first user message, and any other renders as it always did. A
      model without a template is named once, and its plain format reply
      ends where the model opens the next turn, on all three backends.
+ 14. The two suites on a GPU test the smallest registered chat model that
+     has weights, in the window the card has room for, and exit with code
+     77 and one line when there is none.
 
 Usage:
     python scripts/chat_models_regression.py
@@ -90,9 +93,11 @@ from tokenizers import (Tokenizer, decoders, models, pre_tokenizers,
                         trainers)
 from transformers import AutoTokenizer, PreTrainedTokenizerFast
 
+import _gpu_model
 from salt.chat import runner as runner_mod
+from salt.agents import provision
 from salt.agents.roster import RosterError, load_roster
-from salt.chat import cli, registry, serve, tokload
+from salt.chat import cli, registry, serve, support, tokload
 from salt.chat.registry import fetch_config, list_models
 from salt.chat.runner import (NEXT_SPEAKER, ChatRunner, dtype_keyword,
                               eos_union, render_prompt, until_next_speaker)
@@ -302,8 +307,14 @@ def check_fixtures():
 
 def check_registered():
     entries = [m for m in list_models() if m.get("downloaded")]
+    untested = [f"{m['alias']} (no weights)" for m in list_models()
+                if m not in entries]
+    untested += [f"{alias} (cannot be read)"
+                 for alias, _ in registry.broken_entries()]
+    if untested:
+        print(f"  not tested: {', '.join(untested)}")
     if not entries:
-        print("3. registered models: SKIP (none registered)")
+        print("3. registered models: SKIP (none has weights here)")
         return
     bad, engines = [], 0
     for m in entries:
@@ -1088,6 +1099,67 @@ def check_format():
           "once and stops at the next speaker on all three backends")
 
 
+def check_pick():
+    tok = PreTrainedTokenizerFast(tokenizer_object=byte_level_bpe(),
+                                  eos_token="<|im_end|>")
+    with scratch_hub() as (root, _), \
+            mock.patch.object(support, "importable", return_value=True), \
+            mock.patch.object(provision, "gpu_totals_gib",
+                              return_value={0: 24.0}), \
+            mock.patch("salt.agents.roster.gpu_free_fractions",
+                       return_value={0: 0.98}) as free:
+
+        def register(alias, gib, template=CHATML, window=4096):
+            tok.chat_template = template
+            weights = root / "models" / alias / "weights"
+            tok.save_pretrained(weights)
+            (weights / "config.json").write_text(json.dumps({
+                "model_type": "llama", "num_hidden_layers": 2,
+                "num_attention_heads": 2, "hidden_size": 8,
+                "max_position_embeddings": window}))
+            with open(weights / "model.safetensors", "wb") as f:
+                f.truncate(int(gib * provision.GIB))    # takes no space
+            (weights.parent / "config.json").write_text(
+                json.dumps({"hf_id": f"org/{alias}"}))
+
+        def pick(cuda=True):
+            out, got = io.StringIO(), None
+            with mock.patch("torch.cuda.is_available", return_value=cuda), \
+                    contextlib.redirect_stdout(out):
+                try:
+                    cfg, cap, share = _gpu_model.pick_model(0)
+                    got = cfg["alias"], cap, share
+                except SystemExit as exc:
+                    got = exc.code
+            return got, out.getvalue()
+
+        got, said = pick()
+        assert got == 77 and "SKIP: no registered" in said, (got, said)
+        register("vast", 40)
+        got, said = pick()
+        assert got == 77 and "SKIP: vast" in said, (got, said)
+        register("wide", 15, window=10 ** 9)
+        assert pick()[0] == ("wide", 8192, 0.72), pick()
+        register("small", 2)
+        register("base", 1, template=None)
+        assert pick() == (("small", 0, 0.45),
+                          "testing with small, window 4096\n"), pick()
+        register("odd", 1)
+        for name in ("tokenizer.json", "tokenizer_config.json"):
+            (root / "models/odd/weights" / name).write_text("{")
+        got, said = pick()
+        assert got[0] == "small" and "left out: " in said, (got, said)
+        assert "models/odd/weights" in said, said
+        free.return_value = {0: 0.5}
+        got, said = pick()
+        assert got == 77 and "SKIP: card 0 is in use, 50% of it" in said, said
+        got, said = pick(cuda=False)
+        assert got == 77 and said == "SKIP: no CUDA device\n", (got, said)
+    print("14. GPU suites: the smallest registered chat model with weights "
+          "is tested, in a window the card holds, and without one they exit "
+          "with code 77")
+
+
 def main():
     check_fixtures()
     check_registered()
@@ -1101,6 +1173,7 @@ def main():
     check_local()
     check_remove()
     check_format()
+    check_pick()
     print("PASS")
 
 

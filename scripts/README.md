@@ -68,6 +68,10 @@ the data ends with status 77, and `verify.sh` names it as skipped.
 - `chat_vllm_regression.py` covers the in-process `--backend vllm`.
 - `chat_serve_regression.py` covers persistent serving (`saltServe` and
   `--backend vllm-serve`), including its multi-GPU command construction.
+  Both suites test the smallest registered chat model that has weights.
+  Without one, a free GPU or vLLM they cannot run, and end with one line
+  and exit code 77 instead of 0. `_gpu_model.py` makes that choice for
+  them.
 - `chat_agents_regression.py` covers the agent layer end to end:
   `--roster`, the worker lifecycle, `/offload` and `@NAME`, the
   directive protocol, `/agent` and `--agent`, the switch agent
