@@ -331,10 +331,9 @@ a worker's server, so it stops a reply and the server stays up. During
 Each spawned worker writes to `<session>/workers/<name>.log`, with a
 small `<name>.json` beside it holding its pid and port. A restart
 appends to the log, so the crash that explains it is still there to
-read, and the record is removed on a clean stop, so a record left on
-disk always means a worker still running. When a server dies during
-startup the last lines of its log come with the error, which is usually
-enough to see why.
+read, and the record is removed when the server is stopped or dies
+during its start. When a server dies during its start, the error says
+why in the words of its log, and the last lines of that log follow.
 
 ## Which card a worker lands on
 

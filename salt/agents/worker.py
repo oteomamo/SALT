@@ -25,6 +25,7 @@ concurrent streams would read each other's numbers.
 import atexit
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -52,6 +53,11 @@ READY_POLL = 0.5
 # what SIGTERM gets before SIGKILL, and how much log a failure shows
 STOP_GRACE = 10
 LOG_TAIL_LINES = 20
+# an exception as a log line ends with it, pydantic's own way of putting
+# one, and what vLLM's outer server says when its engine has said why
+LOGGED_ERROR = re.compile(
+    r"\b((?:[\w.]*(?:Error|Exception):|Value error,) \S.*)")
+ENGINE_GONE = "See root cause above"
 # how long a worker may go silent mid-reply before the call is given up on
 CALL_TIMEOUT = 300
 # a refused connection is worth one more try, because a worker restarting
@@ -290,6 +296,7 @@ class WorkerHandle:
         self.port = None
         self.url = entry.server_url
         self.log_path = None
+        self.log_start = 0
         self.record_path = None
         # whether this session ended the call in flight, which then says
         # nothing about the worker
@@ -360,6 +367,7 @@ class WorkerHandle:
                 # In a session of its own, so a Ctrl-C typed at the prompt
                 # stops a reply and never the server
                 with open(log_path, "ab") as log:
+                    self.log_start = log.tell()
                     self.process = subprocess.Popen(
                         argv, stdout=log, stderr=subprocess.STDOUT,
                         stdin=subprocess.DEVNULL, cwd=str(d),
@@ -421,16 +429,28 @@ class WorkerHandle:
         return (CALL_TIMEOUT if self.entry.timeout_s is None
                 else self.entry.timeout_s)
 
-    def log_tail(self, lines=LOG_TAIL_LINES):
-        """The end of this worker's log, which is where a server that
-        refused to start says why."""
+    def log_lines(self):
+        """What this worker's log holds since its last start."""
         if self.log_path is None:
-            return ""
+            return []
         try:
-            text = Path(self.log_path).read_text(errors="replace")
+            with open(self.log_path, "rb") as log:
+                log.seek(self.log_start)
+                return log.read().decode("utf-8", "replace").splitlines()
         except OSError:
-            return ""
-        return "\n".join(text.splitlines()[-lines:])
+            return []
+
+    def log_tail(self, lines=LOG_TAIL_LINES):
+        return "\n".join(self.log_lines()[-lines:])
+
+    def log_reason(self):
+        """The last exception the log names, which is where a server that
+        refused to start says why, or empty."""
+        for line in reversed(self.log_lines()):
+            found = LOGGED_ERROR.search(line)
+            if found and ENGINE_GONE not in line:
+                return found.group(1)
+        return ""
 
     def _explain(self, msg):
         tail = self.log_tail()
@@ -467,17 +487,19 @@ class WorkerHandle:
             code = None if self.process is None else self.process.poll()
             if code is not None:
                 self.state = DEAD
-                self.last_error = self._explain(
+                why = self.log_reason()
+                self.last_error = (
                     f"the server for worker {self.name!r} exited with code "
-                    f"{code} before it was ready")
-                raise WorkerError(self.last_error)
+                    f"{code} before it was ready" + (why and f": {why}"))
+                self._drop_record()
+                raise WorkerError(self._explain(self.last_error))
             if time.monotonic() >= deadline:
                 self.state = DEAD
-                self.last_error = self._explain(
+                self.last_error = (
                     f"worker {self.name!r} did not answer at {self.url} "
                     f"within {limit:g}s. Raise spawn.ready_timeout if this "
                     f"model is simply slow to load.")
-                raise WorkerError(self.last_error)
+                raise WorkerError(self._explain(self.last_error))
             if on_wait is not None:
                 on_wait(time.monotonic() - started)
             time.sleep(poll)
@@ -526,14 +548,7 @@ class WorkerHandle:
                 self._drop_client()
             finally:
                 self._lock.release()
-        if self.record_path is not None:
-            # a record left on disk means a worker still running, which is
-            # what tells a later session there is something to clean up
-            try:
-                os.remove(self.record_path)
-            except OSError:
-                pass
-            self.record_path = None
+        self._drop_record()
         if released:
             self.url, self.port = None, None
             self.state = DECLARED
@@ -551,6 +566,14 @@ class WorkerHandle:
                                f"call was still holding it; probe it "
                                f"before using it again")
         return proc.returncode
+
+    def _drop_record(self):
+        if self.record_path is not None:
+            try:
+                os.remove(self.record_path)
+            except OSError:
+                pass
+            self.record_path = None
 
     def _write_record(self, d, argv):
         """Leave the pid and the port on disk, so a later session can

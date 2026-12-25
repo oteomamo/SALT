@@ -721,8 +721,34 @@ def check_readiness(tmp):
         f"the log tail did not come with the error, so the reason for the "
         f"failed start is nowhere on screen: {msg}")
     assert str(d / "oom.log") in msg, msg
-    assert dead.state == DEAD and dead.last_error == msg, dead.state
+    assert dead.state == DEAD and msg.splitlines()[0] == dead.last_error, (
+        dead.state, dead.last_error)
     assert len(dead.log_tail().splitlines()) == 3, dead.log_tail()
+    assert not (d / "oom.json").exists(), (
+        "the record of a server that died during its start was left behind")
+
+    # vLLM's outer server fails last and at length, so the end of the log
+    # is all its own. Every start answers for its own part of the log
+    said = d / "said.txt"
+    loud = spawn_handle(tmp, "loud", command=[
+        "/bin/sh", "-c", 'cat "$0"; exit 1', str(said)])
+    outer = "RuntimeError: Engine core initialization failed. See root " \
+            "cause above. Failed core proc(s): {}"
+    for why in ("ValueError: No available memory for the cache blocks.",
+                "torch.OutOfMemoryError: CUDA out of memory.",
+                "Value error, this max_model_len is too long.", ""):
+        said.write_text("\n".join(
+            [f"(EngineCore pid=1) {why}"] + ["(APIServer pid=2) await"] * 40
+            + [f"(APIServer pid=2) {outer}"]) + "\n")
+        loud.start(d)
+        try:
+            loud.wait_ready(timeout=30, poll=0.1)
+            raise AssertionError("a server that exited was reported ready")
+        except WorkerError as exc:
+            first, *rest = str(exc).splitlines()
+        assert first.endswith("before it was ready" + (why and f": {why}")), (
+            f"the reason in the log is not in the message: {first}")
+        assert loud.last_error == first and len(rest) == 21, rest
 
     late = spawn_handle(tmp, "never", "--delay", "60")
     late.start(d)
@@ -754,8 +780,9 @@ def check_readiness(tmp):
     assert time.monotonic() - t0 < 10, "the 180s default was used instead"
     roster_limit.stop()
     print("9. readiness: a slow start polled through without flapping to "
-          "DEAD, a crash surfaced with its exit code and log tail, and both "
-          "deadlines honoured")
+          "DEAD, a crash surfaced with its exit code, the reason its engine "
+          "gave above vLLM's own last lines, and the end of the log, and "
+          "both deadlines honoured")
 
 
 def check_stopping(tmp):
@@ -1230,7 +1257,9 @@ def check_worker_commands(tmp):
     assert "Starting 2 of the roster's workers" in out, out
     assert "b:" not in out, f"the attach entry was touched: {out}"
     assert "1 of 2 ready" in out, out
-    assert "exited with code 7" in out and "CUDA out of memory" in out, out
+    assert "exited with code 7" in out, out
+    assert out.count("CUDA out of memory") == 1, (
+        f"the end of the log is not shown once: {out}")
     assert every.worker("a").state == PROBED, every.worker("a").state
     assert every.worker("c").state == DEAD, every.worker("c").state
     worker_line(every, "stop a")

@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.165
+## 3.0.0 - 3.0.166
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -548,6 +548,9 @@ the details, and the 2.11 section below lists each step.
   never started or never answered is re-run on another worker instead of
   being lost. When the model a roster names to plan the turns stops, the
   session's own model takes over in the same turn and says so.
+- **3.0.166** When a worker's server fails to start, the reason from its
+  log comes first, for example that the card has no memory left, and the
+  end of the log follows once.
 
 ## 2.11.0 - 2.11.123
 
