@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.178
+## 3.0.0 - 3.0.179
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -603,6 +603,9 @@ the details, and the 2.11 section below lists each step.
   `--offload-timeout` refuse a value that makes no sense. A line that a
   crash cut in the ledger or in the output file no longer takes the next
   one with it.
+- **3.0.179** A sentence with a short form such as p.m., St. or J. Smith
+  is remembered in one piece. It was cut after the full stop before, and
+  a question could bring back one half without the other.
 
 ## 2.11.0 - 2.11.123
 

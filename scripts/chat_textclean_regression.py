@@ -25,6 +25,8 @@ Pure functions only - no encoder, runs in under a second. Asserts:
      unit that stands by itself.
   6. is_when knows a line that is all a date or a time, at once on long
      lines too, and count_words counts scripts without spaces.
+  7. keep_stops marks the full stop of a short form or an initial, so the
+     sentence around it stays in one piece, and no stop that ends one.
 
 Usage:
     python scripts/chat_textclean_regression.py
@@ -42,7 +44,9 @@ if not __debug__:
 from salt.engine.chat_text import (clean_chat_text, count_words,
                                    is_protected_chat_unit, is_when,
                                    join_short_units, keep_chat_unit,
-                                   resolve_chat_urls, without_small_talk)
+                                   keep_stops, resolve_chat_urls,
+                                   without_small_talk)
+from salt.engine.embedder import split_sentences
 from salt.engine.sentence_filter import clean_text_for_embedding
 
 
@@ -239,6 +243,27 @@ def main():
     assert count_words("港口图书馆于九十年代开放") == 1 + 12 * 5 // 8
     print("is_when: dates and times on lines of their own; count_words: "
           "words, and signs where there are no spaces")
+
+    # group 7: full stops that end no sentence
+    lines = {
+        "I need it by 5 p.m. on Friday.|Ask Dr. K. Lindqvist, e.g. by mail.",
+        "Meet J. R. Smith at No. 5 Baker St. at 9 a.m. tomorrow.",
+        "The Ph.D. thesis is due.|Rent is 1,200 EUR incl. heating.",
+        "It starts at 5 p.m.|Bring water.|So did I.|Then no.|I like tea.",
+        "i got a dog.|he is old.|my flat is no. 7.|call me",
+        "I run a 10K.|My bag is the 40L.|It fits at 5p.m. too.",
+    }
+    for line in lines:
+        whole = line.replace("|", " ")
+        got = [s for s, _, _ in split_sentences(keep_stops(whole),
+                                                len(whole) + 1)]
+        assert got == line.split("|"), got
+    start = time.perf_counter()
+    for t in ("a. " * 10000, "A. " * 10000, "p.m. a" * 5000, "A" * 30000):
+        keep_stops(t)
+    assert time.perf_counter() - start < 2, "keep_stops is slow on a long line"
+    print(f"keep_stops: {len(lines)} lines cut where their sentences end and "
+          f"not at a short form or an initial")
 
     print("PASS")
 

@@ -60,8 +60,8 @@ except ImportError:
 
 from salt.engine.chat_text import (LIST_ROW_WORDS, clean_chat_text,
                                    count_words, is_protected_chat_unit,
-                                   join_short_units,
-                                   keep_chat_unit, resolve_chat_urls,
+                                   join_short_units, keep_chat_unit,
+                                   keep_stops, resolve_chat_urls,
                                    restates, without_small_talk)
 from salt.engine.embedder import split_sentences as embed_split_sentences
 from salt.engine.sentence_filter import filter_texts
@@ -226,7 +226,8 @@ def split_lines(text, tokenizer):
     line said twice is there twice, and one too long to encode is cut
     between two words."""
     return [piece for line in text.splitlines()
-            for sent, _, _ in embed_split_sentences(line, len(line) + 1)
+            for sent, _, _ in embed_split_sentences(keep_stops(line),
+                                                    len(line) + 1)
             for piece in _chunk_by_tokens(sent, tokenizer)]
 
 

@@ -50,6 +50,15 @@ _SMALL_TALK_RE = re.compile(
     r"|thank\w*|think|thrilled|travels|understand|welcome|wonderful|yes)\b",
     re.IGNORECASE)
 
+# short forms the splitter of a line does not know. The first end no
+# sentence, the others may
+_NAME_STOP_RE = re.compile(
+    r'(?<!\w)(?!I\.)(?:St|Mt|[^\W\d_a-zß-öø-ÿ])\.(?=\s+\w)')
+_SHORT_STOP_RE = re.compile(
+    r'(?<![^\W\d_])(?:a\.m|p\.m|e\.g|i\.e|Ph\.D|[BM]\.Sc|incl|excl|ca|cf|resp'
+    r'|al|est|min|max|avg|[Tt]el|[Aa]pt|Ave|Blvd|Rd|Pl|no|nos|vol|pt|ed)'
+    r'\.(?=\s+[(\[\d]|\s+[^\W\d_A-ZÀ-ÖØ-Þ])')
+
 # scripts that put no spaces between their words
 _DENSE_RE = re.compile('[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff'
                        '\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]')
@@ -57,6 +66,14 @@ _DENSE_RE = re.compile('[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff'
 
 def clean_chat_text(text):
     return _MULTINEWLINE_RE.sub('\n\n', _MULTISPACE_RE.sub(' ', text)).strip()
+
+
+def keep_stops(line):
+    """A line with "\\0" for each full stop that ends no sentence, which is
+    how the splitter marks those it knows itself."""
+    for short in (_NAME_STOP_RE, _SHORT_STOP_RE):
+        line = short.sub(lambda m: m.group(0).replace(".", "\0"), line)
+    return line
 
 
 def resolve_chat_urls(units, words=False):
