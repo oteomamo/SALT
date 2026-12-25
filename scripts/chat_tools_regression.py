@@ -1462,8 +1462,9 @@ def check_turn(tmp, tok, mdl):
     # a line is found by the day that a question names, however it says it,
     # and the model is told how the result writes that day
     days = [f"2026-{m:02}-{d:02}" for m in range(1, 13) for d in range(1, 29)]
-    table = [f"{day}\t{'Oslo Kyoto Quito'.split()[i % 3]}\t{i % 17 + 0.5}"
-             for i, day in enumerate(days)]
+    table = ["time\ttown\twarmth"] + [
+        f"{day}\t{'Oslo Kyoto Quito'.split()[i % 3]}\t{i % 17 + 0.5}"
+        for i, day in enumerate(days)]
     with mock.patch.object(W, "time", SUNDAY):
         for asked, day, name in (
                 ("How warm was it on 2026-10-01?", "2026-10-01", ""),
@@ -1480,6 +1481,7 @@ def check_turn(tmp, tok, mdl):
             assert f"\n{day}\t" in given, given
             assert re.match(r"\[SALT picked these [\d,]+ of [\d,]+ words for "
                             rf"the question\.{name}\]\n", given), given
+            assert "\ntime\ttown\twarmth\n2026-01-" in given, given
             # a short result is told of too
             at = days.index(day)
             orders.write_text("\n".join(table[at - 5:at + 5]))
@@ -1903,6 +1905,28 @@ def check_records(tok):
                 json.dumps(issues), tok, True, codes)[0] if "hall 12 " in ln]
             assert len(own) > 3 and all(said in ln for ln in own[1:]
                                         ) == wanted, own
+    # the names of the columns stand beside the rows of a table
+    names = ["day", "town", "warmth"]
+    cells = [[f"2026-05-{d:02}", "Oslo", d / 10] for d in range(1, 29)]
+    grid = [names, *([str(cell) for cell in row] for row in cells)]
+    for sign in ("\t", ",", ", ", ";", " | "):
+        table = [sign.join(row) for row in grid]
+        for text in ("\n".join(table), "\n".join(
+                ["Four weeks of May:", "", *table, "", "That is all."]),
+                "\n".join([table[0], "---+---+---", *table[1:]])):
+            assert prepare_text(text, tok, True)[2] == {table[0]}, text
+    pods = "NAME READY STATUS AGE\n" + "shop-7d1 1/1 Running 9d\n" * 9
+    assert prepare_text(pods, tok)[2] == {"NAME READY STATUS AGE"}
+    for value, head in (([names, *cells], names), (
+            {"range": "A1:C29", "values": grid}, {"values": names})):
+        assert json.dumps(head) in prepare_text(json.dumps(value), tok)[2]
+    # and what is no table has none
+    for text in ("\n".join(table[1:]), "\n".join(table[:4]),
+                 "\n".join(["boat, berth, keeper"] * 9),
+                 "no,no,yes\n" + "\n".join(f"{i},no,yes" for i in range(9)),
+                 "Come in, all of you.\n" + "Ada, Ben and Cleo stay.\n" * 8,
+                 "\n".join(f"{i}, INFO, begun" for i in range(9)), long):
+        assert not prepare_text(text, tok)[2], text
     # a text that is blank, or only pictures, takes nothing with it
     shop = [{"from": "The shop", "id": 4471, "text": text} for text in (
         " \n" * 400, "<a><img></a>\n" * 200,

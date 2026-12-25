@@ -146,8 +146,9 @@ A result in JSON is read record by record, so a value that is picked
 keeps its name. A long record, such as a mail, is read in parts, and
 each of them says which mail it is from. The hours of a forecast and
 their temperatures, which come as two lists, are read as the rows of one
-table. What stands beside the records, such as a total or the units of
-that table, comes along when it is short. Addresses stay in the excerpt.
+table. What stands beside the records, such as a total, the units of
+that table or the names of its columns, comes along when it is short.
+Addresses stay in the excerpt.
 
 A number, a version, a file or a day that your question names is looked
 for, and the lines that hold it come first. A day is found however the

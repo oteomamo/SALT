@@ -15,7 +15,7 @@ import numpy as np
 from salt.mcp.errors import ToolError
 from salt.mcp.memory import (Book, closeness, count_tokens, says_all,
                              shared_words, terms_of)
-from salt.mcp.text import asked_for, coded, holding, pick
+from salt.mcp.text import asked_for, coded, heads, holding, pick
 
 # how many files stay ready, and how long one question reads on in a file.
 # The parts that share words with it go first, and the next question goes
@@ -96,6 +96,8 @@ class File(Book):
             alive=[True] * n, embeddings=np.zeros(
                 (n, engine.model.config.hidden_size), np.float32)))
         self.n_pages, self.n_raw = n_pages, len(units)
+        columns = {" ".join(row.split()) for row in heads(body.splitlines())}
+        self.heads = {i for i, text in enumerate(texts) if text in columns}
         self.read = {}          # what the encoder found in a row
         self.warnings = warnings
 
@@ -108,6 +110,7 @@ class File(Book):
         end = time.monotonic() + ENCODE_S
         for part in sorted((p for p in parts if p[0] not in self.read),
                            key=lambda p: (named.isdisjoint(p),
+                                          self.heads.isdisjoint(p),
                                           -shared[p].max())):
             found, *_ = build_prose_sent_data(
                 [self.texts[i] for i in part], engine.tokenizer,
@@ -162,7 +165,8 @@ def ask(engine, path, question, budget, max_chars, doc_root, least, most):
               and closeness([book], asked["query_embedding"]).max() < FAR):
             note = ("no sentence of this file is close to the question, so "
                     "the answer may not be in it")
-        rows, room, coverage = pick(engine, ready, asked, room, codes)
+        rows, room, coverage = pick(engine, ready, asked, room, codes,
+                                    book.heads)
     parts = []
     for n, i in enumerate(rows):
         if n and rows[n - 1] == i - 1:

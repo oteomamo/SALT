@@ -12,6 +12,7 @@ import html
 import json
 import re
 from collections import Counter
+from itertools import groupby
 
 # a page is told by how it opens, and nothing between angle brackets in it
 # is text. A piece of one is told by its closing tags, and only the names
@@ -59,7 +60,7 @@ _WHO_RE = re.compile(r"(?:name|title|subject|from|sender|author|user|login|"
                      r"owner|^sha)$", re.IGNORECASE)
 _ID_RE = re.compile(r"(?:id|key|tag|hash)$", re.IGNORECASE)
 # a line of JSON that stands in no record: a count, a time zone, the units
-# of a table
+# of a table or the names of its columns
 HEAD = "head"
 # a link of more characters is no address that anybody would write
 LINK_WIDTH = 200
@@ -391,6 +392,33 @@ def _columns(record):
             {k: v for k, v in record.items() if k not in table})
 
 
+def _titled(rows):
+    """Whether the first of some rows says what stands in the others: names
+    alone, where most of those hold a number."""
+    first, rest = rows[0], rows[1:]
+    return (len(rest) > 3 and isinstance(first, list) and len(first) > 1
+            and all(isinstance(cell, str) and cell.strip()
+                    and not re.search(r"\d", cell) for cell in first)
+            and len(set(first)) == len(first)
+            and 2 * sum(isinstance(row, list) and bool(
+                re.search(r"\d", str(row))) for row in rest) > len(rest))
+
+
+def heads(lines):
+    """The lines of a text that say what the columns below them are."""
+    lines = [line for line in lines if re.search(r"\w", line)]
+    # the output of a command names its columns in capitals
+    found = {line for line in lines[:1] if line.isupper() and len(
+        line.split()) > 2 and len(lines) > 4 and not any(
+        map(str.isupper, lines[1:5]))}
+    for sign in "\t|,;":
+        for n, rows in groupby(lines, lambda line: line.count(sign)):
+            rows = list(rows) if n else [""]
+            if _titled([row.strip("| ").split(sign) for row in rows]):
+                found.add(rows[0])
+    return found
+
+
 def _pieces(text, width=RECORD_WIDTH, codes={}):
     """A text in its order, each piece with whether it is a line of JSON, or
     HEAD for one in no record, and None for a text that stood in some. Every
@@ -423,8 +451,12 @@ def _pieces(text, width=RECORD_WIDTH, codes={}):
                     put(row, path)
         elif isinstance(value, list) and (not record or any(
                 isinstance(v, (list, dict)) for v in value)):
-            for v in value:
-                walk(v, path, not isinstance(v, str))
+            titled = _titled(value)
+            for i, v in enumerate(value):
+                if titled and i == 0:
+                    put(v, path, HEAD)
+                else:
+                    walk(v, path, not isinstance(v, str))
         else:
             if isinstance(value, list):     # a row, told by its columns
                 value = {str(i): v for i, v in enumerate(value)}
@@ -587,16 +619,18 @@ def prepare_text(text, tokenizer, links=False, codes={}):
     `codes` of a question it is told by.
 
     Returns (units, the number of words that came in, those of the units
-    that stand beside the records of a JSON document).
+    that stand beside the records of a JSON document or name the columns of
+    a table).
     """
     from salt.chat.pdfio import _split_block_sentences
     from salt.engine.chat_text import (clean_chat_text, is_protected_chat_unit,
                                        join_short_units)
     from salt.engine.sentence_filter import _url_placeholder
 
-    units, words, read, beside = [], 0, False, set()
-    for record, part in _pieces(text, codes=codes):
-        read = read or record is not False
+    units, words, beside = [], 0, set()
+    pieces = _pieces(text, codes=codes)
+    read = any(record is not False for record, _ in pieces)
+    for record, part in pieces:
         part = _LINK_RE.sub(
             lambda m: (m[0] if links and len(m[0]) < LINK_WIDTH
                        else _url_placeholder(m)),
@@ -604,8 +638,9 @@ def prepare_text(text, tokenizer, links=False, codes={}):
         part = _RUN_RE.sub(_open_run, _DATA_RE.sub("<data>", part))
         part = _headed(part) if links and not record else part
         words += len(part.split())
+        lines = [] if record else _unwrap(part.splitlines())
         found = [part.replace("\n", " ")] if record else [
-            unit for line in _unwrap(part.splitlines())
+            unit for line in lines
             for sentence in _split_block_sentences(line, tags=False)
             for piece in _STOP_RE.sub(r"\g<0>\n", sentence).splitlines()
             for unit in (_END_RE.split(piece)
@@ -618,12 +653,12 @@ def prepare_text(text, tokenizer, links=False, codes={}):
                 u) or u.startswith("```"))
             found = _with_links(found) if links else found
         units += found
-        if record in (HEAD, False):
-            beside.update(found)
+        beside.update(found if record == HEAD or read and record is False
+                      else heads(lines))
     if read:    # a name that stands on many lines came in once
         return units, max(len(_told(text).split()), len(units)), beside
     # a paragraph without spaces has as many words as sentences
-    return units, max(words, sum(len(u.split()) for u in units)), set()
+    return units, max(words, sum(len(u.split()) for u in units)), beside
 
 
 def asked_for(engine, question, codes={}):
@@ -666,7 +701,8 @@ def pick(engine, rows, asked, word_budget, codes={}, beside=()):
     the text best without one. Those with a number that the question names
     come first, up to half of the budget, then those of its days, up to
     three quarters. Those at the places `beside` the others, such as the
-    units of a table, come along where they are short.
+    units of a table and the names of its columns, come along where they
+    are short.
 
     A budget too small for any whole sentence is raised to one, so a short
     text comes back as its best sentence rather than as nothing.

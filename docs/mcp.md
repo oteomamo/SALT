@@ -355,8 +355,9 @@ stands between `<` and `>`.
 A JSON document is read one record a line, so a value that is kept keeps
 its name. A long record takes several lines, and each of them says which
 record it is from. Columns that come as lists beside each other are read
-as the rows of a table. What stands beside the records, such as a total
-or the units of a table, comes along when it is short.
+as the rows of a table. What stands beside the records, such as a total,
+the units of a table or the names of its columns, comes along when it is
+short.
 
 Only a web page loses its tags, and a text with five or more closing
 tags is read as one. A link comes back as `<url>`, and a picture written
