@@ -25,6 +25,7 @@ material, and text that looks like a directive inside it is text.
 import json
 import math
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -71,8 +72,8 @@ DIRECTIVE_SCHEMA = {
     "required": ["action"],
     "additionalProperties": False,
 }
-_THINK_OPEN = re.compile(r"<think\b[^>]*>", re.I)
-_THINK_CLOSE = re.compile(r"</think\s*>", re.I)
+_THINK_TAG = re.compile(r"<think\b[^>]*>|</think\s*>", re.I)
+_FENCE = re.compile(r"^ {0,3}```", re.M)
 # an object that opens with one of the keys above is a directive somebody
 # tried to write, however it goes on
 _BROKEN = re.compile(r"\{\W{0,40}(?:%s)\W{0,4}:"
@@ -132,28 +133,37 @@ class Directive:
         return tuple(seen)
 
 
-def _template_opened(text):
-    """What is left of a reply whose opening think tag was never the
-    model's to write, or None when this is not that shape.
-
-    Some reasoning models have the opening tag baked into their chat
-    template, so it sits in the prompt and the model only ever emits the
-    closer. Counting tags reads that reply as having no thought in it at
-    all and keeps the entire thought as the answer, which is the one
-    outcome the cut exists to prevent. A closer with no opener before it
-    means everything up to it was working.
-    """
-    closed = _THINK_CLOSE.search(text)
-    if closed is None:
-        return None
-    opened = _THINK_OPEN.search(text)
-    if opened is not None and opened.start() < closed.start():
-        return None
-    return text[closed.end():]
+def _named(opens, before, after):
+    """Whether the sentence around a think tag only talks about it, as in
+    "the <think> tag", judged by the characters that touch the tag. The
+    end of the text is an empty one."""
+    beside = after or before
+    left, right = unicodedata.category(before), unicodedata.category(beside)
+    ends = right[0] in "PSZ" and beside not in "<>"
+    if opens:
+        # scripts without spaces have a letter on both sides
+        return ends or before in "`'\"" or left == right == "Lo"
+    return (left in ("Ps", "Pi") or left == "Zs" and ends
+            or left[0] in "PS" and after == before)
 
 
-def strip_think(text, reasoning_content=None):
-    """Reasoning removed, answer kept.
+def _think_tags(text):
+    """The think tags of a reply as (match, opens, own, named). `own` is
+    a tag that starts its line, and `named` one that is only talked
+    about."""
+    tags, end, own = [], 0, True
+    for tag in _THINK_TAG.finditer(text):
+        line = text[end:tag.start()].rsplit("\n", 1)
+        own = not line[-1].strip() and (own or len(line) > 1)
+        opens, end = tag[0][1] != "/", tag.end()
+        named = not own and _named(opens, text[tag.start() - 1],
+                                   text[end:end + 1])
+        tags.append((tag, opens, own, named))
+    return tags
+
+
+def split_think(text):
+    """A reply as (what was said, what was thought).
 
     Counted rather than matched, because a model that opens a second
     think block inside the first would leave the tail of its own
@@ -161,69 +171,61 @@ def strip_think(text, reasoning_content=None):
     as the answer. An unclosed block is a reply that ran out of room
     mid-thought, so everything from the opening tag on is thinking too.
 
+    Some reasoning models have the opening tag baked into their chat
+    template, so it sits in the prompt and the model only ever emits the
+    closer. A closer with no opener before it means everything up to it
+    was working.
+
+    A tag the answer names, or shows in a code block, is text like the
+    words around it.
+    """
+    if not text:
+        return "", ""
+    tags = _think_tags(text)
+    last = max((i for i, (_, opens, _, named) in enumerate(tags)
+                if not opens and not named), default=-1)
+    said, thought, depth, at, seen = [], [], 0, 0, 0
+    opened = paired = fenced = False
+    for i, (tag, opens, own, named) in enumerate(tags):
+        if not depth:
+            fences = len(_FENCE.findall(text, seen, tag.start()))
+            fenced, seen = fenced ^ bool(fences % 2), tag.end()
+            if fenced:
+                continue
+        if opens and named:
+            paired = True
+            continue
+        if not opens and (named or paired and not own) and (
+                not depth or i < last):
+            paired = False
+            continue
+        (thought if depth else said).append(text[at:tag.start()])
+        at = seen = tag.end()
+        paired = False
+        if opens:
+            opened, depth = True, depth + 1
+        elif depth:
+            depth -= 1
+        elif not opened:
+            thought, said = thought + said, []
+    (thought if depth else said).append(text[at:])
+    return "".join(said).strip(), "".join(thought).strip()
+
+
+def strip_think(text, reasoning_content=None):
+    """Reasoning removed, answer kept.
+
     `reasoning_content` is what a server hands back beside the answer
     when it separates the two itself. It is dropped on the floor here:
     what is kept is whatever the model actually said.
     """
-    if not text:
-        return ""
-    # peeled in a loop, never by recursion: a model stuck repeating a
-    # bare closer writes thousands of them, and each peel is one lap
-    # here rather than one stack frame
-    while True:
-        rest = _template_opened(text)
-        if rest is None:
-            break
-        text = rest
-    out, depth, i = [], 0, 0
-    while i < len(text):
-        opened = _THINK_OPEN.match(text, i)
-        closed = _THINK_CLOSE.match(text, i)
-        if opened:
-            depth += 1
-            i = opened.end()
-        elif closed:
-            depth = max(0, depth - 1)
-            i = closed.end()
-        else:
-            if depth == 0:
-                out.append(text[i])
-            i += 1
-    # a reply that ended inside a thought contributed nothing to `out`
-    # past the first tag that never closed, so what was collected is
-    # already the whole answer: everything after that tag sat at depth
-    # one or deeper and was skipped as it was scanned
-    return "".join(out).strip()
+    return split_think(text)[0]
 
 
 def think_text(text):
     """What strip_think removes: the reasoning, in order, tags gone.
-    Empty when the reply carried none. Cut by the same counting walk,
-    so the two halves of a reply are exactly complementary."""
-    if not text:
-        return ""
-    thought = []
-    while True:
-        rest = _template_opened(text)
-        if rest is None:
-            break
-        thought.append(_THINK_CLOSE.sub("", text[:len(text) - len(rest)]))
-        text = rest
-    depth, i = 0, 0
-    while i < len(text):
-        opened = _THINK_OPEN.match(text, i)
-        closed = _THINK_CLOSE.match(text, i)
-        if opened:
-            depth += 1
-            i = opened.end()
-        elif closed:
-            depth = max(0, depth - 1)
-            i = closed.end()
-        else:
-            if depth > 0:
-                thought.append(text[i])
-            i += 1
-    return "".join(thought).strip()
+    Empty when the reply carried none."""
+    return split_think(text)[1]
 
 
 def reply_text(text, reasoning_content=None):

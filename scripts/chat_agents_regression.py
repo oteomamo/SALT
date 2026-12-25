@@ -3397,10 +3397,49 @@ def check_think_handling(tmp, tok, mdl):
         ("thinking</think>   ", "",
          "a template-opened reply that is nothing but working"),
         ("</think>ANSWER", "ANSWER", "the closer first, with nothing before"),
+        ('They said "hi"</think>ANSWER', "ANSWER",
+         "a template-opened thought that ends in a quotation"),
+        ("用户打招呼</think>ANSWER", "ANSWER",
+         "a template-opened thought in a script without spaces"),
+        ("<think>\nThey mean <think>...</think>, or `</think>` alone.\n"
+         "</think>\n\nANSWER", "ANSWER", "a thought about the tags"),
+        ("<think>They mean the <think> tag.</think>ANSWER", "ANSWER",
+         "one tag named in a thought that closes on the same line"),
     )
     for text, want, why in cases:
         assert P.strip_think(text) == want, (
             f"{why}: {text!r} came out as {P.strip_think(text)!r}")
+    # an answer about the tags is an answer, in front of it or not
+    named = (
+        "Qwen3 wraps its reasoning in <think> tags. Turn it off if you like.",
+        "The model writes `<think>` first and `</think>` before the answer.",
+        "Everything before </think> is reasoning, so cut there.",
+        "Put it between <think>...</think> tags.",
+        "It writes `<think>the reasoning</think>the answer`, in this order.",
+        "The opening tag is <think>",
+        'It is called "<think>", and "</think>" closes it.',
+        "Es steht zwischen „<think>“ und „</think>“. Mehr ist es nicht.",
+        "C'est entre «\u00a0<think>\u00a0» et «\u00a0</think>\u00a0», voilà.",
+        "推论写在「<think>」和「</think>」之间。",
+        "模型使用<think>标签，以</think>结束。",
+        "Use this shape:\n```\n<think>\nthe reasoning\n</think>\nthe answer\n"
+        "```\nThat is all.",
+    )
+    for text in named:
+        for thought in ("", "<think>\nThey ask about `<think>`.\n</think>\n\n"):
+            assert P.strip_think(thought + text) == text, (
+                f"{thought + text!r} came out as "
+                f"{P.strip_think(thought + text)!r}")
+        assert P.think_text(text) == "", P.think_text(text)
+    state = canned_state(tmp, "named_tag", tok, mdl, [named[0]])
+    try:
+        with redirect_stdout(io.StringIO()):
+            cli.chat_turn(state, "how do reasoning models mark it")
+        assert state.tail[-1]["content"] == named[0], state.tail[-1]
+        assert any("Turn it off" in t for t in state.trie.texts), (
+            f"the rest of the answer was not remembered: {state.trie.texts}")
+    finally:
+        state.ingest.close()
     assert P.reply_text("<think>x</think>y", reasoning_content="z") == "y", (
         "reasoning handed back beside the answer was kept")
 
@@ -3478,7 +3517,8 @@ def check_think_handling(tmp, tok, mdl):
     finally:
         state.ingest.close()
     print(f"37. think handling: {len(cases)} reply shapes cut to what the "
-          f"model actually said, a think-only reply treated as a failed "
+          f"model actually said, {len(named)} answers that only name the "
+          f"tags kept whole, a think-only reply treated as a failed "
           f"directive, and a worker's working kept out of the conversation "
           f"unless the session asked for it")
 

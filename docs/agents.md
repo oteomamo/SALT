@@ -755,7 +755,8 @@ thought is printed, so nobody loses it, and it never enters the
 conversation: the working is cut before a reply is remembered, before an
 answer is read as a directive, and before a helper's words are quoted
 into a write-up. A conversation cannot recall something a model
-considered and dropped.
+considered and dropped. An answer that only mentions a `<think>` tag, in
+a sentence or in a code block, is kept whole.
 
 Some of these models carry the opening `<think>` tag in their chat
 template rather than writing it, so the reply holds only the closing
