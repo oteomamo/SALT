@@ -52,6 +52,8 @@ Asserts:
  14. eval.py says how many answers came back empty and how many records
      have none to compare with, gives no score to a file without a record,
      and reads its files as UTF-8 on a system that has another encoding.
+ 15. A download that broke off is not taken for a whole one, and --force
+     replaces the half of one that is already there.
 
 Needs the BGE encoder (downloaded to the HF cache on first use). CPU is
 the default device.
@@ -81,6 +83,7 @@ if not __debug__:
 import torch
 
 from salt.compress import main as salt
+from salt.datasets import download_quality
 from salt.engine import compressor
 from salt.engine.compressor import metadata_path
 from salt.engine.fewshot import detect
@@ -805,6 +808,60 @@ def check_empty_answers(tmp):
           f"read under {done.stdout.split()[-1]}")
 
 
+def check_download(tmp):
+    folder = tmp / "quality"
+    text = "\n".join(json.dumps({
+        "article_id": i, "article": STORY, "questions": [
+            {"question": "When was the storm?", "options": ["1987", "1994"],
+             "gold_label": 2}]}) for i in range(3)).encode("utf-8")
+
+    class Answer:
+        def __init__(self, breaks):
+            self.breaks = breaks
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def raise_for_status(self):
+            pass
+
+        def iter_content(self, chunk_size):
+            yield text[:len(text) // 2]
+            if self.breaks:
+                raise ConnectionError("the line went dead")
+            yield text[len(text) // 2:]
+
+    def fetch(breaks, **kw):
+        with mock.patch.dict(sys.modules, requests=mock.Mock(
+                get=lambda *a, **k: Answer(breaks))), \
+                contextlib.redirect_stdout(io.StringIO()):
+            return download_quality.prepare("quality", 2, folder, **kw)
+
+    raw = folder / "quality_raw_dev.jsonl"
+    try:
+        fetch(breaks=True)
+        raise AssertionError("the broken download went through")
+    except ConnectionError:
+        assert not raw.exists()
+    assert len(json.loads(fetch(breaks=False).read_text())) == 2
+    assert raw.read_bytes() == text
+
+    (folder / "quality_subset_2.json").unlink()
+    for end in ("", "é"):   # cut in a record, and within a letter of it
+        raw.write_bytes(text[:len(text) // 2] + end.encode()[:1])
+        try:
+            fetch(breaks=False)
+            raise AssertionError("half a download went through")
+        except SystemExit as exc:
+            assert "Pass --force to fetch it again" in str(exc), exc
+    assert len(json.loads(fetch(breaks=False, force=True).read_text())) == 2
+    print(f"15. a download that broke off after {len(text) // 2} of "
+          f"{len(text)} bytes is fetched again")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--device", default="cpu")
@@ -825,6 +882,7 @@ def main():
         check_scores_by_model(tmp)
         check_own_data(tmp, args.device)
         check_empty_answers(tmp)
+        check_download(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("PASS")

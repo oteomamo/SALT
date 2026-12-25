@@ -1,7 +1,8 @@
 # Datasets
 
 Each script fetches one dataset and writes it under `salt/datasets/`. All are
-idempotent: existing files are skipped (`--force` rebuilds).
+idempotent: existing files are skipped. `--force` builds them again, and
+`download_quality.py` then fetches its source again too.
 
 | script | dataset | consumed by | output dir |
 |---|---|---|---|

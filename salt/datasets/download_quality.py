@@ -14,8 +14,8 @@ Two source datasets share one builder; select with `--dataset`:
 
 Both are written as a single JSON file: a list of per-document records with the
 schema documented in README.md ("QuALITY / LooGLE record schema"). Idempotent:
-an existing subset is skipped (`--force` rebuilds). The raw source download is
-cached next to it.
+an existing subset is skipped (`--force` fetches and rebuilds). The raw source
+download is cached next to it.
 """
 
 import argparse
@@ -50,13 +50,14 @@ DATASETS = {
 }
 
 
-def download(url, path):
+def download(url, path, force=False):
     """Fetch `url` to `path` (cached: skipped if already present)."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists():
+    if path.exists() and not force:
         print(f"[skip] raw source already present: {path}")
         return
     print(f"[download] {url}")
+    tmp = path.with_name(path.name + ".tmp")
     try:
         import requests
         # Try the system CA bundle first (picks up corporate / HPC root certs),
@@ -68,11 +69,12 @@ def download(url, path):
             verify = True
         with requests.get(url, stream=True, verify=verify, timeout=120) as r:
             r.raise_for_status()
-            with open(path, "wb") as f:
+            with open(tmp, "wb") as f:
                 for chunk in r.iter_content(chunk_size=1 << 20):
                     f.write(chunk)
     except ImportError:
-        urllib.request.urlretrieve(url, path)
+        urllib.request.urlretrieve(url, tmp)
+    tmp.replace(path)
     print(f"[ok] saved -> {path} ({path.stat().st_size / 1e6:.1f} MB)")
 
 
@@ -227,9 +229,13 @@ def prepare(dataset, n_articles, out_dir, *, force=False):
         return subset_path
 
     raw_path = out_dir / spec["raw"]
-    download(spec["url"], raw_path)
+    download(spec["url"], raw_path, force=force)
 
-    subset = BUILDERS[dataset](raw_path, n_articles)
+    try:
+        subset = BUILDERS[dataset](raw_path, n_articles)
+    except ValueError as exc:   # cut in a record, or within a letter
+        raise SystemExit(f"{raw_path} is not a complete download ({exc}). "
+                         f"Pass --force to fetch it again.")
 
     out_dir.mkdir(parents=True, exist_ok=True)
     tmp = subset_path.with_suffix(".json.tmp")
@@ -253,7 +259,8 @@ def main():
     ap.add_argument("--out-dir", type=str, default=None,
                     help="Output dir (default: salt/datasets/<dataset>/).")
     ap.add_argument("--force", action="store_true",
-                    help="Rebuild the subset even if already present.")
+                    help="Fetch the source and rebuild the subset even if "
+                         "already present.")
     ap.add_argument("--list", action="store_true",
                     help="List the datasets and what is already present, then exit.")
     args = ap.parse_args()
