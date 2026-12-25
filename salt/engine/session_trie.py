@@ -1396,8 +1396,9 @@ class SessionTrie:
                              f"{theme_percentile}")
         if lam is not None and not (0.0 < lam < 1.0):
             raise ValueError(f"lam must be in (0, 1), got {lam}")
+        own = self.config["theme_percentile"]
         if theme_percentile is None:
-            theme_percentile = self.config["theme_percentile"]
+            theme_percentile = own
         if lam is None:
             lam = self.config["lam"]
         kw_df, theme_keywords = self._profile(sent_data, per_source_themes,
@@ -1419,7 +1420,9 @@ class SessionTrie:
                       if k in alive and k not in theme_keywords}
             n_sticky = len(sticky)
             theme_keywords = set(theme_keywords) | sticky
-            new_theme_admitted = set(theme_keywords)   # applied at commit
+            # applied at commit. A wider cutoff counts for its own turn only
+            if theme_percentile >= own:
+                new_theme_admitted = set(theme_keywords)
 
         # Per-file branches: inject each attachment's synthetic root keyword
         # AFTER theme profiling (so the percentile threshold sees only real

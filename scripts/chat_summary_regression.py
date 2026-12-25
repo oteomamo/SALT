@@ -175,6 +175,15 @@ def check_overrides(tmp, tok, mdl, device):
     assert flatter["stats"]["theme_percentile_used"] == trie.config["theme_percentile"]
     assert set(flatter["selected_sent_idx"]) != set(base["selected_sent_idx"]), (
         "a lam of 0.2 selected exactly what 0.5 selects")
+    compress(trie, tok, mdl, device, stable_keys=True)["commit"](save=False)
+    kept = set(trie.theme_admitted)
+    wider = compress(trie, tok, mdl, device, stable_keys=True,
+                     theme_percentile=0.4)
+    wider["commit"](save=False)
+    assert wider["stats"]["theme_keywords_total"] > len(kept)
+    assert kept and trie.theme_admitted == kept, (
+        "one turn with a lower percentile left themes behind for good: "
+        f"{sorted(trie.theme_admitted - kept)}")
     for bad in ({"lam": 1.0}, {"lam": 0.0}, {"theme_percentile": 1.0},
                 {"theme_percentile": -0.1}):
         try:
@@ -184,8 +193,9 @@ def check_overrides(tmp, tok, mdl, device):
         else:
             raise AssertionError(f"{bad} was accepted")
     print("B. overrides: a lower percentile admits more themes, a lower lam "
-          "changes the selection, and a value outside its range is refused "
-          "by name")
+          "changes the selection, the wider themes of one turn are gone at "
+          "the next one also under stable keys, and a value outside its "
+          "range is refused by name")
 
 
 def check_profile_paths(tmp, tok, mdl, device):
