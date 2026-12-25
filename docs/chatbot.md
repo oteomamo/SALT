@@ -20,7 +20,8 @@ saltChat --add Qwen/Qwen2.5-0.5B-Instruct --alias qwen05
 
 `--add` and `/add` read the model's own `config.json` first and print a
 warning when this environment cannot load that model, then download it
-anyway.
+anyway. They fetch the weights in one form, however many a repository
+holds, and register the model once all of them are there.
 
 Chat, optionally seeding the trie with a document:
 

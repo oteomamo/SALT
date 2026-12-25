@@ -11,9 +11,9 @@ salt/models/<alias>/
 
 Weights are never copied: registering downloads through
 `huggingface_hub.snapshot_download` (reusing `~/.cache/huggingface/hub`) and
-symlinks the snapshot, so a model already on disk registers instantly and
-deleting an entry here never touches the cache. The directory scan is the
-registry - there is no index file.
+symlinks the snapshot, so a model already on disk registers instantly, also
+without a network, and deleting an entry here never touches the cache. The
+directory scan is the registry - there is no index file.
 
 Register a model:
 
@@ -26,6 +26,21 @@ saltChat --list
 Before the download, `--add` fetches the model's own `config.json` and
 prints a warning when this environment cannot load that model, then
 registers it anyway.
+
+Many repositories hold their weights two or three times. `--add` fetches
+one form of them, the `.safetensors` files, or the `.bin` files where there
+are no others, and leaves out the copies for other programs, such as
+`original/`, `onnx/` and GGUF files. When no usable weights arrive, or only
+some of them, it says so and registers nothing. The same command then goes
+on where it stopped.
+
+A model whose weights are gone shows as `missing weights` in `--list`, and
+starting it prints the command that fetches them again. That command ends
+in `--force`, which on the same model keeps the settings in its
+`config.json`, your own edits included, all but a `--dtype` you name.
+Another model under the same alias starts from the defaults. A `weights`
+folder you put into an entry yourself counts as well, and `--add` never
+replaces it.
 
 When the installed transformers builds a model's tokenizer differently
 from the model's own `tokenizer.json`, saltChat writes a `tokenizer`

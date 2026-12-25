@@ -10220,6 +10220,7 @@ def check_add_config(tmp):
         events.append(("snapshot", repo_id, sys.stdout.getvalue()))
         folder = root / "snap" / repo_id.replace("/", "--")
         folder.mkdir(parents=True, exist_ok=True)
+        (folder / "model.safetensors").write_text("x")
         return str(folder)
 
     def add(hf_id, *flags):

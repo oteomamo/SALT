@@ -19,7 +19,8 @@ import shutil
 import subprocess
 import sys
 
-from salt.chat.registry import RegistryError, list_models, resolve_model
+from salt.chat.registry import (RegistryError, list_models,
+                                missing_weights, resolve_model)
 
 
 def compute_capability(gpu_index):
@@ -190,8 +191,7 @@ def main(argv=None):
     except RegistryError as exc:
         sys.exit(str(exc))
     if not cfg.get("downloaded"):
-        sys.exit(f"{cfg['alias']}'s weights are not downloaded - register "
-                 f"again with: saltChat --add {cfg['hf_id']} --force")
+        sys.exit(missing_weights(cfg))
 
     if args.vllm_bin:
         vllm_bin = os.path.expanduser(args.vllm_bin)

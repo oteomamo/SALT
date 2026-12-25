@@ -242,16 +242,15 @@ def _parse_entry(path, index, raw, seen_names):
 
 
 def _resolve(path, entry):
-    from salt.chat.registry import RegistryError, resolve_model
+    from salt.chat.registry import (RegistryError, missing_weights,
+                                    resolve_model)
     try:
         cfg = resolve_model(entry.alias)
     except RegistryError as exc:
         _fail(path, entry.name, str(exc))
-    if not cfg.get("downloaded"):
-        _fail(path, entry.name,
-              f"model {entry.alias!r} is registered but its weights are "
-              f"not downloaded. Fetch them with: saltChat --add "
-              f"{cfg.get('hf_id', entry.alias)}")
+    if not cfg.get("downloaded") and (entry.spawn is not None
+                                      or not Path(cfg["path"]).is_dir()):
+        _fail(path, entry.name, missing_weights(cfg))
     return replace(entry, model=cfg)
 
 

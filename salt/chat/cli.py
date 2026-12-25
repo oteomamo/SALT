@@ -61,7 +61,8 @@ from salt.chat.ingest import IngestWorker, failure_note, left_behind
 from salt.chat.kvtrace import KVTrace
 from salt.chat.pdfio import (FILE_SUFFIXES, ExtractionError, keep_rule,
                              read_document, split_document_sentences)
-from salt.chat.registry import (RegistryError, list_models, register_model,
+from salt.chat.registry import (RegistryError, broken_entries, list_models,
+                                missing_weights, register_model,
                                 resolve_model)
 from salt.chat.runner import TEMPLATE_KEY, make_runner, render_prompt
 from salt.chat import scope as scope_module
@@ -894,16 +895,19 @@ def build_messages(memory_block, tail, user_msg, attachments=None,
 
 
 def print_models(active=None):
-    models = list_models()
-    if not models:
+    models, broken = list_models(), broken_entries()
+    if not models and not broken:
         print("  (none registered - add one with: saltChat --add <hf_id>)")
         return
-    width = max(len(m["alias"]) for m in models)
+    width = max(len(name) for name in [m["alias"] for m in models]
+                + [name for name, _ in broken])
     for m in models:
         mark = "*" if m["alias"] == active else " "
         state = "ready" if m["downloaded"] else "missing weights"
         print(f" {mark} {m['alias']:<{width}}  {m['hf_id']}  "
-              f"[{m['dtype']}, {state}]")
+              f"[{m.get('dtype', 'bfloat16')}, {state}]")
+    for name, fault in broken:
+        print(f"   {name:<{width}}  [config.json cannot be read: {fault}]")
 
 
 def print_table(head, rows, notes=()):
@@ -2886,6 +2890,9 @@ def switch_model(state, name):
               f"Start saltServe {cfg['alias']} on another port and relaunch "
               f"saltChat with --server-url pointing at it.")
         return
+    if not cfg.get("downloaded", True):
+        print(missing_weights(cfg))
+        return
     prev_cfg = state.runner.cfg if state.runner is not None else None
     if state.runner is not None:
         state.runner.unload()  # free before load: never two LLMs on the GPU
@@ -4299,11 +4306,11 @@ def build_parser():
     p.add_argument("--add", metavar="HF_ID",
                    help="download + register a model by HuggingFace id, then exit")
     p.add_argument("--alias", help="short name for --add (default: repo name, lowercased)")
-    p.add_argument("--dtype", default="bfloat16",
-                   choices=["bfloat16", "float16", "float32"],
+    p.add_argument("--dtype", choices=["bfloat16", "float16", "float32"],
                    help="dtype recorded by --add (default: bfloat16)")
     p.add_argument("--force", action="store_true",
-                   help="overwrite an existing registry entry on --add")
+                   help="overwrite an existing registry entry on --add. The "
+                        "same model keeps the settings in its config.json")
     p.add_argument("--list", action="store_true",
                    help="list registered models, then exit")
     p.add_argument("--conversation-id",
@@ -4916,7 +4923,7 @@ def main(argv=None):
         # an index could name different physical cards for BGE and the model
         os.environ["CUDA_DEVICE_ORDER"] = cuda_order
 
-    if args.add:
+    if args.add is not None:
         try:
             cfg = register_model(
                 args.add, alias=args.alias, dtype=args.dtype, force=args.force,
@@ -5106,16 +5113,16 @@ def main(argv=None):
     elif len(models) == 1:
         cfg = models[0]
     else:
-        if models:
+        if models or broken_entries():
             print("Pick a model with --model. Registered models:")
             print_models()
         else:
             print("No models registered yet. Add one with: saltChat --add <hf_id>")
         return 1
-    if not cfg["downloaded"]:
-        print(f"Weights for {cfg['alias']!r} are missing (broken symlink?). "
-              f"Re-register with: saltChat --add {cfg['hf_id']} --force",
-              file=sys.stderr)
+    # a server holds the weights itself, the tokenizer is all it takes here
+    if not cfg["downloaded"] and not (args.backend == "vllm-serve"
+                                      and os.path.isdir(cfg["path"])):
+        print(missing_weights(cfg), file=sys.stderr)
         return 1
 
     cfg = with_reply_limit(cfg, args.max_new_tokens)

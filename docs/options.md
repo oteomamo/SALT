@@ -42,8 +42,8 @@ Models:
 | `--model NAME` | the single registered model, if there is one | load a registered model and start the REPL |
 | `--add HF_ID` | none | download and register a model |
 | `--alias NAME` | derived | short name for `--add` |
-| `--dtype T` | `bfloat16` | weight dtype at registration |
-| `--force` | off | re-register over an existing alias |
+| `--dtype T` | `bfloat16`, or the one already set | weight dtype at registration |
+| `--force` | off | re-register over an existing alias, the same model keeps its settings |
 | `--list` | off | list registered models and exit |
 
 Session:

@@ -34,6 +34,16 @@ CPU only, no model weights. Asserts:
      request, and a copy with a file missing is completed online. The
      table of the token counter waits for the first count, and its
      download has a time limit.
+  9. --add fetches the weights of a repo in one form, .safetensors files
+     before .bin files, and none of the copies for other programs. Weights
+     that did not arrive, or only in part, are refused with the reason and
+     register nothing, a cached copy that lacks its README registers
+     offline, and a model that lost a part is not called ready.
+ 10. The command printed for missing weights, by saltChat, /model,
+     saltServe and a roster, brings them back under the same alias and
+     keeps the settings edited in the entry, all but a named dtype. A
+     weights folder placed by hand is ready and --add leaves it alone, and
+     an entry that cannot be read is named with the reason.
 
 Usage:
     python scripts/chat_models_regression.py
@@ -43,6 +53,8 @@ import contextlib
 import io
 import json
 import os
+import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -61,13 +73,16 @@ if not __debug__:
 import huggingface_hub
 import torch
 import transformers
+from huggingface_hub.errors import LocalEntryNotFoundError
+from huggingface_hub.utils import filter_repo_objects
 from tokenizers import (Tokenizer, decoders, models, pre_tokenizers,
                         trainers)
 from transformers import AutoTokenizer, PreTrainedTokenizerFast
 
 from salt.chat import runner as runner_mod
-from salt.chat import cli, registry, tokload
-from salt.chat.registry import list_models
+from salt.agents.roster import RosterError, load_roster
+from salt.chat import cli, registry, serve, tokload
+from salt.chat.registry import fetch_config, list_models
 from salt.chat.runner import ChatRunner, dtype_keyword, eos_union
 from salt.chat.runner_serve import VLLMServeChatRunner
 from salt.chat.tokload import (PROBE, engine_tokenizer, faithful,
@@ -612,6 +627,253 @@ def check_start():
           "fetched at the first count, with a time limit")
 
 
+SPLIT = ["model.safetensors.index.json", "model-00001-of-00002.safetensors",
+         "model-00002-of-00002.safetensors"]
+BIN = ["pytorch_model.bin.index.json", "pytorch_model-00001-of-00002.bin",
+       "pytorch_model-00002-of-00002.bin"]
+# what each repo holds beside its config and README, and what --add fetches
+REPOS = {
+    "org/split": (SPLIT + ["original/consolidated.00.pth", "metal/model.bin",
+                           "original/model.safetensors"], SPLIT),
+    "org/single": (["model.safetensors", "pytorch_model.bin", "tf_model.h5",
+                    "onnx/model.onnx", "onnx/model.onnx_data", "model.gguf"],
+                   ["model.safetensors"]),
+    "org/mistral": (SPLIT + ["consolidated.safetensors", "tekken.json"],
+                    SPLIT + ["tekken.json"]),
+    "org/native": (["consolidated.safetensors", "params.json"],
+                   ["consolidated.safetensors", "params.json"]),
+    "org/bin": (BIN + ["flax_model.msgpack", "rust_model.ot"], BIN),
+    "org/gguf": (["model-Q4_K_M.gguf", "model-f16.gguf"], None),
+    "org/adapter": (["adapter_model.safetensors", "training_args.bin"], None),
+}
+
+
+class Incomplete(LocalEntryNotFoundError):
+    """What newer hub versions raise for a cached copy with a hole."""
+
+    def __init__(self, path):
+        super().__init__("the cached snapshot is incomplete: README.md")
+        self.snapshot_path = path
+
+
+@contextlib.contextmanager
+def scratch_registry(root, download):
+    """saltChat with its registry in a scratch folder, as run(*argv)."""
+    def run(*argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = cli.main(list(argv))
+        return code, out.getvalue()
+
+    with mock.patch.object(huggingface_hub, "snapshot_download", download), \
+            mock.patch.object(registry, "fetch_config", lambda hf_id: None), \
+            mock.patch.object(registry, "MODELS_DIR", root / "models"):
+        yield run
+
+
+def check_add():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fetched, gone, state = [], [], {}
+
+        def snapshot(repo_id, ignore_patterns=None, **kw):
+            folder = root / "hub" / repo_id
+            names = ["config.json", "README.md"] + REPOS[repo_id][0]
+            for name in filter_repo_objects(names,
+                                            ignore_patterns=ignore_patterns):
+                if name not in gone:
+                    fetched.append(name)
+                    (folder / name).parent.mkdir(parents=True, exist_ok=True)
+                    (folder / name).write_text("x")
+            if state.get("raise") is KeyboardInterrupt:
+                raise KeyboardInterrupt
+            if state.get("raise"):
+                raise state["raise"](str(folder))
+            return str(folder)
+
+        with scratch_registry(root, snapshot) as run:
+            for repo, (_, want) in REPOS.items():
+                fetched.clear()
+                code, said = run("--add", repo)
+                got = sorted(set(fetched) - {"config.json", "README.md"})
+                if want is None:
+                    assert code == 1 and "no weights" in said, (
+                        repo, code, said)
+                    continue
+                assert code == 0 and got == sorted(want), (repo, got, said)
+            aliases = [m["alias"] for m in list_models()]
+            assert aliases == ["bin", "mistral", "native", "single",
+                               "split"], aliases
+            assert all(m["downloaded"] for m in list_models())
+
+            # the network went away after config.json, or half way through
+            for lost, words in ((SPLIT, "no weights"),
+                                (SPLIT[2:], "1 of the 2 weight files")):
+                gone[:] = lost
+                shutil.rmtree(root / "hub" / "org" / "split")
+                code, said = run("--add", "org/split", "--alias", "again")
+                assert code == 1 and words in said, (code, said)
+                assert not (root / "models" / "again").exists()
+            said = run("--list")[1]
+            assert "org/split  [bfloat16, missing weights]" in said, said
+            assert said.count("ready") == 4, said
+
+            state["raise"] = Incomplete
+            code, said = run("--add", "org/split", "--alias", "again")
+            assert code == 1 and "1 of the 2 weight files" in said, said
+            gone[:] = ["README.md"]
+            assert run("--add", "org/split", "--alias", "again")[0] == 0
+            assert registry.resolve_model("again")["downloaded"]
+            state["raise"] = LocalEntryNotFoundError
+            code, said = run("--add", "org/single", "--alias", "off")
+            assert code == 1 and "Download failed" in said, said
+            state["raise"] = KeyboardInterrupt
+            code, said = run("--add", "org/single", "--alias", "off")
+            assert code == 1 and "goes on where it stopped" in said, said
+            with mock.patch.object(registry, "fetch_config", fetch_config), \
+                    mock.patch.object(huggingface_hub, "hf_hub_download",
+                                      side_effect=KeyboardInterrupt):
+                assert run("--add", "org/single", "--alias", "off") == (
+                    code, said)
+            assert not (root / "models" / "off").exists()
+    print("9. --add: one form of the weights is fetched, whatever else a repo "
+          "holds, missing or partial weights are refused and register "
+          "nothing, and a cached copy without its README registers offline")
+
+
+def model_folder(folder, *names, size=200):
+    """A folder that looks like a model on disk."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        (folder / name).write_text("x" * size)
+    (folder / "config.json").write_text(json.dumps({"model_type": "llama"}))
+    return folder
+
+
+@contextlib.contextmanager
+def scratch_hub():
+    """A scratch registry and download cache, as (their folder, run)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(os.path.realpath(tmp))
+
+        def snapshot(repo_id, **kw):
+            return str(model_folder(cached(root, repo_id),
+                                    "model.safetensors"))
+
+        with scratch_registry(root, snapshot) as run:
+            yield root, run
+
+
+def cached(root, repo_id):
+    return (root / "hub" / f"models--{repo_id.replace('/', '--')}"
+            / "snapshots" / "main")
+
+
+def said_by(call, *args):
+    """What a call prints or ends the program with."""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        try:
+            call(*args)
+        except (SystemExit, RosterError) as exc:
+            print(exc)
+    return out.getvalue()
+
+
+def check_entries():
+    with scratch_hub() as (root, run):
+        entries = root / "models"
+        command = "saltChat --add org/one --alias mine --force"
+        unloaded = []
+        state = SimpleNamespace(
+            max_new_tokens=None, backend="hf", runner=SimpleNamespace(
+                alias="other", unload=lambda: unloaded.append(1)))
+
+        def settings(alias, **changes):
+            path = entries / alias / "config.json"
+            cfg = {**json.loads(path.read_text()), **changes}
+            path.write_text(json.dumps(cfg))
+            assert cfg.pop("registered_at") and cfg.pop("alias") == alias
+            return cfg
+
+        def roster(**where):
+            path = root / "roster.json"
+            path.write_text(json.dumps({"version": "salt-roster/1", "models": [
+                {"name": "w", "alias": "mine", "role": "worker", **where}]}))
+            return said_by(load_roster, str(path))
+
+        spawn = {"spawn": {"gpu": "0"}}
+        attach = {"server_url": "http://localhost:1"}
+        assert run("--add", "org/one", "--alias", "mine")[0] == 0
+        edited = settings("mine", dtype="float16", enforce_eager=True,
+                          attn_implementation="eager",
+                          gen={"temperature": 0, "chat_template_kwargs": {
+                              "enable_thinking": False}})
+        shutil.rmtree(root / "hub")
+        for said in (run("--model", "mine")[1], said_by(serve.main, ["mine"]),
+                     said_by(cli.switch_model, state, "mine"),
+                     roster(**spawn), roster(**attach)):
+            assert command in said, said
+        assert not unloaded
+        code, said = run(*shlex.split(command)[1:])
+        assert code == 0 and settings("mine") == edited, said
+        assert run("--list")[1].count("ready") == 1
+        code, said = run("--add", "org/one", "--alias", "mine")
+        assert code == 1 and command in said, said
+        assert run(*shlex.split(command)[1:], "--dtype", "float32")[0] == 0
+        assert settings("mine") == {**edited, "dtype": "float32"}
+        assert run("--add", "org/two", "--alias", "mine", "--force")[0] == 0
+        fresh = settings("mine")
+        assert fresh["dtype"] == "bfloat16" and "enforce_eager" not in fresh
+        assert fresh["gen"]["top_p"] == 0.9, fresh
+
+        # a server that runs elsewhere needs no weights on this machine
+        shutil.rmtree(root / "hub")
+        model_folder(cached(root, "org/two"))
+        assert "missing weights" in run("--list")[1]
+        assert "--force" in roster(**spawn) and not roster(**attach)
+        with mock.patch.object(cli, "load_bge", side_effect=Loading):
+            started = False
+            try:
+                run("--model", "mine", "--backend", "vllm-serve")
+            except Loading:
+                started = True
+        assert started, "a chat with a server asked for local weights"
+
+        # weights in the entry itself, and a model in place of an entry
+        placed = model_folder(entries / "hand" / "weights",
+                              "model.safetensors")
+        (entries / "hand" / "config.json").write_text(
+            json.dumps({"hf_id": "org/one"}))
+        whole = model_folder(entries / "whole", "model.safetensors")
+        said = run("--list")[1]
+        assert re.search(r"hand +org/one  \[bfloat16, ready\]", said), said
+        assert re.search(r"whole +\[config.json .* no hf_id\]", said), said
+        before = {p: p.read_bytes() for folder in (placed, whole)
+                  for p in folder.iterdir()}
+        for alias in ("hand", "whole"):
+            code, said = run("--add", "org/one", "--alias", alias, "--force")
+            assert code == 1 and "put there by hand" in said, said
+        assert before == {p: p.read_bytes() for p in before}
+        (placed / "model.safetensors").rename(placed / SPLIT[1])
+        assert f"in the folder {placed}" in run("--model", "hand")[1]
+
+        # an entry nobody can read is named, and can be written anew
+        for text, reason in (("{oops", "Expecting property name"),
+                             ("[]", "it names no hf_id")):
+            (entries / "mine" / "config.json").write_text(text)
+            said = run("--list")[1]
+            assert f"mine   [config.json cannot be read: {reason}" in said, (
+                said)
+            code, said = run("--model", "mine")
+            assert code == 1 and reason in said and "mine/" in said, said
+        assert run(*shlex.split(command)[1:])[0] == 0
+        assert run("--list")[1].count("ready") == 1
+    print("10. registry entries: the printed command brings the weights back "
+          "and keeps the settings, folders placed by hand count and are left "
+          "alone, and an entry that cannot be read is named")
+
+
 def main():
     check_fixtures()
     check_registered()
@@ -620,6 +882,8 @@ def main():
     check_no_gpu()
     check_limit()
     check_start()
+    check_add()
+    check_entries()
     print("PASS")
 
 
