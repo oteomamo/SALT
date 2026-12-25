@@ -608,7 +608,9 @@ def write_roster(fit, session_dir):
     if not fit.ok:
         raise ProvisionError("a roster that does not fit is never written")
     folder = Path(session_dir)
-    folder.mkdir(parents=True, exist_ok=True)
+    # it becomes the conversation's folder, so other accounts are kept out
+    folder.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    folder.mkdir(mode=0o700, exist_ok=True)
     path = folder / ROSTER_FILENAME
     path.unlink(missing_ok=True)    # it could be a link to another place
     path.write_text(fit.text())

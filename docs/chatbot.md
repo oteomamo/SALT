@@ -668,6 +668,18 @@ session folder. If any sentence text has to be removed because its
 vector was lost, the text itself is kept in that record, so nothing
 disappears without a trace.
 
+## Who can read a conversation
+
+A conversation holds what was said and the text of the files attached to
+it, so its folder under `salt/chat/sessions/` is created for your account
+alone. Folders made by an earlier version keep the rights they have, and
+on many machines those let every other account read them. One command
+closes all of them:
+
+```bash
+chmod 700 salt/chat/sessions
+```
+
 ## The kv ledger
 
 Every turn is recorded in a per-conversation KV ledger under

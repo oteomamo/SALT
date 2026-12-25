@@ -69,6 +69,9 @@ worker mirroring chat_turn's order - and asserts:
      refused too and nothing is written through it. A session saved with
      every switch on, also one given as a numpy number, opens again as it
      was saved, and so does one with the nine fields of the first version.
+ 21. A new conversation folder, and a sessions folder made for it, are
+     open to this account alone, also when a fitted roster comes first.
+     Folders that are there already keep the rights they have.
 
 Needs the BGE encoder (fetched to the HF cache on first use). The CPU
 run takes under a minute. Refuses to run under `python -O`.
@@ -623,6 +626,38 @@ def check_plain(tmp, tok, mdl, device):
           "opens as saved")
 
 
+def check_private(tmp):
+    from salt.agents import provision
+
+    def rights(path):
+        return oct(path.stat().st_mode & 0o777)
+
+    fit = SimpleNamespace(ok=True, text=lambda: "{}")
+    before = os.umask(0o002)
+    try:
+        root = tmp / "private" / "sessions"
+        first = SessionTrie("first", cache_dir=root, model_name=BGE_MODEL)
+        assert rights(root) == rights(first.cache_dir) == "0o700", (
+            rights(root), rights(first.cache_dir))
+        other = tmp / "fitted" / "sessions" / "auto"
+        provision.write_roster(fit, other)
+        assert rights(other) == rights(other.parent) == "0o700"
+
+        # nobody asked for the folders that are there to be closed
+        root.chmod(0o755)
+        first.cache_dir.chmod(0o775)
+        again = SessionTrie("first", cache_dir=root, model_name=BGE_MODEL)
+        again.save()
+        assert rights(root) == "0o755"
+        assert rights(again.cache_dir) == "0o775"
+        new = SessionTrie("second", cache_dir=root, model_name=BGE_MODEL)
+        assert rights(new.cache_dir) == "0o700"
+    finally:
+        os.umask(before)
+    print("rights: a new conversation is closed to other accounts, and a "
+          "folder that was there is left as it was")
+
+
 def run_transcript(mode, cache_dir, tok, mdl, device, budget):
     """One full session in the given mode, mirroring chat_turn's order.
     Returns (trie, per-turn log, worker-or-None)."""
@@ -1122,6 +1157,9 @@ def main():
         check_told(tmp, tok, mdl, args.device)
         # assert 23: nothing in a saved file is run
         check_plain(tmp, tok, mdl, args.device)
+
+        # assert 21: who may look into a conversation
+        check_private(tmp)
 
         # assert 14: the word-budget cap (W20)
         ckw = dict(tokenizer=tok, model=mdl, device=args.device)

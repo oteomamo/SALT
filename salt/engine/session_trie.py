@@ -264,7 +264,7 @@ class SessionTrie:
         base = Path(cache_dir) if cache_dir else (Path(__file__).parent / "session_cache")
         self.conversation_id = conversation_id
         self.cache_dir = base / conversation_id
-        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        self.make_folder()
         self.config = {
             "conversation_id": conversation_id,
             "model_name": model_name,
@@ -279,6 +279,12 @@ class SessionTrie:
         self._blank()
         self._refuse_links()
         self._loaded = self.load()
+
+    def make_folder(self):
+        """The folder of its files. It holds what was said, so other
+        accounts are kept out of it."""
+        self.cache_dir.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.cache_dir.mkdir(mode=0o700, exist_ok=True)
 
     def _refuse_links(self):
         """SALT makes no links in here. What it writes about a session

@@ -131,7 +131,9 @@ class KVTrace:
                     model_id, ts_start, ts_end, prompt_tokens=None,
                     extra=None):
         """Append one turn's ledger entry; returns the event record."""
-        self.dir.mkdir(parents=True, exist_ok=True)
+        # its conversation's folder, should somebody have deleted it
+        self.dir.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.dir.mkdir(exist_ok=True)
         self._write_manifest()
 
         def n_tok(text):

@@ -81,6 +81,11 @@ puts its own new turns after the ones already on disk. After an update,
 restart the ones that are still running, since a version from before
 3.0.65 saves over the others.
 
+A new conversation can be read by your account alone, and so can the
+whole sessions folder when the server creates it. Folders that are
+already there keep the rights they have. `chmod 700` on the sessions
+folder closes everything in it to the other accounts of the machine.
+
 No GPU is required. On a machine without one the encoder runs on the
 CPU, which is slower per call and needs nothing installed beyond the
 package. `--gpu`, `--device` and `--bge-device` put it on a card when

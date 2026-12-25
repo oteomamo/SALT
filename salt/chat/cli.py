@@ -615,7 +615,8 @@ class ChatState:
         # only expose the attachment once the write has succeeded
         text = text.encode("utf-8", errors="replace").decode("utf-8")
         d = self.attachments_dir()
-        d.mkdir(parents=True, exist_ok=True)
+        d.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        d.mkdir(exist_ok=True)
         (d / (name + ".txt")).write_text(text, encoding="utf-8")
         self.full_attachments[name] = text
         # the live dict is the order the prompt renders, so it is the

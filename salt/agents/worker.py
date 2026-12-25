@@ -343,7 +343,8 @@ class WorkerHandle:
                     f"Point the entry at it with server_url to attach "
                     f"instead, or give spawn a free port.")
             argv = spawn_argv(self.entry, port)
-            d.mkdir(parents=True, exist_ok=True)
+            d.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            d.mkdir(exist_ok=True)
             log_path = d / f"{self.name}.log"
             try:
                 # appended, never truncated: a restart's log has to keep
