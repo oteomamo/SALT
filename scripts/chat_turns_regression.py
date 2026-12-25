@@ -11,19 +11,24 @@ sessions kept under a temporary directory. Groups:
   B. CONVERSATION MODE - the default: every item enters the one launch
      session, the memory builds across them (a later turn's prompt
      carries an earlier item's words), and the rows carry the shipped
-     keys and no session field.
+     keys, the session among them.
   C. INDEPENDENT MODE - every item runs in a fresh session named after
      the launch id and its own, no later prompt carries an earlier
      item's words, every row names its session, a document is attached
      to the session of the item after it and to no other, a repeated id
-     never resumes another item's memory, and each session persists on
-     disk under its own id.
+     or a run repeated under the same id never resumes an earlier
+     memory, and each session persists on disk under its own id. On
+     --turns-resume an item that is asked again gets a fresh session
+     and the document of an answered one is not attached again.
   D. LONG RUNS - every turn prints its time and an ETA on the error
      stream and never in the transcript, a failing turn
      writes its row with the error and the run goes on, --turns-resume
      keeps the file, skips the items it already answers, retries a
-     failed one and never skips a document, and --turns-timeout sets
-     the served client's stall timeout or says it does not apply.
+     failed one and never skips a document, a launch that names no
+     session goes on in the one the rows name, says so when the memory
+     of the skipped items is missing and stops when they name several,
+     and --turns-timeout sets the served client's stall timeout or says
+     it does not apply.
   E. RICHER ROWS - every row carries the turn's seconds, the prompt
      tokens and the engine stats as the runner left them for that turn
      and never a previous one, a thinking model's reasoning lands under
@@ -105,7 +110,7 @@ if not __debug__:
 BGE_MODEL = "BAAI/bge-small-en-v1.5"
 BASE = "turns_base"
 ROW_KEYS = {"id", "turn", "question", "answer", "seconds", "prompt_tokens",
-            "engine"}
+            "engine", "conversation"}
 ITEMS = [
     {"id": "zeppelin", "puzzle": "The zeppelin mooring mast in Lakehurst "
                                   "needs a new hydrogen manifold gasket. "
@@ -195,6 +200,28 @@ def read_rows(path):
             path.read_text(encoding="utf-8").splitlines()]
 
 
+def launch(root, tok, mdl, *argv, **runner):
+    """One whole launch with only the models stood in for: its exit
+    status, both streams, and the runner, None when none was loaded."""
+    from salt.chat import cli
+    made = []
+
+    def make_runner(*args, **kwargs):
+        made.append(_FakeRunner(tok, **runner))
+        return made[0]
+
+    entry = {"alias": "fake", "hf_id": "test/fake", "path": "-",
+             "downloaded": True, "gen": {}}
+    out, err = io.StringIO(), io.StringIO()
+    with mock.patch.multiple(
+            cli, SESSIONS_DIR=root, LEAVE_SIGNALS=[],
+            leave_on_signals=lambda: None, load_bge=lambda *a: (tok, mdl),
+            list_models=lambda: [entry], make_runner=make_runner), \
+            redirect_stdout(out), redirect_stderr(err):
+        code = cli.main(["--device", "cpu", *map(str, argv)])
+    return code, out.getvalue(), err.getvalue(), made[0] if made else None
+
+
 def prompt_text(messages):
     return "\n".join(m["content"] for m in messages)
 
@@ -205,29 +232,37 @@ def check_parsing():
     p = cli.build_parser()
     assert p.parse_args([]).turns_mode == "conversation"
     assert p.parse_args(["--turns-mode", "independent"]).turns_mode == "independent"
-    taken = set()
-    assert cli.item_session_id("run", "zeppelin", taken) == "run-zeppelin"
-    assert cli.item_session_id("run", "sourdough/loaf 2", taken) == "run-sourdough_loaf_2"
-    assert cli.item_session_id("run", "zeppelin", taken) == "run-zeppelin-2"
-    assert cli.item_session_id("run", 7, taken) == "run-7"
-    assert cli.item_session_id("run", "...", taken) == "run-item"
-    for cid in taken:
+    sessions = cli.SESSIONS_DIR
+    with tempfile.TemporaryDirectory() as root:
+        cli.SESSIONS_DIR = Path(root)
+        try:
+            names = [cli.item_session_id("run", label) for label in (
+                "zeppelin", "sourdough/loaf 2", "zeppelin", 7, "...",
+                "\u6771\u4eac", "\u5927\u962a", "x" * 300)]
+        finally:
+            cli.SESSIONS_DIR = sessions
+    assert names == ["run-zeppelin", "run-sourdough_loaf_2", "run-zeppelin-2",
+                     "run-7", "run-item", "run-item-2", "run-item-3",
+                     "run-" + "x" * 80], names
+    for cid in names:
         assert cli.valid_session_id(cid), cid
     print("A. parsing: the mode and its default are on the parser, and an "
           "item id becomes a safe, unique session name")
 
 
-def run(tmp, tok, mdl, device, items, mode="conversation", label="run"):
+def run(tmp, tok, mdl, device, items, mode="conversation", label="run",
+        resume=False, fail_on=None):
     from salt.chat import cli
     root = tmp / label
-    root.mkdir()
+    root.mkdir(exist_ok=True)
     sessions, cli.SESSIONS_DIR = cli.SESSIONS_DIR, root
     try:
-        state = make_state(root, tok, mdl, device, ["--turns-mode", mode])
+        state = make_state(root, tok, mdl, device, ["--turns-mode", mode],
+                           fail_on=fail_on)
         out = root / "out.jsonl"
         with redirect_stdout(io.StringIO()):
             cli.run_turns(state, cli.load_turns(write_items(root, items)),
-                          str(out), mode=mode)
+                          str(out), mode=mode, resume=resume)
         rows = [json.loads(l) for l in out.read_text(encoding="utf-8").splitlines()]
         return state, rows, root
     finally:
@@ -246,7 +281,7 @@ def check_conversation(tmp, tok, mdl, device):
     assert sorted(p.name for p in root.iterdir() if p.is_dir()) == [BASE], (
         sorted(p.name for p in root.iterdir()))
     print("B. conversation mode: one session, memory builds across the "
-          "items, rows carry the shipped keys and no session field")
+          "items, rows carry the shipped keys and name the session")
 
 
 def check_independent(tmp, tok, mdl, device):
@@ -254,7 +289,7 @@ def check_independent(tmp, tok, mdl, device):
                             label="indep")
     assert [r["conversation"] for r in rows] == [
         f"{BASE}-zeppelin", f"{BASE}-sourdough_loaf_2", f"{BASE}-zeppelin-2"], rows
-    assert all(set(r) == ROW_KEYS | {"conversation"} for r in rows), rows
+    assert all(set(r) == ROW_KEYS for r in rows), rows
     for msgs in state.runner.prompts[1:]:
         text = prompt_text(msgs)
         assert "hydrogen manifold gasket" not in text, (
@@ -265,6 +300,16 @@ def check_independent(tmp, tok, mdl, device):
     for cid in (f"{BASE}-zeppelin", f"{BASE}-sourdough_loaf_2",
                 f"{BASE}-zeppelin-2"):
         assert cid in dirs, dirs
+        assert not (root / cid).stat().st_mode & 0o077, "open to other accounts"
+    # the same run once more opens none of the sessions the first one left
+    state, rows, root = run(tmp, tok, mdl, device, ITEMS, "independent",
+                            label="indep")
+    assert [r["conversation"] for r in rows] == [
+        f"{BASE}-zeppelin-3", f"{BASE}-sourdough_loaf_2-2",
+        f"{BASE}-zeppelin-4"], rows
+    assert not any("noted point" in prompt_text(m)
+                   for m in state.runner.prompts), (
+        "a repeated run was shown the answers of the first one")
     # a document rides into the item after it and no further
     doc = root / "notes.txt"
     doc.write_text(DOC_TEXT, encoding="utf-8")
@@ -279,10 +324,21 @@ def check_independent(tmp, tok, mdl, device):
     first, second = state.runner.prompts
     assert "drip line" in prompt_text(first), "the document did not reach the item after it"
     assert "drip line" not in prompt_text(second), "the document leaked into the next item"
+    # resumed, an answered item's document stays where it is, and an item
+    # asked again starts from nothing again
+    _, rows, _ = run(tmp, tok, mdl, device, items, "independent",
+                     label="indep_doc", fail_on=2)
+    assert "error" in rows[2] and rows[2]["conversation"] == f"{BASE}-c-2", rows
+    state, rows, root = run(tmp, tok, mdl, device, items, "independent",
+                            label="indep_doc", resume=True)
+    assert len(state.runner.prompts) == 1 and len(rows) == 4, rows
+    assert rows[3]["id"] == "c" and rows[3]["conversation"] == f"{BASE}-c-3", rows
+    assert not (root / f"{BASE}-a-3").exists(), "a document was attached for nothing"
     print("C. independent mode: a fresh session per item named after the "
           "launch and item ids, no memory across items, rows name their "
-          "session, a document rides into the item after it only, a "
-          "repeated id never resumes another item, sessions persist")
+          "session, a document rides into the item after it only, neither "
+          "a repeated id, a repeated run nor a resumed one opens an "
+          "earlier item's memory, sessions persist")
 
 
 def check_long_runs(tmp, tok, mdl, device):
@@ -335,6 +391,27 @@ def check_long_runs(tmp, tok, mdl, device):
         with redirect_stdout(io.StringIO()) as buf:
             cli.run_turns(state, cli.load_turns(write_items(root, items, "t2.json")), str(out2), resume=True)
         assert "attach>" in buf.getvalue() and buf.getvalue().count("skipped") == 1
+        # a launch that names no session goes on in the one the rows name
+        script, out3 = write_items(root, ITEMS, "t3.json"), root / "out3.jsonl"
+        again = ("--turns", script, "--turns-out", out3, "--turns-resume")
+        launch(root, tok, mdl, *again[:4], fail_on=2)
+        _, said, err, runner = launch(root, tok, mdl, *again)
+        rows = read_rows(out3)
+        assert len(rows) == 4 and len({r["conversation"] for r in rows}) == 1, rows
+        assert "Resumed session" in said and "note" not in err, (said, err)
+        assert "hydrogen manifold gasket" in prompt_text(runner.prompts[0]), (
+            "the resumed run had forgotten the items it skipped")
+        # rows of an earlier version name none, rows of several sessions stop
+        for row, cid in zip(rows, ("one", "one", "two", "one")):
+            row["conversation"] = cid
+        out3.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        code, _, err, runner = launch(root, tok, mdl, *again)
+        assert code == 1 and runner is None and "name 2 sessions" in err, err
+        for row in rows:
+            del row["conversation"]
+        out3.write_text("".join(json.dumps(r) + "\n" for r in rows[:2]))
+        _, _, err, runner = launch(root, tok, mdl, *again)
+        assert len(runner.prompts) == 2 and "asked without them" in err, err
         # the stall timeout reaches a served client and is declined elsewhere
         state = make_state(root, tok, mdl, device)
         state.runner.read_timeout = None
@@ -356,6 +433,7 @@ def check_long_runs(tmp, tok, mdl, device):
     print("D. long runs: every turn reports time and ETA, a failing turn "
           "keeps its row with the error and the run goes on, resume skips "
           "answered items and retries the failed one and never a document, "
+          "and goes on in the session the rows name, "
           "the stall timeout reaches a served client and is declined "
           "elsewhere, and the launch checks refuse a bad timeout or a "
           "resume without an output file")

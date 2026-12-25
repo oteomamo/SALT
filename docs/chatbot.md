@@ -201,22 +201,23 @@ Every backend works, so the same file can drive a persistent server. Each
 turn prints its id and the model's reply. Add `--turns-out results.jsonl`
 to also append one row per turn, so the run can be reviewed or scored
 afterward. A row carries the id, the turn number, the question and the
-answer, the seconds the turn took, the prompt tokens the model saw and,
-on a served backend, the engine's prefix-cache counts. When a thinking
-model reasoned first, its reasoning lands under `think` and the answer
-holds only what it said, which is also all that memory keeps. A reply
-that was cut short is marked: `reply_end` is `length` when it stopped at
-its token limit and `interrupted` after a Ctrl-C. An item's other fields,
-a dataset's category or split for instance, ride along under `item`.
+answer, the seconds the turn took, the prompt tokens the model saw, the
+session it ran in and, on a served backend, the engine's prefix-cache
+counts. When a thinking model reasoned first, its reasoning lands under
+`think` and the answer holds only what it said, which is also all that
+memory keeps. A reply that was cut short is marked: `reply_end` is `length`
+when it stopped at its token limit and `interrupted` after a Ctrl-C. An
+item's other fields, a dataset's category or split for instance, ride along
+under `item`.
 
 `--turns-mode` says how the items relate. The default, `conversation`,
-feeds them into one session so the memory builds across them. For a file
-of unrelated items, such as a set of puzzles, `--turns-mode independent`
-runs each item in a fresh session named after the launch id and the item's
-id, so no item sees another's memory, and each row of `--turns-out` names
-the session it ran in. A document item is attached to the session of the
-item that follows it. Every session stays on disk and can be resumed by
-its id.
+feeds them into one session so the memory builds across them. For a file of
+unrelated items, such as a set of puzzles, `--turns-mode independent` runs
+each item in a fresh session named after the launch id and the item's id,
+so no item sees another's memory. A name that is taken gets a number, so
+running the same file again never opens the sessions of the first run. A
+document item is attached to the session of the item that follows it. Every
+session stays on disk and can be resumed by its id.
 
 A long run reports itself and survives interruptions. After every turn a
 line on the error stream gives that turn's time, the elapsed time and an
@@ -229,12 +230,15 @@ interrupts, whose row keeps what was written.
 
 `--turns-resume` keeps an existing `--turns-out` file and skips every item
 it already holds an answer for, so a run that was stopped continues where
-it left off. An item without an answer runs again, and its row says why
-under `error`: the turn failed or was interrupted, the reply came back
-empty or ended inside its reasoning, or the worker it went to did not
-answer. Raise `--max-new-tokens` before resuming a run whose replies ended
-in their reasoning. Items are matched by id, and those that share an id by
-their place in the file as well.
+it left off. Without `--conversation-id` it goes on in the session the file
+names, so the remaining questions still see the earlier answers. A file
+written before the rows named their session needs the id. An item without
+an answer runs again, and its row says why under `error`: the turn failed
+or was interrupted, the reply came back empty or ended inside its
+reasoning, or the worker it went to did not answer. Raise
+`--max-new-tokens` before resuming a run whose replies ended in their
+reasoning. Items are matched by id, and those that share an id by their
+place in the file as well.
 
 A run scores itself when its items carry a reference answer. An item's
 `gold`, `answer`, `solution` or `expected` field is the reference, or

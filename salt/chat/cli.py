@@ -4288,18 +4288,22 @@ def load_turns(path, field=None, gold_field=None, template=None):
 TURNS_MODES = ("conversation", "independent")
 
 
-def item_session_id(base, label, taken):
+def item_session_id(base, label):
     """The session an independent item runs in: the launch id plus the
-    item's own, made safe for a directory name, and made unique when a
-    file repeats an id so no item ever resumes another's memory."""
+    item's own, made safe for a directory name, and numbered when there
+    is a session of that name, so no item ever resumes a memory. Its
+    folder is made here, which keeps the name from another run, and is
+    open to this account alone."""
     safe = re.sub(r"[^A-Za-z0-9._-]", "_", str(label)).strip("._-") or "item"
-    cid = f"{base}-{safe}"
+    name = cid = f"{base}-{safe[:80]}"
     n = 1
-    while cid in taken:
-        n += 1
-        cid = f"{base}-{safe}-{n}"
-    taken.add(cid)
-    return cid
+    while True:
+        try:
+            (SESSIONS_DIR / cid).mkdir(mode=0o700, parents=True)
+            return cid
+        except FileExistsError:
+            n += 1
+            cid = f"{name}-{n}"
 
 
 def output_rows(out_path):
@@ -4323,6 +4327,33 @@ def answered_turns(out_path, repeated=()):
     again."""
     return {scoring.item_key(row, repeated) for row in output_rows(out_path)
             if scoring.answered(row)}
+
+
+def resumed_session(out_path):
+    """The session the rows of an output file were written in, None when
+    they name none. Refused when they name several."""
+    named = {str(row.get("conversation")) for row in output_rows(out_path)
+             if valid_session_id(str(row.get("conversation") or ""))}
+    if len(named) > 1:
+        raise ValueError(f"the rows of {out_path} name {len(named)} sessions. "
+                         f"Resume with --turns-mode independent if that is "
+                         f"how it was run, or name the session to go on in "
+                         f"with --conversation-id")
+    return named.pop() if named else None
+
+
+def answered_items(turns, done, mode, repeated=()):
+    """The places in the script a resumed run skips: the items it already
+    answered and, where every item has a session of its own, the
+    documents that went into theirs."""
+    skip, answered = set(), False
+    for i, item in reversed(list(enumerate(turns))):
+        if item.kind != "doc":
+            answered = scoring.item_key({"id": item.id, "turn": i},
+                                        repeated) in done
+        if answered and (item.kind != "doc" or mode == "independent"):
+            skip.add(i)
+    return skip
 
 
 def scripted_offload(state, item):
@@ -4394,16 +4425,20 @@ def run_turns(state, turns, out_path=None, mode="conversation",
                   "timeout does not apply.")
     repeated = scoring.repeated_ids(turns)
     done = answered_turns(out_path, repeated) if resume and out_path else set()
+    skip = answered_items(turns, done, mode, repeated)
+    if done and mode == "conversation" and not state.trie.n_sentences:
+        print("note: this session holds none of the answers that are skipped, "
+              "so the items left are asked without them. --conversation-id "
+              "names the session they were given in.", file=sys.stderr)
     out = (open(out_path, "a" if resume else "w", encoding="utf-8")
            if out_path else None)
     base = state.trie.conversation_id
-    taken, fresh_needed = set(), True
+    fresh_needed = True
     started, ran, scored = time.monotonic(), 0, []
     try:
         for i, item in enumerate(turns):
             label = item.id if item.id is not None else i
-            key = scoring.item_key({"id": item.id, "turn": i}, repeated)
-            if item.kind != "doc" and key in done:
+            if i in skip:
                 print(f"\n=== turn {i + 1}/{len(turns)} [{label}] skipped, "
                       f"answered in an earlier run ===")
                 if mode == "independent":
@@ -4419,7 +4454,7 @@ def run_turns(state, turns, out_path=None, mode="conversation",
             try:
                 settle(state)
                 if mode == "independent" and fresh_needed:
-                    cid = item_session_id(base, label, taken)
+                    cid = item_session_id(base, label)
                     state.new_trie(cid)
                     before = state.last_round
                     print(f"\n[session {cid}]")
@@ -4478,8 +4513,7 @@ def run_turns(state, turns, out_path=None, mode="conversation",
                     row["reply_end"] = state.last_end
                 if error is not None:
                     row["error"] = error
-                if mode == "independent":
-                    row["conversation"] = state.trie.conversation_id
+                row["conversation"] = state.trie.conversation_id
                 if item.kind != "chat":
                     row["kind"] = item.kind
                 # a plain line under --agent may or may not have been
@@ -5158,14 +5192,14 @@ def build_parser():
     p.add_argument("--turns-out", metavar="FILE", default=None,
                    help="append each --turns answer to this JSONL file as "
                         "{id, turn, question, answer, seconds, "
-                        "prompt_tokens, engine}, plus {think} when the "
+                        "prompt_tokens, engine, conversation}, the last "
+                        "naming the session, plus {think} when the "
                         "model reasoned first, {item} for the item's other "
                         "fields, {gold, correct, match, f1} when the item "
                         "carries a reference answer, {reply_end} when the "
                         "reply was cut short, {error} on a turn that got "
-                        "no answer, {kind, status, "
-                        "worker} on a delegated one and {conversation} "
-                        "under --turns-mode independent")
+                        "no answer, and {kind, status, "
+                        "worker} on a delegated one")
     p.add_argument("--turns-mode", default="conversation",
                    choices=list(TURNS_MODES),
                    help="how --turns items relate: 'conversation' feeds "
@@ -5183,7 +5217,8 @@ def build_parser():
     p.add_argument("--turns-resume", action="store_true",
                    help="under --turns with --turns-out, keep the file and "
                         "skip every item it already holds an answer for, "
-                        "so a stopped run continues where it left off")
+                        "so a stopped run continues where it left off, in "
+                        "the session its rows name")
     p.add_argument("--turns-gold-field", metavar="KEY", default=None,
                    help="which key holds the reference answer in --turns "
                         "items (default: gold, answer, solution or expected "
@@ -5464,6 +5499,9 @@ def main(argv=None):
         try:
             turns = load_turns(args.turns, args.turns_field,
                                args.turns_gold_field, args.turns_template)
+            if (args.turns_resume and args.turns_mode == "conversation"
+                    and not args.conversation_id):
+                args.conversation_id = resumed_session(args.turns_out)
         except (OSError, ValueError, json.JSONDecodeError) as exc:
             print(f"--turns: {exc}", file=sys.stderr)
             return 1
