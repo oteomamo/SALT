@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.87
+## 3.0.0 - 3.0.88
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -308,6 +308,11 @@ the details, and the 2.11 section below lists each step.
 - **3.0.87** Every argument of the `salt-mcp` tools says what it takes.
   Null and `content` are understood, and a name that a tool does not
   have comes back in `warnings`.
+- **3.0.88** `salt-mcp` checks the size of a file before it reads it,
+  takes a path inside its `--doc-root`, and keeps the name of a source
+  to one line. A `~` in `--sessions-dir` is your home folder now. It
+  made a folder named `~` before, and conversations in one have to be
+  moved by hand.
 
 ## 2.11.0 - 2.11.123
 

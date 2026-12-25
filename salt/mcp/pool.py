@@ -172,7 +172,7 @@ class SessionPool:
 
     def __init__(self, cache_dir, capacity=DEFAULT_CAPACITY,
                  budget_pct=0.20, synchronous=False, read_only=False):
-        self.cache_dir = Path(cache_dir)
+        self.cache_dir = Path(cache_dir).expanduser()
         self.capacity = max(1, int(capacity))
         self.budget_pct = budget_pct
         self.synchronous = synchronous
@@ -277,7 +277,9 @@ def validate_id(conversation_id):
     from salt.chat.cli import valid_session_id
     if not isinstance(conversation_id, str) or not valid_session_id(
             conversation_id):
+        shown = str(conversation_id)
         raise SessionError(
-            f"session ids may only contain letters, digits, '.', '_' and "
-            f"'-', and {conversation_id!r} does not")
+            f"a session id is at most 255 letters, digits, '.', '_' and '-' "
+            f"and starts with a letter or a digit, got {shown[:40]!r} "
+            f"({len(shown)} characters)")
     return conversation_id

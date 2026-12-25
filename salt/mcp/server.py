@@ -31,6 +31,7 @@ import argparse
 import atexit
 import logging
 import os
+import re
 import signal
 import sys
 import threading
@@ -74,7 +75,6 @@ def salt_version():
     at while the tree moves on, and the handshake should say what is
     actually running.
     """
-    import re
     from pathlib import Path
     pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
     try:
@@ -492,9 +492,11 @@ def session_memory(engine, pool, conversation_id, query,
 def safe_source_name(name, fallback="document"):
     """The name an excerpt is filed under. Only the last component of
     whatever was passed, so a source name can never point at a place on
-    disk or climb out of the session's own branch."""
+    disk or climb out of the session's own branch, and on one line, so
+    it cannot write a heading of its own into the memory block."""
     from pathlib import Path
-    cleaned = Path(str(name or "")).name.strip()
+    cleaned = re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+", " ",
+                     Path(str(name or "")).name).strip()
     return cleaned or fallback
 
 
@@ -511,14 +513,15 @@ def ingest_document(engine, pool, conversation_id, path=None, text=None,
     conversation at selection time.
 
     A server started with --doc-root reads paths only from under that
-    folder. The check runs on the resolved path, so a symlink pointing
-    out of the root is outside it, and it runs before the file is looked
-    for, so a refusal never reports whether a file beyond the root
-    exists.
+    folder, where a relative one starts. The check runs on the resolved
+    path, so a symlink pointing out of the root is outside it, and it
+    runs before the file is looked for, so a refusal never reports
+    whether a file beyond the root exists.
     """
     from pathlib import Path
-    from salt.chat.pdfio import (ExtractionError, is_protected_unit,
-                                 read_document, split_document_sentences)
+    from salt.chat.pdfio import (PLAIN_SUFFIXES, ExtractionError,
+                                 is_protected_unit, read_document,
+                                 split_document_sentences)
     if pool.read_only:
         refuse_write("salt_ingest_document",
                      "put a document into a conversation's memory")
@@ -528,7 +531,7 @@ def ingest_document(engine, pool, conversation_id, path=None, text=None,
                         "or text")
     n_pages = None
     if path:
-        target = Path(str(path)).expanduser().resolve()
+        target = Path(doc_root or "", Path(str(path)).expanduser()).resolve()
         if doc_root is not None and not target.is_relative_to(doc_root):
             raise ToolError("invalid_argument",
                             f"this server reads documents only from under "
@@ -536,6 +539,15 @@ def ingest_document(engine, pool, conversation_id, path=None, text=None,
                             f"outside it")
         if not target.is_file():
             raise ToolError("not_found", f"no such file: {target}")
+        size = target.stat().st_size
+        if (max_chars and size > 4 * max_chars
+                and target.suffix.lower() in PLAIN_SUFFIXES):
+            # no character takes more than four bytes, so nobody has to
+            # read this one to know
+            raise ToolError("too_large",
+                            f"{target.name} is {size} bytes of text and "
+                            f"this server accepts {max_chars} characters "
+                            f"(--max-ingest-chars)")
         try:
             body, n_pages = read_document(target)
         except (ExtractionError, OSError) as exc:
@@ -548,7 +560,7 @@ def ingest_document(engine, pool, conversation_id, path=None, text=None,
                             f"{target.name} is {len(body)} characters of "
                             f"text and this server accepts {max_chars} "
                             f"(--max-ingest-chars)")
-        name = safe_source_name(source_name or target.name, target.name)
+        name = safe_source_name(source_name, safe_source_name(target.name))
     else:
         body = need_text("salt_ingest_document's text", text, max_chars)
         name = safe_source_name(source_name)
@@ -755,7 +767,7 @@ def build_server(engine, pool=None, roster=None,
                              "from the date and time.",
                  structured_output=True)
     def session_create(
-            conversation_id: says(str, "A name for it, made of letters, "
+            conversation_id: says(str, "A name for it, up to 255 letters, "
                                   "digits, '.', '_' and '-'. Left out, it "
                                   "is given one.") = "") -> dict[str, Any]:
         return guarded(create_session, pool, conversation_id)
@@ -816,8 +828,9 @@ def build_server(engine, pool=None, roster=None,
                  structured_output=True)
     def salt_ingest_document(
             conversation_id: conversation,
-            path: says(str, "A PDF or plain text file for the server to "
-                       "read. Give this or text, not both.") = "",
+            path: says(str, "A .pdf, .txt, .md, .rst or .text file for the "
+                       "server to read: a full path, or one inside its "
+                       "--doc-root. Give this or text, not both.") = "",
             text: says(str, "The text of the document.") = "",
             source_name: says(str, "The name its excerpts are shown under. "
                               "Left out, it is the name of the file.") = ""
@@ -910,7 +923,7 @@ def build_parser():
                         f"(default: {DEFAULT_MAX_CHARS})")
     p.add_argument("--doc-root", default=None, metavar="DIR",
                    help="read documents by path only from under this "
-                        "folder (default: any file this server can read)")
+                        "folder (default: any that this server can read)")
     p.add_argument("--memory-cap", default="auto", metavar="N|auto|off",
                    help="ceiling on the block a memory read returns, in "
                         "tokens counted at 1.6 a word: 'auto' is 4096, a "
@@ -985,7 +998,8 @@ def main(argv=None):
     pool = SessionPool(args.sessions_dir or sessions_root(),
                        capacity=args.max_open_sessions,
                        read_only=args.read_only)
-    roster = load_roster(args.roster) if args.roster else None
+    roster = (load_roster(os.path.expanduser(args.roster)) if args.roster
+              else None)
     server = build_server(Engine(resolve_device(args)), pool, roster,
                           max_chars=args.max_ingest_chars,
                           doc_root=doc_root, memory_cap=memory_cap)

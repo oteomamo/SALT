@@ -86,8 +86,9 @@ FILES_DIR = Path(__file__).resolve().parents[1] / "files"
 FILE_SUFFIXES = {".pdf"} | PLAIN_SUFFIXES
 BGE_MODEL = "BAAI/bge-small-en-v1.5"
 
-# conversation ids become directory names under SESSIONS_DIR
-SESSION_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+# conversation ids become directory names under SESSIONS_DIR, and those
+# end at 255 letters
+SESSION_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,254}")
 
 # seam: system-prompt wording is a later tuning knob
 SYSTEM_PROMPT = "You are a helpful assistant."
@@ -3131,7 +3132,8 @@ def handle_command(line, state):
     elif cmd == "/new":
         cid = rest[0] if rest else fresh_conversation_id()
         if not valid_session_id(cid):
-            print("Session ids may only contain letters, digits, '.', '_', '-'.")
+            print("A session id is at most 255 letters, digits, '.', '_' "
+                  "and '-', and starts with a letter or a digit.")
             return True
         try:
             trie = state.new_trie(cid)
@@ -4954,7 +4956,8 @@ def main(argv=None):
         print("No CUDA GPU found: running on the CPU, which is slower.")
 
     if args.conversation_id and not valid_session_id(args.conversation_id):
-        print("--conversation-id may only contain letters, digits, '.', '_', '-'.",
+        print("--conversation-id takes at most 255 letters, digits, '.', "
+              "'_' and '-', and starts with a letter or a digit.",
               file=sys.stderr)
         return 1
     budget = normalize_budget(args.budget_pct)

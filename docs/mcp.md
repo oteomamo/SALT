@@ -102,7 +102,7 @@ there is one.
 | `--sessions-dir` | where conversations live (default: the folder saltChat uses) |
 | `--max-open-sessions` | how many conversations stay open at once (default: 8) |
 | `--max-ingest-chars` | longest text one call may carry (default: 400000) |
-| `--doc-root` | read documents by path only from under this folder (default: any file the server can read) |
+| `--doc-root` | read documents by path only from under this folder (default: any PDF or text file the server can read) |
 | `--memory-cap` | ceiling on the block a memory read returns, in tokens counted at 1.6 a word (default: `auto`, which is 4096) |
 | `--roster` | roster of helper models this server may delegate to |
 | `--read-only` | answer reads and refuse every write |
@@ -271,16 +271,22 @@ becomes its own branch of the session, so a long document and the
 conversation around it never crowd each other out of the memory block.
 
 `source_name` is what excerpts are labeled with. Only the last part of
-whatever is passed is kept, so a name can never point somewhere on
-disk. Ingesting twice under one name merges into that same branch, the
-way attaching a file twice does at the prompt.
+whatever is passed is kept, and on one line, so a name can never point
+somewhere on disk or pass for a heading of the memory block. Ingesting
+twice under one name merges into that same branch, the way attaching a
+file twice does at the prompt.
 
-By default a `path` may name any file the server process can read.
+A document past `--max-ingest-chars` is refused. A plain text file that
+is far past it is refused by its size, before any of it is read.
+
+By default a `path` may name any `.pdf`, `.txt`, `.md`, `.rst` or `.text`
+file the server process can read. Other kinds of files are refused.
 `--doc-root DIR` narrows that to one folder, which is worth setting when
 the client driving the server is a model rather than a person. A path
-outside the folder is refused with a reason beginning `invalid
-argument:`, and the check reads the path after links are followed, so a
-link inside the folder pointing out of it is outside it. The `text` form
+that is not a full one is looked up in that folder. A path outside it is
+refused with a reason beginning `invalid argument:`, and the check reads
+the path after links are followed, so a link inside the folder pointing
+out of it is outside it. The `text` form
 is untouched, since text the client already holds was never read from
 disk. `salt_contract` reports the folder in its `doc_root` field, so a
 client can see the limit before it calls rather than after.
@@ -375,7 +381,7 @@ a client can branch on the kind and a person can still read the sentence.
 | Kind | The reason begins | When |
 |---|---|---|
 | invalid argument | `invalid argument:` | an argument is missing, empty, out of range or of the wrong type |
-| invalid session id | `invalid session id:` | the id is not one a conversation may be called |
+| invalid session id | `invalid session id:` | the id is not one a conversation may be called: at most 255 letters, digits, `.`, `_` and `-`, starting with a letter or a digit |
 | not found | `no such conversation:` | the conversation, or a file, is not there |
 | too large | `too large:` | a text is past `--max-ingest-chars` |
 | read only | `read-only server:` | the call would write and the server may not |
