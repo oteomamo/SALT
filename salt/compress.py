@@ -58,6 +58,10 @@ def build_parser():
                         "pipeline, then compressed by the same selector")
     p.add_argument("--query", type=str, default="",
                    help="[--doc] optional question to bias the selection")
+    p.add_argument("--whole-text", action="store_true",
+                   help="[--data] select from the whole text of each record, "
+                        "the way --doc does from a file, without the cleaning "
+                        "that was made for English prose")
     p.add_argument("--output", type=str, required=True)
     p.add_argument("--selector", choices=["coverage", "legacy"],
                    default="coverage",
@@ -147,9 +151,10 @@ def main(argv=None):
                      "(or drop --code).")
     if bool(args.data) == bool(args.doc):
         parser.error("exactly one of --data or --doc is required.")
-    if args.doc and (args.synthetic or args.code or args.fewshot):
-        parser.error("--doc is plain-prose only; drop --synthetic/--code/"
-                     "--fewshot.")
+    whole = bool(args.doc) or args.whole_text
+    if whole and (args.synthetic or args.code or args.fewshot):
+        parser.error(f"{'--doc' if args.doc else '--whole-text'} is "
+                     f"plain-prose only; drop --synthetic/--code/--fewshot.")
     dataset_modes.resolve_mode_defaults(args)   # sets args.mode + mode defaults
     try:
         args.device = compressor.usable_device(args.device)
@@ -237,7 +242,7 @@ def main(argv=None):
                 query_budget_pct=args.query_budget_pct, branch_floor=args.branch_floor)
         return selected, sel_stats
 
-    results, metadata = [], []
+    results, metadata, cleaned = [], [], []
     total_raw, total_kept = 0, 0
 
     for si, sample in enumerate(samples):
@@ -275,9 +280,9 @@ def main(argv=None):
             print(f"  [{si+1}/{len(samples)}] {sample_id[:20]}..."
                   f" [SYNTH:no-units] falling through to standard pipeline")
 
-        # --- Few-shot exemplars (skipped for code and --doc modes): uniform
+        # --- Few-shot exemplars (skipped for code and whole texts): uniform
         # bypass, or trie-driven exemplar selection under --fewshot. ---
-        fs = (None if (args.mode == "code" or args.doc)
+        fs = (None if (args.mode == "code" or whole)
               else detect_fewshot(context))
         if fs is not None and fs.detected and fs.strategy == "bypass":
             if args.fewshot:
@@ -301,10 +306,11 @@ def main(argv=None):
             continue
 
         # --- Standard path: doc, prose or code sentence building ---
-        if args.doc:
+        if whole:
             sentences, all_texts, orig_words, word_budget = \
                 compressor.prep_doc_sentences(context, tokenizer,
-                                              args.token_budget_pct)
+                                              args.token_budget_pct,
+                                              page=args.whole_text)
         elif args.mode == "code":
             sentences, all_texts, orig_words, word_budget = \
                 dataset_modes.prep_code_sentences(context, args.token_budget_pct)
@@ -312,6 +318,7 @@ def main(argv=None):
             sentences, all_texts, orig_words, word_budget, is_code = \
                 compressor.prep_prose_sentences(context, dataset_name, tokenizer,
                                                 args.token_budget_pct)
+            cleaned.append(compressor.count_cleaned(context, sentences))
         if not sentences:
             results.append(compressor.empty_result_record(
                 sample, sample_id, dataset_name, all_classes, orig_words))
@@ -411,6 +418,7 @@ def main(argv=None):
     meta_path = compressor.write_outputs(args.output, results, metadata)
     compressor.print_summary(results, metadata, args, total_raw, total_kept,
                              args.output, meta_path)
+    compressor.print_left_out(cleaned, results)
 
 
 if __name__ == "__main__":

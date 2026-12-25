@@ -20,6 +20,21 @@ Each line of the output is one JSON record, with the compressed text in
 its `context` field. The statistics of the run go beside it, here in
 `out/hotpotqa_metadata.jsonl`.
 
+Before it selects, the command cleans each record the way the published
+results were made. The cleaning is meant for English prose. It drops short
+lines, lists and tables, sentences with a link, repeated sentences and
+whatever stands between a `<` and the next `>`, most sentences in other
+alphabets, and all of a Chinese or Japanese text. The run says at the end,
+on the error stream, how much that was and which records came out empty.
+
+`--whole-text` skips that cleaning and reads each record the way `--doc`
+reads a file. Use it for data of your own, such as notes, chat logs, tables
+or text in another language:
+
+```bash
+salt --data tickets.jsonl --output out/tickets.jsonl --whole-text
+```
+
 ## Compress a single file
 
 `--doc` compresses one `.pdf`, `.txt`, or `.md` instead of a dataset. The file
@@ -27,7 +42,8 @@ goes through the same PDF pipeline the chatbot uses (tables and pseudocode
 grouped under their captions, sentences re-joined across figure interruptions,
 headings, equations and short lines preserved), then through the same selector.
 Every sentence takes part, whatever its alphabet, and Chinese, Japanese, Hindi
-and Urdu are cut at their own full stops. `--query` biases the selection:
+and Urdu are cut at their own full stops. Only the reference list of a paper is
+left out. `--query` biases the selection:
 
 ```bash
 salt --doc paper.pdf --query "average accuracy on LongBench?" --output out/paper.jsonl

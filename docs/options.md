@@ -163,6 +163,7 @@ One shot compression of a dataset or a single document.
 | `--data FILE` | none | LongBench style JSONL to compress |
 | `--doc PATH` | none | single document instead of `--data` |
 | `--query Q` | empty | question to bias a `--doc` selection |
+| `--whole-text` | off | select from the whole text of each `--data` record, the way `--doc` reads a file, without the cleaning made for English prose |
 | `--output FILE` | required | where the compressed records go, with the run's statistics beside them in `<name>_metadata.jsonl` |
 | `--selector coverage\|legacy` | `coverage` | CELF coverage selection or the legacy heuristic |
 | `--token-budget-pct P` | `0.20` | share of the document kept |

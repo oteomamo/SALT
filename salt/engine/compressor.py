@@ -15,6 +15,7 @@ imports a selector directly.
 """
 import json
 import os
+import sys
 import time
 from functools import lru_cache
 from pathlib import Path
@@ -232,18 +233,18 @@ def prep_prose_sentences(context, dataset_name, tokenizer, token_budget_pct):
     return sentences, all_texts, orig_words, word_budget, is_code
 
 
-def prep_doc_sentences(text, tokenizer, token_budget_pct):
+def prep_doc_sentences(text, tokenizer, token_budget_pct, page=False):
     """--doc counterpart of `prep_prose_sentences`, with the units the chat
     makes of a file: tables and headings whole, floats re-joined. A script
     that ends a sentence without a space is cut there too. Every unit with
     a letter or a digit in it stays, and what is there twice is picked
-    once."""
+    once. `page` takes the tags out of a text that is a web page."""
     from salt.chat.pdfio import split_document_sentences
     from salt.engine.session_trie import _chunk_by_tokens
-    from salt.mcp.text import _DATA_RE, _LINK_RE, _STOP_RE
+    from salt.mcp.text import _DATA_RE, _LINK_RE, _STOP_RE, page_text
 
     all_texts = []
-    for unit in split_document_sentences(text):
+    for unit in split_document_sentences(page_text(text) if page else text):
         unit = _DATA_RE.sub("<data>", " ".join(unit.split()))
         unit = _LINK_RE.sub(_url_placeholder, unit)
         for part in _STOP_RE.sub(r"\g<0>\n", unit).splitlines():
@@ -453,6 +454,8 @@ def build_standard_records(sample, sample_id, args, *, dataset_name, all_classes
                   "join_delimiter": delim,
                   "anchor_pattern": (anchor_re.pattern if anchor_re else None)}}
 
+    if args.whole_text:
+        result["compression_stats"]["whole_text"] = True
     if getattr(args, "mode", None):
         metadata["mode"] = args.mode
         result["compression_stats"]["mode"] = args.mode
@@ -634,9 +637,10 @@ def compress_fewshot_units(fs, sample, sample_id, args, *, dataset_name,
 def print_summary(results, metadata, args, total_raw, total_kept,
                   output_path, meta_path):
     fr = total_kept / max(total_raw, 1)
-    avg_tc = np.mean([r["compression_stats"].get("selection_stats", {}).get("theme_coverage_pct", 0)
-                      for r in results
-                      if r["compression_stats"].get("selection_stats")]) if results else 0
+    covered = [r["compression_stats"]["selection_stats"]
+               .get("theme_coverage_pct", 0) for r in results
+               if r["compression_stats"].get("selection_stats")]
+    avg_tc = np.mean(covered) if covered else 0
     n_fewshot = sum(1 for r in results
                     if r["compression_stats"].get("method") == "fewshot_block_select")
     n_anchored_samples = sum(1 for m in metadata if m.get("n_anchored", 0) > 0)
@@ -666,3 +670,35 @@ def print_summary(results, metadata, args, total_raw, total_kept,
                       f"tokens/word: {tk_per_word:.2f}")
     print(f"  Saved: {output_path}")
     print(f"  Metadata: {meta_path}")
+
+
+def count_cleaned(context, sentences):
+    """The different sentences and the words of a record, then those the
+    cleaning left out of `sentences`."""
+    n, words = len(embed_split_sentences(context)), len(context.split())
+    return (n, words, max(0, n - len(sentences)),
+            max(0, words - sum(len(s.split()) for s in sentences)))
+
+
+def print_left_out(cleaned, results):
+    """What a run did not use, on the error stream: how much the cleaning
+    dropped, summed over the counts of `count_cleaned`, and which records
+    came out empty."""
+    n, words, n_out, w_out = map(sum, zip(*cleaned)) if cleaned else [0] * 4
+    if n_out or w_out:
+        print(f"\nThe cleaning, made for English prose, left out {n_out:,} of "
+              f"{n:,} different sentences and {w_out:,} of {words:,} words "
+              f"before the selection: short lines, sentences with a link, "
+              f"repeats and text between < and >. Add --whole-text to select "
+              f"from all of it.", file=sys.stderr)
+    empty = [r for r in results if not r["context"].strip()]
+    for budgeted, why in (
+            (False, "nothing was left to select from"),
+            (True, "the budget is too small for a whole sentence or example")):
+        ids = [str(r["_id"]) for r in empty
+               if ("word_budget" in r["compression_stats"]) == budgeted]
+        if ids:
+            more = f" and {len(ids) - 5} more" if len(ids) > 5 else ""
+            print(f"\nNo text in the output for {len(ids)} of {len(results)} "
+                  f"records, {why}: {', '.join(ids[:5])}{more}",
+                  file=sys.stderr)

@@ -21,6 +21,12 @@ Asserts:
      and so does one in brackets or with a long link in it. A picture
      written into the text leaves only a mark. Under a
      budget each paragraph is cut between two of its sentences.
+  7. A run over a dataset says on the error stream how much the cleaning
+     left out and which records came out empty, and why. It says nothing
+     when all of the text was read.
+  8. With --whole-text a record is read as a document is. Its short lines,
+     its < and > and its alphabet stay, the tags of a web page do not, and
+     a text that looks like a list of examples is read like any other.
 
 Needs the BGE encoder (downloaded to the HF cache on first use). CPU is
 the default device.
@@ -100,11 +106,12 @@ LANGUAGES = {
 
 
 def run(*argv):
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out):
+    """The command, which has to end well: what it said on each stream."""
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         code = salt(list(argv))
-    assert not code, out.getvalue()
-    return out.getvalue()
+    assert not code, out.getvalue() + err.getvalue()
+    return out.getvalue(), err.getvalue()
 
 
 def rows(path):
@@ -331,6 +338,88 @@ def check_languages(tmp, device):
           f"in its output, {len(kept)} whole ones at half the budget")
 
 
+def write_records(path, **contexts):
+    path.write_text("".join(
+        json.dumps({"_id": name, "input": "", "context": text},
+                   ensure_ascii=False) + "\n"
+        for name, text in contexts.items()), encoding="utf-8")
+
+
+def check_left_out(tmp, device):
+    data, out = tmp / "own.jsonl", tmp / "own_out.jsonl"
+    argv = ("--data", str(data), "--output", str(out), "--device", device)
+    write_records(data, story=STORY)
+    said = run(*argv, "--token-budget-pct", "1.0")[1]
+    assert "left out" not in said and "No text" not in said, said
+
+    write_records(data, story=STORY, notes="\n".join(NOTES),
+                  lease="".join(LANGUAGES["Chinese"]),
+                  survey=f"The values were low (< 2 mg/l). {STORY} After the "
+                         f"storm they were high (> 9 mg/l).")
+    shown, said = run(*argv, "--token-budget-pct", "1.0")
+    kept = sum(len(r["context"].split()) for r in rows(out))
+    assert kept == 227 - 120, kept
+    assert ("left out 15 of 24 different sentences and 120 of 227 words"
+            in said), said
+    assert "1 of 4 records, nothing was left to select from: lease\n" in said
+    assert "nan" not in shown, shown
+
+    write_records(data, **{f"tiny{i}": "The boiler was replaced in May."
+                           for i in range(7)})
+    said = run(*argv)[1]
+    assert ("7 of 7 records, the budget is too small for a whole sentence or "
+            "example: tiny0, tiny1, tiny2, tiny3, tiny4 and 2 more\n") in said
+    write_records(data, twice=f"{STORY} {STORY}")
+    said = run(*argv)[1]
+    assert "left out 0 of 7 different sentences and 89 of 178 words" in said
+    print("7. a run says that 120 of 227 words were cleaned away and names "
+          "the records that came out empty")
+
+
+def check_whole_text(tmp, device):
+    data, out = tmp / "whole.jsonl", tmp / "whole_out.jsonl"
+    doc, doc_out = tmp / "whole.txt", tmp / "whole_doc.jsonl"
+    asked = "\n".join(f"Question: Who has key {i}?\nType: Person\n"
+                      for i in range(6))
+    lease = "\n\n".join("".join(LANGUAGES[k]) if k == "Chinese" else
+                        " ".join(LANGUAGES[k]) for k in ("Chinese", "Russian"))
+    texts = {"notes": "\n".join(NOTES), "lease": lease, "asked": asked,
+             "survey": "The values were low (< 2 mg/l). After the storm they "
+                       "were high (> 9 mg/l).",
+             "page": "<html><body><h1>Lease</h1><p>The rent is 740 euro.</p>"
+                     "</body></html>"}
+    write_records(data, **texts)
+    said = run("--data", str(data), "--output", str(out), "--device", device,
+               "--token-budget-pct", "1.0", "--whole-text")[1]
+    assert "left out" not in said and "No text" not in said, said
+    got = {r["_id"]: r for r in rows(out)}
+    for name, text in texts.items():
+        stats = got[name]["compression_stats"]
+        assert stats["whole_text"] and stats["method"] == "trie_coverage_celf"
+        if name != "page":
+            text = " ".join(text.replace("。", "。 ").split())
+            assert got[name]["context"] == text, got[name]["context"]
+    assert got["page"]["context"] == "Lease The rent is 740 euro."
+
+    doc.write_text(STORY + "\n\n" + lease, encoding="utf-8")
+    write_records(data, story=doc.read_text(encoding="utf-8"))
+    for argv, path in ((("--data", str(data), "--whole-text"), out),
+                       (("--doc", str(doc)), doc_out)):
+        run(*argv, "--output", str(path), "--device", device,
+            "--token-budget-pct", "0.4")
+    assert rows(out)[0]["context"] == rows(doc_out)[0]["context"]
+    for mode in ("--code", "--synthetic", "--fewshot"):
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            try:
+                salt(["--data", str(data), "--output", str(out),
+                      "--whole-text", mode])
+            except SystemExit as exc:
+                assert exc.code == 2
+        assert "--whole-text is plain-prose only" in err.getvalue()
+    print(f"8. with --whole-text nothing of {len(texts)} records is lost, and "
+          f"a record comes out as the same document does")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--device", default="cpu")
@@ -343,6 +432,8 @@ def main():
         check_batch_script(tmp)
         check_no_gpu(tmp)
         check_languages(tmp, args.device)
+        check_left_out(tmp, args.device)
+        check_whole_text(tmp, args.device)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("PASS")

@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.107
+## 3.0.0 - 3.0.108
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -358,6 +358,10 @@ the details, and the 2.11 section below lists each step.
   not have is refused in a sentence.
 - **3.0.107** `salt --doc` keeps every sentence of a document in any
   alphabet, and sentences in brackets or with a long link.
+- **3.0.108** `salt --data` says at the end how many sentences and words
+  its cleaning left out, and which records came out empty and why. The
+  new `--whole-text` reads a record the way `--doc` reads a file. Use it
+  for notes, lists, chat logs, tables and text in other languages.
 
 ## 2.11.0 - 2.11.123
 
