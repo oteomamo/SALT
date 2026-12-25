@@ -199,16 +199,18 @@ saltChat --model QwQ-32B --backend vllm-serve --turns puzzles.json
 
 Every backend works, so the same file can drive a persistent server. Each
 turn prints its id and the model's reply. Add `--turns-out results.jsonl`
-to also append one row per turn, so the run can be reviewed or scored
-afterward. A row carries the id, the turn number, the question and the
-answer, the seconds the turn took, the prompt tokens the model saw, the
-session it ran in and, on a served backend, the engine's prefix-cache
-counts. When a thinking model reasoned first, its reasoning lands under
-`think` and the answer holds only what it said, which is also all that
-memory keeps. A reply that was cut short is marked: `reply_end` is `length`
-when it stopped at its token limit and `interrupted` after a Ctrl-C. An
-item's other fields, a dataset's category or split for instance, ride along
-under `item`.
+to also write one row per turn, so the run can be reviewed or scored
+afterward. A file that already holds something is never overwritten: the
+run stops before the model loads, and you name another file or go on with
+the earlier run through `--turns-resume`. A row carries the id, the turn
+number, the question and the answer, the seconds the turn took, the prompt
+tokens the model saw, the session it ran in and, on a served backend, the
+engine's prefix-cache counts. When a thinking model reasoned first, its
+reasoning lands under `think` and the answer holds only what it said, which
+is also all that memory keeps. A reply that was cut short is marked:
+`reply_end` is `length` when it stopped at its token limit and
+`interrupted` after a Ctrl-C. An item's other fields, a dataset's category
+or split for instance, ride along under `item`.
 
 `--turns-mode` says how the items relate. The default, `conversation`,
 feeds them into one session so the memory builds across them. For a file of

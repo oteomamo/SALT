@@ -4315,12 +4315,33 @@ def output_rows(out_path):
     p = Path(out_path)
     if not p.is_file():
         return rows
-    for line in p.read_text(encoding="utf-8").splitlines():
+    for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
         try:
-            rows.append(json.loads(line))
+            row = json.loads(line)
         except ValueError:
             continue
+        if isinstance(row, dict) and isinstance(row.get("turn"), int):
+            rows.append(row)
     return rows
+
+
+def ready_output(out_path, resume=False):
+    """The file a run writes its rows to, with its folder made. Refused
+    when it cannot be written, or when it holds something already and is
+    not a run to go on with."""
+    p = Path(out_path).expanduser()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    if p.is_file() or p.is_dir() or not p.exists():     # else a pipe
+        open(p, "a").close()
+    if p.is_file() and p.stat().st_size:
+        if not resume:
+            raise ValueError(f"--turns-out: {p} already holds something. Add "
+                             f"--turns-resume to go on with that run, or "
+                             f"name another file.")
+        if not output_rows(p):
+            raise ValueError(f"--turns-resume: {p} holds no rows of a run. "
+                             f"Name another file with --turns-out.")
+    return str(p)
 
 
 def answered_turns(out_path, repeated=()):
@@ -4337,10 +4358,10 @@ def resumed_session(out_path):
     named = {str(row.get("conversation")) for row in output_rows(out_path)
              if valid_session_id(str(row.get("conversation") or ""))}
     if len(named) > 1:
-        raise ValueError(f"the rows of {out_path} name {len(named)} sessions. "
-                         f"Resume with --turns-mode independent if that is "
-                         f"how it was run, or name the session to go on in "
-                         f"with --conversation-id")
+        raise ValueError(f"--turns-resume: the rows of {out_path} name "
+                         f"{len(named)} sessions. Add --turns-mode "
+                         f"independent if that is how it was run, or name "
+                         f"the session to go on in with --conversation-id.")
     return named.pop() if named else None
 
 
@@ -4454,8 +4475,7 @@ def run_turns(state, turns, out_path=None, mode="conversation",
         print("note: this session holds none of the answers that are skipped, "
               "so the items left are asked without them. --conversation-id "
               "names the session they were given in.", file=sys.stderr)
-    out = (open(out_path, "a" if resume else "w", encoding="utf-8")
-           if out_path else None)
+    out = open(out_path, "a", encoding="utf-8") if out_path else None
     base = state.trie.conversation_id
     fresh_needed, seed, missing = True, None, None
     started, ran, scored = time.monotonic(), 0, []
@@ -4576,8 +4596,7 @@ def run_turns(state, turns, out_path=None, mode="conversation",
             if stop:
                 print("\n[interrupted - stopping the run]")
                 break
-        if out is not None:
-            out.flush()
+        if resume and out is not None:
             scored = output_rows(out_path)
         score = scoring.summary(scored, repeated)
         score["failed"] = items - got + len(lost)
@@ -5238,7 +5257,7 @@ def build_parser():
                    help="for object items in --turns, the key holding the "
                         "user message (default: auto-detect)")
     p.add_argument("--turns-out", metavar="FILE", default=None,
-                   help="append each --turns answer to this JSONL file as "
+                   help="write each --turns answer to this JSONL file as "
                         "{id, turn, question, answer, seconds, "
                         "prompt_tokens, engine, conversation}, the last "
                         "naming the session, plus {think} when the "
@@ -5548,9 +5567,6 @@ def main(argv=None):
         try:
             turns = load_turns(args.turns, args.turns_field,
                                args.turns_gold_field, args.turns_template)
-            if (args.turns_resume and args.turns_mode == "conversation"
-                    and not args.conversation_id):
-                args.conversation_id = resumed_session(args.turns_out)
             gone = [d for d in (*args.doc, *(t.text for t in turns
                                              if t.kind == "doc"))
                     if not Path(d).expanduser().is_file()]
@@ -5562,6 +5578,16 @@ def main(argv=None):
             return 1
         if not turns:
             print(f"--turns: {args.turns} has no turns", file=sys.stderr)
+            return 1
+        try:
+            if args.turns_out:
+                args.turns_out = ready_output(args.turns_out,
+                                              args.turns_resume)
+            if (args.turns_resume and args.turns_mode == "conversation"
+                    and not args.conversation_id):
+                args.conversation_id = resumed_session(args.turns_out)
+        except (OSError, ValueError) as exc:
+            print(exc, file=sys.stderr)
             return 1
 
     # same reason for the roster: a bad entry, or a worker whose weights

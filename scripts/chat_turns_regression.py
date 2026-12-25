@@ -87,6 +87,11 @@ sessions kept under a temporary directory. Groups:
      run before the first question and a missing one before the model
      loads, and the run ends with status 1 and a line counting what was
      not done, or with 0 and no such line.
+  O. THE OUTPUT FILE - its folder is made, and before the model loads a
+     run stops at a file that already holds something, naming both ways
+     on, at a path it cannot write and at --turns-resume on a file that
+     is no run of its own, which all stay as they were. Two runs that
+     write to one file lose no row of each other.
 
 Needs the BGE encoder (downloaded to the HF cache on first use). CPU is
 the default device; the run takes about a minute.
@@ -157,7 +162,7 @@ class _FakeRunner:
         self.prompts = []
         self.fail_on = fail_on
         self.replies = replies
-        self.interrupt_on = None
+        self.interrupt_on = self.on_ask = None
         self.finish_reason, self.reply_limit = None, 512
 
     def input_budget(self, max_new_tokens=None):
@@ -165,6 +170,8 @@ class _FakeRunner:
 
     def stream_chat(self, messages, **overrides):
         self.prompts.append(json.loads(json.dumps(messages)))
+        if self.on_ask:
+            self.on_ask(len(self.prompts))
         if self.fail_on == len(self.prompts):
             raise RuntimeError("the server went quiet")
         if self.interrupt_on == len(self.prompts):
@@ -267,6 +274,8 @@ def run(tmp, tok, mdl, device, items, mode="conversation", label="run",
         state = make_state(root, tok, mdl, device, ["--turns-mode", mode],
                            fail_on=fail_on)
         out = root / "out.jsonl"
+        if not resume:
+            out.unlink(missing_ok=True)
         with redirect_stdout(io.StringIO()):
             cli.run_turns(state, cli.load_turns(write_items(root, items)),
                           str(out), mode=mode, resume=resume)
@@ -380,12 +389,12 @@ def check_long_runs(tmp, tok, mdl, device):
         assert cli.answered_turns(str(out), {"zeppelin"}) == {
             ("id", "zeppelin", 0), ("id", "zeppelin", 2),
             ("id", "sourdough/loaf 2")}
-        # without --turns-resume the file starts over
+        # without --turns-resume every item runs, and no row goes for it
         state = make_state(root, tok, mdl, device)
         with redirect_stdout(io.StringIO()):
             cli.run_turns(state, turns, str(out))
         rows = [json.loads(l) for l in out.read_text(encoding="utf-8").splitlines()]
-        assert len(rows) == 3 and len(state.runner.prompts) == 3
+        assert len(rows) == 7 and len(state.runner.prompts) == 3
         # a document is never skipped on resume
         doc = root / "notes.txt"
         doc.write_text(DOC_TEXT, encoding="utf-8")
@@ -1015,6 +1024,8 @@ def check_unanswered(tmp, tok, mdl, device):
         state = make_state(root, tok, mdl, device, replies=replies)
         state.workers["w"] = SimpleNamespace(
             runner=SimpleNamespace(finish_reason="length"))
+        if not resume:
+            out.unlink(missing_ok=True)
         err = io.StringIO()
         with redirect_stdout(io.StringIO()), redirect_stderr(err):
             score = cli.run_turns(state, cli.load_turns(write_items(root, items)),
@@ -1165,6 +1176,42 @@ def check_documents(tmp, tok, mdl, device):
           "counting what was not done")
 
 
+def check_output_file(tmp, tok, mdl, device):
+    from salt.chat import cli
+    root = tmp / "output"
+    root.mkdir()
+    questions = root / "questions.jsonl"
+    questions.write_text('{"id": "q", "question": "One?", "answer": "1"}\n',
+                         encoding="utf-8")
+
+    def go(out, *flags):
+        return launch(root / "s", tok, mdl, "--turns", questions,
+                      "--turns-out", out, *flags)
+
+    out = root / "new" / "folder" / "out.jsonl"
+    code, _, err, _ = go(out)
+    assert code == 0 and len(read_rows(out)) == 1, err
+    for path, flags, said in ((out, (), "--turns-resume"),
+                              (questions, ("--turns-resume",), "no rows of a run"),
+                              (root, (), "directory")):
+        kept = path.read_bytes() if path.is_file() else None
+        code, _, err, runner = go(path, *flags)
+        assert code == 1 and runner is None and said in err, (path, err)
+        assert kept is None or path.read_bytes() == kept, f"{path} changed"
+    code, said, err, runner = go(out, "--turns-resume")
+    assert code == 0 and "skipped" in said and len(read_rows(out)) == 1, err
+    shared, turns = root / "shared.jsonl", cli.load_turns(write_items(root, ITEMS[:2]))
+    one, two = (make_state(root / name, tok, mdl, "cpu") for name in "12")
+    one.runner.on_ask = lambda n: n == 2 and cli.run_turns(two, turns, str(shared))
+    with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+        cli.run_turns(one, turns, str(shared))
+    assert [r["turn"] for r in read_rows(shared)] == [0, 0, 1, 1], "a run lost the other's rows"
+    print("O. the output file: its folder is made, a file that holds "
+          "something, a path that cannot be written and a file that is no "
+          "run's stop the launch before the model loads, unchanged, and two "
+          "runs into one file keep each other's rows")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--device", default="cpu")
@@ -1188,6 +1235,7 @@ def main():
         check_interrupt(tmp, tok, mdl, args.device)
         check_unanswered(tmp, tok, mdl, args.device)
         check_documents(tmp, tok, mdl, args.device)
+        check_output_file(tmp, tok, mdl, args.device)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("PASS")

@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.173
+## 3.0.0 - 3.0.174
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -581,6 +581,10 @@ the details, and the 2.11 section below lists each step.
   run. A run that is missing an answer or a document ends with a line
   that counts them and exit status 1, and a missing file is named before
   the model loads.
+- **3.0.174** Typing a `--turns` command a second time no longer empties
+  the answers of the first run. The launch stops before the model loads
+  and names `--turns-resume` and another file as the ways on, and it
+  creates a missing output folder.
 
 ## 2.11.0 - 2.11.123
 
