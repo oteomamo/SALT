@@ -34,6 +34,11 @@ following invariants hold:
             time by their length: values with no space between them, long
             runs of dots, dashes, spaces or digits, a paragraph and a
             table of thousands of lines
+  damaged   a PDF that keeps the library busy for good is given up with a
+            sentence that says so, a page that does or cannot be read is
+            left out and named, and nothing is left running, also when
+            the program that asked is stopped, and half a character, as
+            some fonts name it, is left out
 
 CPU-only (no models); the trie-level path is covered by
 scripts/chat_theme_regression.py. SALT.pdf checks run twice: pypdf line
@@ -41,17 +46,65 @@ extraction is nondeterministic and the assertions must hold on every
 variant.
 """
 
+import os
 import signal
+import subprocess
 import sys
+import tempfile
 import textwrap
+import time
 from pathlib import Path
 
-from salt.chat.pdfio import (_restore_math_glyphs, clean_pdf_pages,
-                             is_protected_unit, read_document,
-                             split_document_sentences)
+from salt.chat import pdfio
+from salt.chat.pdfio import (ExtractionError, _restore_math_glyphs,
+                             clean_pdf_pages, is_protected_unit,
+                             read_document, split_document_sentences)
 from salt.engine.sentence_filter import filter_texts
 
-PDF = Path(__file__).resolve().parents[1] / "salt" / "files" / "SALT.pdf"
+REPO = Path(__file__).resolve().parents[1]
+PDF = REPO / "salt" / "files" / "SALT.pdf"
+
+# its table of contents ends early, and pypdf 6.14.2 never stops reading it
+LOOP = (b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
+        b"2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n"
+        b"startxref\n130\n%%EOF\nxref\n0 9\n000")
+
+# takes the place of pypdf: every line of the file is a page
+STAND_IN = """
+import os
+import time
+
+
+class Page:
+    def __init__(self, line):
+        self.line = line
+
+    def extract_text(self):
+        if self.line == "broken":
+            raise ValueError("no such font")
+        if self.line == "crash":
+            os._exit(3)
+        if self.line == "halves":
+            return "Let \\ud835 be the weight of \\ud835\\udc65 in the sum."
+        while self.line == "endless":
+            try:
+                time.sleep(0)
+            except Exception:
+                pass
+        return self.line
+
+
+class PdfReader:
+    is_encrypted = False
+
+    def __init__(self, path):
+        with open(path + ".pid", "w") as f:
+            f.write(str(os.getpid()))
+        with open(path) as f:
+            self.pages = [Page(line) for line in f.read().splitlines()]
+        while self.pages[0].line == "damaged":
+            pass
+"""
 
 n_checks = 0
 
@@ -297,12 +350,13 @@ def line_checks():
           stored("4471\n") == stored("[3]\n") == [])
 
 
+def late(*_):
+    raise TimeoutError("this should have come to an end")
+
+
 def time_checks():
     """Each takes a second at most, and minutes or days in a reader that
     goes over what it has read again for every sign or line it adds."""
-    def late(*_):
-        raise TimeoutError
-
     line = ("the quick brown fox number {} jumps over the lazy dog and runs "
             "on and on in it")
     many = "\n".join(map(line.format, range(9000)))
@@ -331,6 +385,122 @@ def time_checks():
         finally:
             signal.alarm(0)
         check(f"read in time: {name}", in_time)
+
+
+def damaged_checks():
+    one = "The harbour library opened in the spring before the storm. " * 4
+    two = "The boiler in its cellar was made in Leeds, number 4471. " * 4
+    before = pdfio.PAGE_SECONDS, pdfio.FILE_SECONDS, dict(os.environ)
+
+    def read(*lines):
+        pdf.write_text("\n".join(lines))
+        try:
+            return read_document(pdf, said.append)[0]
+        except ExtractionError as exc:
+            said.append(str(exc))
+            return ""
+
+    def nobody_left():
+        """No child is running, a stopped one gets a moment to go."""
+        for _ in range(100):
+            try:
+                os.waitpid(-1, os.WNOHANG)
+            except ChildProcessError:
+                return True
+            time.sleep(0.05)
+        return False
+
+    def interrupt(*_):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGALRM, late)
+    signal.alarm(300)
+    with tempfile.TemporaryDirectory() as tmp:
+        pdf, said = Path(tmp) / "report.pdf", []
+        pdfio.PAGE_SECONDS = 1
+        pdf.write_bytes(LOOP)
+        try:
+            refused = not read_document(pdf)
+        except ExtractionError as exc:
+            refused = f"Could not read {pdf}: " in str(exc)
+        check("a file the library never finishes is refused",
+              refused and nobody_left())
+
+        from pypdf import PdfWriter
+        locked = PdfWriter()
+        locked.add_blank_page(200, 200)
+        locked.encrypt("secret", algorithm="RC4-128")
+        locked.write(str(pdf))
+        try:
+            refused = not read_document(pdf)
+        except ExtractionError as exc:
+            refused = "protected by a password" in str(exc)
+        check("a file with a password is refused and says so", refused)
+
+        (Path(tmp) / "pypdf.py").write_text(STAND_IN)
+        os.environ["PYTHONPATH"] = f"{tmp}{os.pathsep}{REPO}"
+        check("a file that keeps the library busy is given up",
+              read("damaged", one) == "" and nobody_left()
+              and "report.pdf: still busy with it after 1 seconds" in said[-1])
+        text = read(one, "endless", "broken", two)
+        check("a page like that and one it cannot read are left out",
+              "before the storm" in text and "4471" in text and said[-1]
+              == "note: report.pdf goes in without 2 of its 4 pages, which "
+                 "could not be read." and nobody_left())
+        check("a sentence is not joined over a missing page",
+              "cellar\nis" in read(one + " It keeps the cellar", "broken",
+                                   "is not a sentence with that. " + two))
+        check("the pages before a crash are kept",
+              "before the storm" in read(one, "crash", two)
+              and "without 2 of its 3 pages" in said[-1])
+        check("nothing is kept of a file that crashes at once",
+              read("crash", two) == "" and "stopped on it" in said[-1])
+        text = read(one, "halves", two)
+        check("half a character is left out, two that fit are joined",
+              "Let be the weight of \U0001d465 in the sum." in text
+              and text.encode())
+        said.clear()
+        check("nothing is said about a whole file",
+              "4471" in read(one, two) and not said)
+        python, sys.executable = sys.executable, f"{tmp}/python"
+        check("a reader that cannot be started is no crash",
+              read(one) == "" and "No such file" in said[-1])
+        sys.executable = python
+        pdfio.PAGE_SECONDS, pdfio.FILE_SECONDS = 60, 3
+        text = read(one, "endless", two)
+        check("a whole file has a limit too", nobody_left() and (
+            "before the storm" in text and "2 of its 3 pages" in said[-1]
+            or "longer than 3 seconds" in said[-1]))
+        signal.signal(signal.SIGALRM, interrupt)
+        signal.setitimer(signal.ITIMER_REAL, 0.5)
+        try:
+            stopped = read("damaged") is None
+        except KeyboardInterrupt:
+            stopped = True
+        check("Ctrl-C stops the reader too", stopped and nobody_left())
+
+        told = Path(f"{pdf}.pid")
+        told.unlink(missing_ok=True)
+        program = subprocess.Popen(
+            [sys.executable, "-c", "import sys\nfrom salt.chat.pdfio import "
+             "read_document\nread_document(sys.argv[1])", str(pdf)],
+            cwd=str(REPO))
+        while not (told.is_file() and told.read_text()):
+            time.sleep(0.05)
+        program.kill()
+        program.wait()
+        gone = False
+        for _ in range(600):
+            try:
+                os.kill(int(told.read_text()), 0)
+            except ProcessLookupError:
+                gone = True
+                break
+            time.sleep(0.05)
+        check("the reader does not outlive the program", gone)
+    pdfio.PAGE_SECONDS, pdfio.FILE_SECONDS = before[:2]
+    os.environ.clear()
+    os.environ.update(before[2])
 
 
 def real_pdf_checks():
@@ -388,6 +558,7 @@ def main():
     synthetic_checks()
     line_checks()
     time_checks()
+    damaged_checks()
     real_pdf_checks()
     print(f"PASS ({n_checks} checks)")
 

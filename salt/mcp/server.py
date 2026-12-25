@@ -282,14 +282,15 @@ def compress_call(engine, text, path, budget_pct, query, max_chars,
         return ask(engine, path, query,
                    need_budget(budget_pct, DEFAULT_BUDGET_PCT), max_chars,
                    doc_root, least, most)
-    body, target, n_pages = read_file(path, max_chars, doc_root)
+    body, target, n_pages, warnings = read_file(path, max_chars, doc_root)
     if not body.strip():
         raise ToolError("invalid_argument",
                         f"there is no text in {target.name}")
     with engine.lock:
         out = compress_text(engine, body, budget_pct, max_chars=0,
                             least=least, most=most)
-    return {**out, "source": target.name, "pages": n_pages}
+    return {**out, "source": target.name, "pages": n_pages,
+            **({"warnings": warnings} if warnings else {})}
 
 
 def session_payload(pool, conversation_id, created=False):
@@ -614,10 +615,10 @@ def ingest_document(engine, pool, conversation_id, path=None, text=None,
         raise ToolError("invalid_argument",
                         "salt_ingest_document takes exactly one of path "
                         "or text")
-    n_pages = None
+    n_pages, warnings = None, []
     if path:
         from salt.mcp.files import read_file
-        body, target, n_pages = read_file(path, max_chars, doc_root)
+        body, target, n_pages, warnings = read_file(path, max_chars, doc_root)
         name = safe_source_name(source_name, safe_source_name(target.name))
     else:
         body = need_text("salt_ingest_document's text", text, max_chars)
@@ -639,6 +640,7 @@ def ingest_document(engine, pool, conversation_id, path=None, text=None,
                              sentences=split_document_sentences(body),
                              keep=is_protected_unit, save=False)
     session.save()
+    session.failed += warnings
     return answered(session, {
         "conversation_id": trie.conversation_id,
         "source": name,

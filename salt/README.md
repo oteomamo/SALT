@@ -17,7 +17,7 @@ page.
 | Chat text handling (verbatim storage, short turns, the question beside a pasted text) | `salt/engine/chat_text.py`, `salt/chat/shortturn.py`, `salt/chat/asked.py` |
 | Where conversations live, and the list of them | `salt/chat/folder.py` |
 | Background ingest worker (chat) | `salt/chat/ingest.py` |
-| Document ingest (PDF/text cleanup, `salt@`, `--doc`) | `salt/chat/pdfio.py` |
+| Document ingest (PDF/text cleanup, `salt@`, `--doc`) | `salt/chat/pdfio.py`, `salt/chat/pdfpages.py` |
 | Scoped search (branch scores, the rule, `/scope`) | `salt/chat/scope.py`, `salt/engine/session_trie.py` |
 | Time windows (the parser, `/when`) | `salt/chat/when.py` |
 | Summary turns (the lexicon, `/summary`) | `salt/chat/summary.py`, `salt/engine/session_trie.py` |

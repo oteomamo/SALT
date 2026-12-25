@@ -30,7 +30,8 @@ GAP = "\n... "
 
 
 def read_file(path, max_chars, doc_root):
-    """The text of a file, its path and how many pages it has.
+    """The text of a file, its path, how many pages it has and what of it
+    could not be read.
 
     A server started with --doc-root reads paths only from under that
     folder, where a relative one starts. The check runs on the resolved
@@ -57,8 +58,9 @@ def read_file(path, max_chars, doc_root):
                         f"{target.name} is {size} bytes of text and "
                         f"this server accepts {max_chars} characters "
                         f"(--max-ingest-chars)")
+    warnings = []
     try:
-        body, n_pages = read_document(target)
+        body, n_pages = read_document(target, warnings.append)
     except (ExtractionError, OSError) as exc:
         raise ToolError("invalid_argument", exc) from exc
     if max_chars and len(body) > max_chars:
@@ -69,13 +71,13 @@ def read_file(path, max_chars, doc_root):
                         f"{target.name} is {len(body)} characters of "
                         f"text and this server accepts {max_chars} "
                         f"(--max-ingest-chars)")
-    return body, target, n_pages
+    return body, target, n_pages, warnings
 
 
 class File(Book):
     """A file as a lookup reads it."""
 
-    def __init__(self, engine, body, target, n_pages):
+    def __init__(self, engine, body, target, n_pages, warnings):
         from salt.chat.pdfio import split_document_sentences
         from salt.engine.session_trie import _chunk_by_tokens
         units = []
@@ -95,6 +97,7 @@ class File(Book):
                 (n, engine.model.config.hidden_size), np.float32)))
         self.n_pages, self.n_raw = n_pages, len(units)
         self.read = {}          # what the encoder found in a row
+        self.warnings = warnings
 
     def encode(self, engine, question):
         """Read on for ENCODE_S seconds."""
@@ -127,8 +130,7 @@ def opened(engine, path, max_chars, doc_root):
         key = None
     book = engine.files.pop(key, None)
     if book is None:
-        body, target, n_pages = read_file(path, max_chars, doc_root)
-        book = File(engine, body, target, n_pages)
+        book = File(engine, *read_file(path, max_chars, doc_root))
     engine.files[key] = book
     if len(engine.files) > KEPT_FILES:
         engine.files.pop(next(iter(engine.files)))
@@ -178,4 +180,6 @@ def ask(engine, path, question, budget, max_chars, doc_root, least, most):
            "source": book.name, "pages": book.n_pages}
     if note:
         out["note"] = note
+    if book.warnings:
+        out["warnings"] = book.warnings
     return out

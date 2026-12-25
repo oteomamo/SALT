@@ -475,7 +475,8 @@ conversation around it never crowd each other out of the memory block.
 whatever is passed is kept, and on one line, so a name can never point
 somewhere on disk or pass for a heading of the memory block. Ingesting
 twice under one name merges into that same branch, the way attaching a
-file twice does at the prompt.
+file twice does at the prompt. When a page of a PDF could not be read,
+the reply has a `warnings` list that says so.
 
 A document past `--max-ingest-chars` is refused. A plain text file that
 is far past it is refused by its size, before any of it is read.

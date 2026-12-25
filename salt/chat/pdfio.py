@@ -3,7 +3,8 @@
 attachments.
 
 PDFs are read whole with pypdf (text only — embedded images are ignored),
-then cleaned line-by-line before reflow:
+by a program of its own that can be stopped (pdfpages.py), then cleaned
+line-by-line before reflow:
 
   * extraction artifacts are normalized per line: ligatures (ﬁ → fi),
     (cid:NN) glyph failures, soft hyphens, exotic Unicode spaces, and
@@ -36,7 +37,10 @@ Plain-text files (.txt/.md and friends) skip extraction but share the
 reflow + sentence stage.
 """
 
+import json
 import re
+import subprocess
+import sys
 from collections import Counter
 from pathlib import Path
 
@@ -50,6 +54,8 @@ _ZONE = 3
 _REPEAT_FRAC = 0.5
 _PAGE_NO_RE = re.compile(r"^[\s\-–—.]*\d{1,4}[\s\-–—.]*$")
 _MIN_TEXT_CHARS = 200
+# how long a page may take, in seconds of work, and then the whole file
+PAGE_SECONDS, FILE_SECONDS = 30, 300
 
 PLAIN_SUFFIXES = {".txt", ".md", ".rst", ".text"}
 
@@ -65,7 +71,9 @@ _LIG_TABLE = str.maketrans({
     "ﬃ": "ffi", "ﬄ": "ffl", "ﬅ": "ft", "ﬆ": "st",
 })
 _CID_RE = re.compile(r"\(cid:\d+\)")
-_CTRL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\u200b\u200c\u200d\ufeff]")
+# the last of these are halves of a character, which no text may hold
+_CTRL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\u200b\u200c\u200d\ufeff"
+                      r"\ud800-\udfff]")
 # the junk filter takes time by the square of a number's length
 _LONG_NUMBER_RE = re.compile(r"(\d{40})\d{960,}")
 _ODD_SPACE_RE = re.compile(r"[\u00a0\u2000-\u200a\u202f\u205f\u3000]")
@@ -895,44 +903,56 @@ def clean_pdf_pages(page_texts):
     return "\n".join(btext for _, btext in blocks)
 
 
-def extract_pdf_text(path):
-    """Whole-document text of a PDF, cleaned. Raises ExtractionError."""
+def _read_pages(path):
+    """The text of each page of a PDF, None for one that could not be read,
+    and the reason for the first of those."""
+    reason = "pypdf stopped on it, the file may be damaged"
     try:
-        from pypdf import PdfReader
-    except ImportError as exc:
-        raise ExtractionError(
-            "PDF support needs pypdf - install it with: pip install pypdf") from exc
-    try:
-        reader = PdfReader(str(path))
-        if reader.is_encrypted:
-            # pypdf returns PasswordType.NOT_DECRYPTED (falsy) rather than
-            # raising when the empty password fails
-            try:
-                unlocked = reader.decrypt("")
-            except Exception as exc:
-                raise ExtractionError(f"{path}: PDF is encrypted ({exc})") from exc
-            if not unlocked:
-                raise ExtractionError(f"{path}: PDF is password-protected")
-        page_texts = [(page.extract_text() or "") for page in reader.pages]
-    except ExtractionError:
-        raise
-    except Exception as exc:
+        out = subprocess.run(
+            [sys.executable, str(Path(__file__).with_name("pdfpages.py")),
+             str(path), str(PAGE_SECONDS)], stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            timeout=FILE_SECONDS).stdout
+    except subprocess.TimeoutExpired as exc:
+        out = exc.stdout or b""
+        reason = f"it takes longer than {FILE_SECONDS} seconds"
+    except OSError as exc:
         raise ExtractionError(f"Could not read {path}: {exc}") from exc
+    said = [json.loads(line) for line in out.split(b"\n")[:-1]]
+    reason = next((s["error"] for s in said if isinstance(s, dict)), reason)
+    if not said or isinstance(said[0], dict):
+        raise ExtractionError(f"Could not read {path}: {reason}")
+    n_pages, *pages = said
+    pages += [None] * (n_pages - len(pages))
+    return [p if isinstance(p, str) else None for p in pages], reason
 
-    text = clean_pdf_pages(page_texts)
+
+def extract_pdf_text(path, say=print):
+    """Whole-document text of a PDF, cleaned. Raises ExtractionError."""
+    pages, reason = _read_pages(path)
+    lost = pages.count(None)
+    # an empty line where a page is missing keeps its neighbours apart
+    text = clean_pdf_pages(["\n" if p is None else p for p in pages])
     if len(text) < _MIN_TEXT_CHARS:
+        if lost:
+            raise ExtractionError(f"Could not read {path}: {reason}")
         raise ExtractionError(
-            f"{path}: no extractable text ({len(text)} chars) - "
-            f"likely a scanned/image-only PDF, which is not supported yet.")
-    return text, len(page_texts)
+            f"{path}: only {len(text)} characters of text could be read and "
+            f"{_MIN_TEXT_CHARS} are needed - it may be a scanned/image-only "
+            f"PDF, which is not supported yet.")
+    if lost:
+        say(f"note: {path.name} goes in without {lost} of its {len(pages)} "
+            f"pages, which could not be read.")
+    return text, len(pages)
 
 
-def read_document(path):
-    """Dispatch by suffix: (text, n_pages|None). Raises ExtractionError."""
+def read_document(path, say=print):
+    """Dispatch by suffix: (text, n_pages|None). Raises ExtractionError.
+    `say` is told what had to be left out."""
     p = Path(path)
     suffix = p.suffix.lower()
     if suffix == ".pdf":
-        return extract_pdf_text(p)
+        return extract_pdf_text(p, say)
     if suffix not in PLAIN_SUFFIXES:
         raise ExtractionError(
             f"{p}: unsupported file type {suffix or '(no suffix)'!r} - attach "

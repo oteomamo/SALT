@@ -465,6 +465,12 @@ rows grouped under their captions, and headings, panel labels and
 equations survive even though they are short. A sentence mentioning a
 URL keeps its prose with the link stored as `<url>`.
 
+A damaged PDF cannot hold up the chat. A page that cannot be read, or that
+takes more than 30 seconds of work, is left out, and a note says how many
+pages are missing. A file that takes longer than 5 minutes in all goes in
+with the pages read by then. When there is no page to read, SALT says why
+and attaches nothing.
+
 Text and Markdown files go through the same steps, and their short lines
 are kept. The lines of a list with bullets, numbers or labels are
 remembered one by one, so "Door code: 4471" can be found on its own. A

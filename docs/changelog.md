@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.123
+## 3.0.0 - 3.0.124
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -397,6 +397,11 @@ the details, and the 2.11 section below lists each step.
   --doc` or the MCP server hang. Large text files without blank lines
   and long Markdown tables are read in under a second where they took a
   minute or more.
+- **3.0.124** A damaged PDF no longer makes `/doc`, `salt@`, `attach@`,
+  `salt --doc` or the MCP server hang. A page that cannot be read or
+  takes more than 30 seconds of work is left out and a note says how
+  many are missing, and a file gets 5 minutes in all. A PDF whose font
+  names half a character can be attached too.
 
 ## 2.11.0 - 2.11.123
 

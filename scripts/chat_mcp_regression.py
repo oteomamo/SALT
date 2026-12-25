@@ -32,7 +32,8 @@ client does, and covers the surface a client depends on:
   7. Documents: a file and a bare text each land under their own
      source name, a name that looks like a path keeps only its last
      part and one of several lines writes no heading of its own, and an
-     unreadable file is refused rather than half read.
+     unreadable file is refused rather than half read. A PDF with a
+     damaged page is read without it and the reply says so.
   8. Bad calls: a malformed argument, an oversized text, an unknown
      conversation and an unknown tool each come back as a typed refusal
      naming its kind, never as a traceback, and the server answers the
@@ -332,6 +333,29 @@ DOC = (
     "A battery of nine kilowatt hours covers the winter evening draw. "
     "The panels are rated at nine kilowatts in full sun."
 )
+
+
+def damaged_pdf():
+    """A PDF of three pages, the second in a coding that nobody knows."""
+    def stream(text, how=""):
+        body = f"BT /F 12 Tf 40 700 Td ({text}) Tj ET"
+        return f"<< /Length {len(body)}{how} >>\nstream\n{body}\nendstream"
+
+    page = ("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents "
+            "{} 0 R /Resources << /Font << /F 3 0 R >> >> >>")
+    parts = ["<< /Type /Catalog /Pages 2 0 R >>",
+             "<< /Type /Pages /Count 3 /Kids [4 0 R 5 0 R 6 0 R] >>",
+             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+             page.format(7), page.format(8), page.format(9), stream(DOC),
+             stream("", " /Filter /Unknown"),
+             stream("The boiler in the cellar has the number 4471.")]
+    out, at = "%PDF-1.4\n", []
+    for i, part in enumerate(parts, 1):
+        at.append(f"{len(out):010d} 00000 n \n")
+        out += f"{i} 0 obj\n{part}\nendobj\n"
+    return (f"{out}xref\n0 10\n0000000000 65535 f \n{''.join(at)}trailer\n"
+            f"<< /Size 10 /Root 1 0 R >>\nstartxref\n{len(out)}\n%%EOF\n"
+            ).encode()
 
 
 async def drive(sessions):
@@ -650,6 +674,16 @@ async def drive(sessions):
                      "an empty text")):
                 refused = await session.call_tool("salt_ingest_document", bad)
                 assert refused.is_error, f"{why} was accepted"
+            report = sessions / "report.pdf"
+            report.write_bytes(damaged_pdf())
+            filed = payload(await session.call_tool("salt_ingest_document", {
+                "conversation_id": "mcp-short", "path": str(report)}))
+            assert filed["added"] >= 5 and filed["pages"] == 3, filed
+            assert "without 1 of its 3 pages" in filed["warnings"][0], filed
+            for query in ("", "what number does the boiler have"):
+                read = payload(await session.call_tool("salt_compress", {
+                    "path": str(report), "query": query}))
+                assert read["warnings"] == filed["warnings"], read
             after = payload(await session.call_tool("session_memory", {
                 "conversation_id": "mcp-turns",
                 "query": "when was the roof replaced", "budget_pct": 0.4}))
@@ -672,7 +706,8 @@ async def drive(sessions):
             assert lived["session_age_s"] is not None, lived
             print(f"7. documents: a file under its own name, a typed text "
                   f"under a name stripped to {typed['source']!r}, one under "
-                  f"a name of three lines in one, 4 bad calls refused, and "
+                  f"a name of three lines in one, 4 bad calls refused, a PDF "
+                  f"read without its damaged page, and "
                   f"the excerpts labeled with the file they came from")
 
             await check_bad_calls(session, sessions)
