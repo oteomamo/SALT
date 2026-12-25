@@ -49,7 +49,10 @@ the conversation rows a window holds out. Groups:
      window held out apart from those of the recent messages.
   E. THE TURN'S OWN TIME - a scripted run whose items carry timestamps
      tells the model how long ago a row was said counted from the
-     item's time and not from the day the run is made.
+     item's time and not from the day the run is made. The label of a
+     row from another day carries its date. The block opens with the day
+     of the turn and, when a window held rows out, the time searched,
+     and neither is written anywhere else in the prompt.
 
 Groups A and B need no encoder; the others need the BGE encoder
 (downloaded to the HF cache on first use). CPU is the default device;
@@ -654,25 +657,62 @@ def check_command_census(tmp, tok, mdl, device):
           "and counts the rows of the recent messages apart")
 
 
-def labels_of(prompt):
-    return re.findall(r"^\[from the earlier conversation — (.*)\]$",
-                      block_of(prompt), re.M)
+def said_of(prompt):
+    """What the labels of a block say about when: {turn: words}."""
+    return {int(t): when for t, when in re.findall(
+        r"^\[from the earlier conversation — turn (\d+), \w+, (.*)\]$",
+        block_of(prompt), re.M)}
+
+
+def opening_of(prompt):
+    return block_of(prompt).split("\n---\n")[1].splitlines()[0]
 
 
 def check_own_time(tmp, tok, mdl, device):
     from salt.chat import cli
-    st = chat_session(tmp / "e", tok, mdl, device, ["--when", "off"])
+    st = chat_session(tmp / "e", tok, mdl, device, [])
     path = tmp / "turns.json"
     path.write_text(json.dumps([
-        {"question": UNDATED, "timestamp": "2023-05-25T15:20"}]))
-    with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-        cli.run_turns(st, cli.load_turns(str(path)))
-    ages = {int(t): age for t, age in re.findall(
-        r"turn (\d+), \w+, (.*)", "\n".join(labels_of(st.runner.prompts[-1])))}
-    assert {ages[t] for t in ages if t < 6} == {"17d ago"}, ages
-    assert {ages[t] for t in ages if t >= 6} == {"2h ago"}, ages
+        {"question": UNDATED, "timestamp": "2023-05-25T15:20"},
+        {"question": DATED, "timestamp": "2023-05-26T00:30"},
+        {"question": ASKED, "timestamp": "2023-05-26T09:00"}]))
+    many = W.NEAREST
+    try:
+        W.NEAREST = 1
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            cli.run_turns(st, cli.load_turns(str(path)))
+    finally:
+        W.NEAREST = many
+    first, day_one, near = prompts = st.runner.prompts
+    said = said_of(first)
+    assert {said[t] for t in said if t < 6} == {"8 May 2023"}, said
+    assert {said[t] for t in said if t >= 6} == {"2h ago"}, said
+    assert opening_of(first) == "Today is Thursday 25 May 2023.", first[-1]
+    assert opening_of(day_one) == (
+        "Today is Friday 26 May 2023. Only messages of this time were "
+        "searched: 8 May 2023."), opening_of(day_one)
+    assert opening_of(near) == (
+        "Today is Friday 26 May 2023. Messages of this time were searched "
+        "first: 8 May 2023. Others are the closest from outside it."), (
+        opening_of(near))
+    # past midnight a row of the evening before is one of another day
+    assert cli.format_said(MAY25, MAY25 + 11 * 3600) == "25 May 2023"
+    # milliseconds are no time: a row stored with them keeps an age and an
+    # item that carries them is refused
+    assert cli.format_said(MAY25 * 1000, MAY25) == "just now"
+    try:
+        cli._turn_ts({"timestamp": MAY25 * 1000}, 1)
+    except ValueError as exc:
+        assert "epoch seconds" in str(exc), exc
+    else:
+        raise AssertionError("a timestamp in milliseconds was taken")
+    # a new day changes the block alone: the rest keeps its bytes
+    for one, two in zip(prompts, prompts[1:]):
+        assert one[0] == two[0] and two[1:len(one) - 1] == one[1:-1]
+    assert "Today is" not in json.dumps([p[:-1] for p in prompts])
     print("E. own time: a scripted item with a timestamp counts the age of "
-          "every row from that time")
+          "every row from that time, a row of another day carries its date, "
+          "and the block opens with the day and the time that was searched")
 
 
 def main():

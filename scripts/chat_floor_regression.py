@@ -85,6 +85,7 @@ if not __debug__:
     sys.exit("run without -O: this harness is assert-based")
 
 BGE_MODEL = "BAAI/bge-small-en-v1.5"
+ASKED_AT = 1_694_340_000.0      # a fixed time, so two runs label alike
 HOLD_STATS = ("word_budget_held", "evidence_top3", "evidence_match")
 
 EXCHANGES = [
@@ -225,10 +226,8 @@ def chat_session(root, tok, mdl, device, flags, last=(QUERY,)):
                        budget_pct_default=args.budget_pct)
     state = cli.ChatState(args, tok, mdl, _FakeRunner(tok), trie)
     with redirect_stdout(io.StringIO()):
-        for user, _ in EXCHANGES:
-            cli.chat_turn(state, user)
-        for line in last:
-            cli.chat_turn(state, line)
+        for n, line in enumerate([user for user, _ in EXCHANGES] + [*last]):
+            cli.chat_turn(state, line, filed_at=ASKED_AT + 60 * n)
     return state
 
 

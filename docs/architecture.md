@@ -146,6 +146,15 @@ alongside the sentences. Sessions written before that carry no stamp, and
 their labels leave the age out rather than inventing one. `--no-turn-labels`
 returns to the single anonymous header.
 
+An age alone names no day. "58d ago" answers how long, and a model asked on
+which day, or how many days are left, had to count back from a today it was
+never told. So the block opens with the day the turn asks on, a message
+from another day is labeled with its date in place of its age, and a block
+that a [time window](#when-a-turn-searches) narrowed says which time it
+covers, so that a model reads silence about another day as not searched
+rather than as never said. The block is the only part of the prompt that is
+new every turn, and so the only place for any of this.
+
 Sections cost a header of roughly a dozen tokens per turn that wins budget,
 which is why they are grouped by turn rather than attached per sentence.
 Because selection returns sentences in the order they were spoken, and a

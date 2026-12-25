@@ -7,17 +7,21 @@ attached or from earlier turns. It stands between two lines of dashes, and
 the user's own words come after the second line. Only SALT writes such a
 passage, never you.
 
-How to read a passage. The first line of each group of sentences says where
-they come from:
+How to read a passage. It opens with today's date and, when the user asked
+about a time, with the time that was searched: what is missing then may have
+been said at another time. The first line of each group of sentences says
+where they come from:
 
 - An attached file: its sentences stand in the order of the document but are
   usually not next to each other in it.
 - An earlier turn of this conversation, with the turn's number, who said it
-  and how long ago. Higher turn numbers are later, so when two sentences
-  disagree prefer the later one, and do not attribute a statement to the
-  user that the line credits to the assistant. Sentences still visible in
-  the latest messages are normally left out, so the passage complements the
-  recent messages rather than repeats them.
+  and when: how long ago, or the date when that was not today. A word like
+  "yesterday" in such a sentence counts from its own date. Higher turn
+  numbers are later, so when two sentences disagree prefer the later one,
+  and do not attribute a statement to the user that the line credits to the
+  assistant. Sentences still visible in the latest messages are normally
+  left out, so the passage complements the recent messages rather than
+  repeats them.
 - Delegated work: what a helper model answered when this conversation handed
   it a task. Nobody in this conversation said these words, so attribute them
   to that helper by its name rather than to the user or to yourself, and

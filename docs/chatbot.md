@@ -568,13 +568,22 @@ guide describes these headers in words and never quotes one, because a
 small model that is shown a header writes one itself, with made-up
 contents under it.
 
+The first line of the memory says what day it is, `Today is Thursday 10
+September 2026.`, and names the time that was searched when a [time
+window](#when-a-turn-searches) held other days back. It is written there
+and nowhere else, because everything ahead of the newest message has to
+stay the same from turn to turn for the [prompt
+cache](#the-prompt-layout).
+
 Conversation excerpts carry their **provenance**: the turn, the
-speaker, and how long ago. The model can tell your words from its own,
-see which of two conflicting statements came later, and answer "what
-did I decide this morning". A sentence said again is kept where it was
-said last, so a decision you return to reads as the newest one. With
-`--dedup-cos` a repeat is skipped and stays where it was said first.
-`--no-turn-labels` restores the plain anonymous header.
+speaker, and how long ago it was said, or the date when that was another
+day, as in `turn 12, user, 8 May 2026`. The model can tell your words
+from its own, see which of two conflicting statements came later, and
+answer "what did I decide this morning" or "on which day did I book the
+flight". A sentence said again is kept where it was said last, so a
+decision you return to reads as the newest one. With `--dedup-cos` a
+repeat is skipped and stays where it was said first. `--no-turn-labels`
+restores the plain anonymous header.
 
 A worker's answer kept with `--offload-ingest` is headed `[from
 delegated work - turn 14, qwen05, 2h ago]` instead, naming the worker in

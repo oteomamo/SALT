@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.151
+## 3.0.0 - 3.0.152
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -488,6 +488,11 @@ the details, and the 2.11 section below lists each step.
 - **3.0.151** A summary of today, or a time you pinned with /when, no
   longer brings in older days while everything from that time is still
   among the recent messages.
+- **3.0.152** The memory a turn reads now opens with today's date and,
+  when only one time was searched, says which. Messages from another day
+  are labeled with the date they were said instead of how many days ago.
+  A scripted item whose timestamp is no date, such as one in
+  milliseconds, is refused when the file is read.
 
 ## 2.11.0 - 2.11.123
 

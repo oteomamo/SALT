@@ -405,13 +405,13 @@ repeat adds nothing instead, since a long list is often a history that was
 sent before.
 
 `session_memory` is the read. Give it a query and it returns the labeled
-memory block a chat turn would be given: excerpts grouped by where they
-came from, each conversation excerpt marked with the turn and the
-speaker. `budget_pct` sets how much of the conversation the block may
-spend. Left out, it is the session's own budget and at least 400 words,
-so a short conversation comes back whole. A small fraction of it can be
-less than one sentence, so a read always has room for the one closest to
-the query.
+memory block a chat turn would be given: today's date, then excerpts
+grouped by where they came from, each conversation excerpt marked with
+the turn, the speaker and when it was said. `budget_pct` sets how much
+of the conversation the block may spend. Left out, it is the session's
+own budget and at least 400 words, so a short conversation comes back
+whole. A small fraction of it can be less than one sentence, so a read
+always has room for the one closest to the query.
 
 The block stops at the ceiling a chat turn has, however long the
 conversation is and whatever `budget_pct` asks for. The server has no

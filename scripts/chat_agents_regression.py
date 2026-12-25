@@ -2060,7 +2060,8 @@ def check_worker_labels(tmp, tok, mdl):
     guide = " ".join(cli.load_instructions().split())
     for part in ("attached file", "earlier turn", "turn's number",
                  "who said it", "how long ago", "Delegated work",
-                 "helper model", "map of the conversation"):
+                 "helper model", "map of the conversation", "today's date",
+                 "the time that was searched"):
         assert part in guide, f"the reading guide never explains {part!r}"
 
     trie = labeled_trie(tmp, tok, mdl)
@@ -2123,9 +2124,11 @@ def check_worker_labels(tmp, tok, mdl):
     block = cli.format_memory_block(trie, list(range(trie.n_sentences)),
                                     conv_map=True)
     heads = [cli.MEMORY_BLOCK[:11], "indexed sentences"] + [
+        text.split("{")[0] for text in (cli.BLOCK_DATE, cli.BLOCK_TIME,
+                                        cli.BLOCK_TIME_FIRST)] + [
         line.split(" — ")[0] for line in block.splitlines()
         if line.startswith("[")]
-    assert len(heads) == 7, heads
+    assert len(heads) == 10, heads
     shown = cli.build_messages("", [], "hi", {"b.txt": "text"},
                                cli.attachment_inventory(trie, {"b.txt": ""}),
                                guide)[0]["content"]
@@ -7672,6 +7675,9 @@ def check_writeup_memory(tmp, tok, mdl):
         "[a]\none two three"], "a cut block is no longer a block"
     assert cli.fit_memory_block(block, 3) == "", (
         "a ceiling nothing fits under still produced a block")
+    dated = cli.MEMORY_BLOCK.format(body=f"{cli.block_opening(0)}\n\n{body}")
+    assert cli.fit_memory_block(dated, 8) == "", (
+        "a block was cut down to the date it opens with")
     assert cli.fit_memory_block("not a block", 100) == "", (
         "text of an unknown shape was cut at a guessed offset")
 

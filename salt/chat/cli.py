@@ -105,6 +105,12 @@ MEMORY_BLOCK = (
     "SALT memory — compressed excerpts auto-selected for this message "
     "(partial, not full text; each section keeps original order):"
     "\n---\n{body}\n---")
+# The first line of the body. The block is the one part of a prompt that is
+# new every turn, so what day it is belongs here and nowhere else.
+BLOCK_DATE = "Today is {today}."
+BLOCK_TIME = "Only messages of this time were searched: {label}."
+BLOCK_TIME_FIRST = ("Messages of this time were searched first: {label}. "
+                    "Others are the closest from outside it.")
 # Conversation section headers. The reading guide in instructions.md says
 # in words what each part of a header means and never quotes one, since a
 # small model shown a header writes one itself. The unlabeled form is what
@@ -695,7 +701,7 @@ def conversation_sections(trie, idxs, turn_labels=True, now=None):
         # sessions from before ingest time was recorded carry no stamp, so
         # those labels simply drop the age instead of guessing one
         filed_at = trie.timestamps[run[0]]
-        age = format_age(now - filed_at) if filed_at is not None else None
+        age = format_said(filed_at, now) if filed_at is not None else None
         if role == "worker" and origin and turn is not None:
             head = (WORKER_LABEL_AGE.format(turn=turn, origin=origin, age=age)
                     if age is not None
@@ -725,6 +731,33 @@ def format_age(seconds):
     if hours < 24:
         return f"{int(hours)}h ago"
     return f"{int(hours / 24)}d ago"
+
+
+def format_day(moment):
+    day = datetime.fromtimestamp(moment)
+    return f"{day.day} {day:%B %Y}"
+
+
+def format_said(filed_at, now):
+    """When a row was said: how long ago, or on what date when that is
+    not today, which the first line of the block names."""
+    today = format_day(now)
+    try:
+        day = format_day(filed_at)
+    except (OverflowError, OSError, ValueError):    # filed in milliseconds
+        day = today
+    return format_age(now - filed_at) if day == today else day
+
+
+def block_opening(now, when=None):
+    """The first line of a block: the day the turn asks on and, given the
+    record of a time window that held rows out, the time it searched."""
+    line = BLOCK_DATE.format(
+        today=f"{datetime.fromtimestamp(now):%A} {format_day(now)}")
+    if when is None:
+        return line
+    searched = BLOCK_TIME_FIRST if when["rows_near"] else BLOCK_TIME
+    return f"{line} {searched.format(label=when['label'])}"
 
 
 def map_speaker(role, origin):
@@ -780,7 +813,7 @@ def conversation_map(trie, n_turns=20, char_cap=600, top_k=3):
 
 
 def format_memory_block(trie, sel_idx, turn_labels=True, conv_map=False,
-                        now=None):
+                        now=None, when=None):
     """The selected sentences as a labeled memory block: grouped by origin
     (attached files first, then conversation), each section headed with its
     source and per-file selected/total counts so the model knows both where
@@ -788,21 +821,24 @@ def format_memory_block(trie, sel_idx, turn_labels=True, conv_map=False,
     excerpts additionally carry the turn and speaker they came from. The
     reading guide in instructions.md explains the labels.
 
-    `conv_map` prepends the conversation map as a first section: an index
+    `conv_map` puts the conversation map before the sections: an index
     of what was discussed when, so the model can see a topic exists even
     on a turn none of its sentences were selected. It adds pointers only -
     selection is untouched, so the map is a signal and never a gate. The
     memory block is the only correct home for it, since it changes every
     turn and the system prompt has to stay a byte-stable KV prefix. ``now``
-    is when the turn asks, which the ages in the labels run up to."""
+    is when the turn asks, which the first line names and the ages in the
+    labels run up to. ``when`` is the record of a time window that held
+    rows out, so the model can tell what was not searched."""
     if not sel_idx:
         return ""
+    now = time.time() if now is None else now
     by_src = {}
     for i in sel_idx:
         by_src.setdefault(trie.sources[i], []).append(i)
     totals = Counter(s for s, alive in zip(trie.sources, trie.alive)
                      if s and alive)
-    sections = []
+    sections = [block_opening(now, when)]
     if conv_map:
         lines, total = conversation_map(trie)
         if lines:
@@ -1448,7 +1484,9 @@ def fit_memory_block(block, words):
             break
         kept.append(section)
         spent += n
-    return MEMORY_BLOCK.format(body="\n\n".join(kept)) if kept else ""
+    # the line with the date alone is no memory
+    return (MEMORY_BLOCK.format(body="\n\n".join(kept))
+            if any(s.startswith("[") for s in kept) else "")
 
 
 def round_context(state, runner, reply_tokens, base, recent=(),
@@ -3625,7 +3663,8 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
             summary_module.count(state.summary_stats, state.last_summary)
         memory_block = format_memory_block(state.trie, selected_idx,
                                            state.turn_labels,
-                                           state.conversation_map, asked_at)
+                                           state.conversation_map, asked_at,
+                                           when_rec if held else None)
         n_blk = state.count_tokens(memory_block)
         if n_blk:
             tpw = n_blk / max(1, count_words(memory_block))
@@ -3861,13 +3900,14 @@ def _turn_ts(item, i):
     if not isinstance(item, dict) or "timestamp" not in item:
         return None
     ts = item["timestamp"]
-    if isinstance(ts, (int, float)) and not isinstance(ts, bool):
-        return float(ts)
-    if isinstance(ts, str):
-        try:
+    try:
+        if isinstance(ts, (int, float)) and not isinstance(ts, bool):
+            datetime.fromtimestamp(ts)      # milliseconds reach no year
+            return float(ts)
+        if isinstance(ts, str):
             return datetime.fromisoformat(ts).timestamp()
-        except ValueError:
-            pass
+    except (OverflowError, OSError, ValueError):
+        pass
     raise ValueError(f"turn {i}: timestamp is neither epoch seconds nor "
                      f"an ISO 8601 string")
 

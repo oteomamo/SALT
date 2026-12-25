@@ -58,6 +58,7 @@ BGE_MODEL = "BAAI/bge-small-en-v1.5"
 BUDGET = 0.2
 QUERY = "Summarize what we have talked about so far."
 
+ASKED_AT = 1_694_340_000.0      # a fixed time, so two runs label alike
 DOC_NAME = "orchard.txt"
 DOC_TEXT = (
     "The orchard holds forty apple trees and twelve pear trees on the "
@@ -262,16 +263,16 @@ def chat_session(root, tok, mdl, device, flags):
                        budget_pct_default=args.budget_pct)
     for user, assistant in EXCHANGES:
         trie.add_turn(user, "user", tokenizer=tok, model=mdl, device=device,
-                      save=False)
+                      save=False, filed_at=ASKED_AT - 3600)
         trie.add_turn(assistant, "assistant", tokenizer=tok, model=mdl,
-                      device=device, save=False)
+                      device=device, save=False, filed_at=ASKED_AT - 3600)
     return cli.ChatState(args, tok, mdl, _FakeRunner(tok), trie)
 
 
 def turn(state, line):
     from salt.chat import cli
     with redirect_stdout(io.StringIO()):
-        cli.chat_turn(state, line)
+        cli.chat_turn(state, line, filed_at=ASKED_AT)
     return state.runner.prompts[-1], comparable(state.last_stats)
 
 

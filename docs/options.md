@@ -15,7 +15,7 @@ real session before it is trusted.
 
 | Flag | What it does | Turn it on when |
 |---|---|---|
-| `--conversation-map` | opens the memory block with a one line per turn index of the conversation | the model should see a topic came up even when none of its sentences were selected |
+| `--conversation-map` | puts a one line per turn index of the conversation at the top of the memory block | the model should see a topic came up even when none of its sentences were selected |
 | `--dedup-cos 0.92` | skips a new sentence too similar to an earlier one from the same speaker | restatements are inflating what counts as a theme |
 | `--coverage-half-life 8` | fades a shown theme's discount over turns of silence | topics the conversation returns to should resurface |
 | `--coverage-decay-docs` | applies that fading to attached files too | selection keeps circling a document's head instead of advancing |
@@ -117,7 +117,7 @@ Behavior already on by default:
 |---|---|---|
 | `--short-turns off\|keep\|fuse` | `keep` | keep short user messages in memory, `off` restores dropping them |
 | `--no-tail-exclude` | off | let the memory block repeat sentences still shown in the recent messages (`--tail-exclude` is the default and accepted as a no-op) |
-| `--no-turn-labels` | off | drop the turn and speaker labels from memory excerpts |
+| `--no-turn-labels` | off | drop the turn, the speaker and the time from the labels of memory excerpts |
 | `--sync-ingest` | off | index messages inline instead of on the background worker |
 
 Backends and hardware:
