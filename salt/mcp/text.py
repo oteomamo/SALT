@@ -48,6 +48,8 @@ _DATA_RE = re.compile(r"data:[\w.+/;=-]*;base64,[\w+/=%-]+")
 _END_RE = re.compile(r"(?<=[.!?])\s+")
 # writing that needs neither a capital nor a space after a full stop
 _STOP_RE = re.compile(r"[。！？।۔][」』”’）)]*")
+# between two items of a list
+_ITEM_RE = re.compile(r"(?<=[,;،؛]) ")
 # no word is this long: data without spaces
 _RUN_RE = re.compile(r"[!-~]{200,}")
 # a word of code or data: a digit in it, or a sign between its letters
@@ -122,6 +124,29 @@ def _open_run(match):
     return _RUN_RE.sub("<data>", re.sub(r"[,;](?!\n)", r"\g<0> ", run))
 
 
+def cut_long(sentence, tokenizer, size=250):
+    """A sentence that is too long for the encoder, in pieces. One that
+    lists things is cut between two of them into pieces of about `size`
+    characters, so that a small budget has room for some of the list and
+    for what it is a list of. A table and code are cut between two words."""
+    from salt.engine.session_trie import _chunk_by_tokens
+
+    whole = _chunk_by_tokens(sentence, tokenizer)
+    if (len(whole) == 1 or sentence.count("|") > 1
+            or sentence.startswith("```")):
+        return whole
+    pieces, depth = [], 0
+    for item in _ITEM_RE.split(sentence):
+        room = 3 * size if depth else size   # a bracket stays in one piece
+        if pieces and len(pieces[-1]) + len(item) < room:
+            pieces[-1] += f" {item}"
+        else:
+            pieces.append(item)
+        depth = max(0, depth + sum((c in "({") - (c in ")}") for c in item))
+    return [part for piece in pieces
+            for part in _chunk_by_tokens(piece, tokenizer)]
+
+
 def prepare_text(text, tokenizer):
     """The units a selection picks from, in their order: every line and
     sentence with a letter or a digit in it. A link becomes <url> and
@@ -133,7 +158,6 @@ def prepare_text(text, tokenizer):
     from salt.engine.chat_text import (clean_chat_text, is_protected_chat_unit,
                                        join_short_units)
     from salt.engine.sentence_filter import _url_placeholder
-    from salt.engine.session_trie import _chunk_by_tokens
 
     text = _LINK_RE.sub(_url_placeholder, clean_chat_text(page_text(text)))
     text = _RUN_RE.sub(_open_run, _DATA_RE.sub("<data>", text))
@@ -144,7 +168,7 @@ def prepare_text(text, tokenizer):
                 for unit in (_END_RE.split(part)
                              if len(part.split()) > 40 else [part.strip()]):
                     if any(c.isalnum() for c in unit.replace("<url>", "")):
-                        units += _chunk_by_tokens(unit, tokenizer)
+                        units += cut_long(unit, tokenizer)
     units = join_short_units(
         units, lambda u: is_protected_chat_unit(u) or u.startswith("```"))
     # a paragraph without spaces has as many words as sentences

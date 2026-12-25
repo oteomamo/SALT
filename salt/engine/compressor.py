@@ -356,8 +356,8 @@ def prep_doc_sentences(text, tokenizer, token_budget_pct, page=False):
     a letter or a digit in it stays, and what is there twice is picked
     once. `page` takes the tags out of a text that is a web page."""
     from salt.chat.pdfio import split_document_sentences
-    from salt.engine.session_trie import _chunk_by_tokens
-    from salt.mcp.text import _DATA_RE, _LINK_RE, _STOP_RE, page_text
+    from salt.mcp.text import (_DATA_RE, _LINK_RE, _STOP_RE, cut_long,
+                               page_text)
 
     all_texts = []
     for unit in split_document_sentences(page_text(text) if page else text):
@@ -365,7 +365,7 @@ def prep_doc_sentences(text, tokenizer, token_budget_pct, page=False):
         unit = _LINK_RE.sub(_url_placeholder, unit)
         for part in _STOP_RE.sub(r"\g<0>\n", unit).splitlines():
             if any(c.isalnum() for c in part.replace("<url>", "")):
-                all_texts += _chunk_by_tokens(part.strip(), tokenizer)
+                all_texts += cut_long(part.strip(), tokenizer)
     orig_words = sum(len(s.split()) for s in all_texts)
     word_budget = int(orig_words * token_budget_pct)
     sentences = all_texts

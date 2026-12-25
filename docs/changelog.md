@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.115
+## 3.0.0 - 3.0.116
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -386,6 +386,9 @@ the details, and the 2.11 section below lists each step.
 - **3.0.115** `salt --doc FILE` without `--output` prints the compressed
   text itself, ready to paste into another chatbot, with a sentence,
   heading or list item on each line.
+- **3.0.116** A sentence with a very long list is cut between two items,
+  so a small budget keeps what the list is about and some of its items.
+  This holds for `salt --doc`, `--whole-text` and `salt_compress`.
 
 ## 2.11.0 - 2.11.123
 

@@ -49,8 +49,9 @@ goes through the same PDF pipeline the chatbot uses (tables and pseudocode
 grouped under their captions, sentences re-joined across figure interruptions,
 headings, equations and short lines preserved), then through the same selector.
 Every sentence takes part, whatever its alphabet, and Chinese, Japanese, Hindi
-and Urdu are cut at their own full stops. Only the reference list of a paper is
-left out. `--query` biases the selection:
+and Urdu are cut at their own full stops. A sentence with a very long list is cut
+between two items, so a small budget still has room for some of them. Only the
+reference list of a paper is left out. `--query` biases the selection:
 
 ```bash
 salt --doc paper.pdf --query "average accuracy on LongBench?"

@@ -62,6 +62,9 @@ Asserts:
      system. It has a line for every sentence, heading or
      item of a list, and minds no reader that stops early. --data asks
      for --output.
+ 18. A sentence with a very long list is cut between two items, and not
+     in a bracket. A small budget keeps what the list is about and some
+     of its items, all of them whole.
 
 Needs the BGE encoder (downloaded to the HF cache on first use). CPU is
 the default device.
@@ -96,6 +99,7 @@ from salt.datasets import download_quality
 from salt.engine import compressor
 from salt.engine.compressor import metadata_path
 from salt.engine.fewshot import detect
+from salt.mcp.text import prepare_text
 
 STORY = (
     "The harbour library opened in the spring of 1987 after two years of "
@@ -947,6 +951,39 @@ def check_text(tmp, device):
           f"text on the standard output")
 
 
+def check_long_list(tmp, device):
+    doc, out = tmp / "members.txt", tmp / "members.jsonl"
+    about = "These members are exempt from the yearly fee:"
+    names = [f"{first} {last}" for last in (
+        "Anders Berg Costa Duarte Engel Farkas Grimm Holm Ivanov Jansen "
+        "Kovac Lind").split() for first in (
+        "Alba Bruno Clara Dario Elsa Fabio Greta Hugo Irma Jonas Klara Leon "
+        "Mara Nils Olga").split()]
+    doc.write_text(f"{about} {', '.join(names)}. All other members pay the "
+                   f"fee by the end of March. The invoices are sent in "
+                   f"January. The next meeting is in October.",
+                   encoding="utf-8")
+    for pct, least in (("1.0", len(names)), ("0.4", 40)):
+        run("--doc", str(doc), "--output", str(out), "--device", device,
+            "--query", "Is Olga Lind exempt from the yearly fee?",
+            "--token-budget-pct", pct)
+        text = rows(out)[0]["context"]
+        kept = [name for line in text.splitlines() if "," in line
+                for name in line.replace(about, "").strip(" ,.").split(", ")]
+        assert about in text and len(kept) >= least, (pct, len(kept), text)
+        assert set(kept) <= set(names), set(kept) - set(names)
+    for text in ("; ".join(f"{name} (10 mg, before meals, twice a day)"
+                           for name in names),
+                 json.dumps([{"name": name, "boat": "Mara", "fee": 0}
+                             for name in names])):
+        units = prepare_text(text, None)[0]
+        assert len(units) > 10 and all(
+            u.count("(") == u.count(")") and u.count("{") == u.count("}")
+            for u in units), units
+    print(f"18. {len(kept)} of {len(names)} names in one sentence are left at "
+          f"40 percent, under what they are a list of")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--device", default="cpu")
@@ -970,6 +1007,7 @@ def main():
         check_download(tmp)
         check_budget(tmp, args.device)
         check_text(tmp, args.device)
+        check_long_list(tmp, args.device)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("PASS")
