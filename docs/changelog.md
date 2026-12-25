@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.139
+## 3.0.0 - 3.0.140
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -446,6 +446,9 @@ the details, and the 2.11 section below lists each step.
   write the next speaker itself.
 - **3.0.139** Generation settings in a model entry that saltChat does
   not use are named in one line when the model loads.
+- **3.0.140** Replies of Llama 3.1 on the default backend keep the
+  spaces the model wrote, so a command such as `pip install -e .` can be
+  copied as shown.
 
 ## 2.11.0 - 2.11.123
 

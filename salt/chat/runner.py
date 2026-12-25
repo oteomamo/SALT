@@ -314,8 +314,11 @@ class ChatRunner:
             gen_kwargs["eos_token_id"] = eos
         stops = eos or ([own] if isinstance(own, int) else own or [])
 
+        # some tokenizers, Llama 3.1's for one, ask for "git add." where the
+        # model wrote "git add ."
         streamer = TextIteratorStreamer(self.tokenizer, skip_prompt=True,
-                                        skip_special_tokens=True)
+                                        skip_special_tokens=True,
+                                        clean_up_tokenization_spaces=False)
         stop_flag = _StopFlag()
         gen_kwargs.update(
             {k: v.to(self.input_device) for k, v in inputs.items()},

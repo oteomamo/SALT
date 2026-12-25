@@ -21,7 +21,9 @@ CPU only, no model weights. Asserts:
      has weights here). The models it could not test are named.
   4. The HF runner also stops at the tokenizer's end token: generate gets
      the union of the model's stop ids and the tokenizer's only when the
-     tokenizer's id is missing, and nothing extra when they agree.
+     tokenizer's id is missing, and nothing extra when they agree. The
+     reply keeps the spaces the model wrote, also under a tokenizer that
+     asks for the one in front of a full stop to be removed.
   5. The HF runner names the dtype the way the installed transformers
      reads it: torch_dtype before 4.56, dtype from 4.56 on.
   6. Without a GPU the chat starts on the CPU and says so, the in-process
@@ -358,20 +360,22 @@ class StubModel:
 
     def generate(self, **kwargs):
         self.seen = kwargs
-        kwargs["streamer"].end()
         new = torch.tensor([self.reply[:kwargs["max_new_tokens"]]])
+        for ids in (kwargs["input_ids"], *new.split(1, dim=-1)):
+            kwargs["streamer"].put(ids)
+        kwargs["streamer"].end()
         return torch.cat([kwargs["input_ids"], new], dim=-1)
 
 
-def stub_runner(tokenizer, eos, reply=(3,)):
+def stub_runner(tokenizer, eos, reply=(3,), limit=4):
     runner = ChatRunner.__new__(ChatRunner)
-    runner.cfg = {"alias": "stub", "gen": {"max_new_tokens": 4,
+    runner.cfg = {"alias": "stub", "gen": {"max_new_tokens": limit,
                                            "temperature": 0}}
     runner.tokenizer = tokenizer
     runner.model = StubModel(eos, reply)
     runner.input_device = "cpu"
     runner.max_input_len = None
-    list(runner.stream_chat(PROBE[:2]))
+    runner.said = "".join(runner.stream_chat(PROBE[:2]))
     return runner
 
 
@@ -398,8 +402,14 @@ def check_eos():
     assert generate_kwargs(tok, None).get("eos_token_id") == [end]
     for own in ([end, other], end, [other, end]):
         assert "eos_token_id" not in generate_kwargs(tok, own), own
+
+    tok.clean_up_tokenization_spaces = True
+    wrote = "git add . && cd ..\npython ./run.py"
+    said = stub_runner(tok, None, tok(wrote).input_ids, limit=99).said
+    assert said == wrote, said
     print("4. stop ids: the tokenizer's end token joins the model's own "
-          "only when missing, and a model that has it passes nothing new")
+          "only when missing, and a model that has it passes nothing new, "
+          "with the spaces of a reply left as written")
 
 
 class StubLoader:
