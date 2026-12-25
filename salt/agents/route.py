@@ -122,22 +122,24 @@ def round_signals(state):
     """What the last round did, or None everywhere when there has been
     none. None means "this session cannot say", never zero, so a rule
     about a slow round does not fire on a session that has never had
-    one."""
+    one, and a rule about helpers that said nothing does not fire after a
+    turn the planner answered by itself."""
     summary = getattr(state, "agent_stats", None) or {}
     last = getattr(state, "last_round", None)
     at = getattr(state, "last_round_turn", None)
-    turns = getattr(getattr(state, "trie", None), "n_turns", None)
+    turns = getattr(getattr(state, "kvtrace", None), "turn", None)
     since = None if (at is None or turns is None) else max(0, turns - at)
     if last is None:
         return {"rounds_taken": int(summary.get("turns") or 0),
                 "turns_since_round": since,
                 "last_round_s": None, "last_round_pieces": None,
                 "last_round_answered": None, "last_round_direct": None}
+    asked = last.delegated or last.answered_directly
     return {"rounds_taken": int(summary.get("turns") or 0),
             "turns_since_round": since,
             "last_round_s": last.seconds,
             "last_round_pieces": len(last.delegated),
-            "last_round_answered": len(last.answered),
+            "last_round_answered": len(last.answered) if asked else None,
             "last_round_direct": bool(last.answered_directly)}
 
 

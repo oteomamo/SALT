@@ -919,7 +919,10 @@ def result_block(index, n, result):
              f"task: {result.task}",
              f"helper: {result.target}",
              f"outcome: {OUTCOMES.get(result.status, result.status)}"]
-    if result.error:
+    if result.error and result.ran:
+        # a server may have written this, so it is quoted like an answer
+        lines += ["reason, quoted:", quoted(result.error)]
+    elif result.error:
         lines.append(f"reason: {result.error}")
     # the working of a reasoning helper is cut here as it is everywhere
     # else: what a helper considered and dropped is not material

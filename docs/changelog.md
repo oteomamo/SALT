@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.160
+## 3.0.0 - 3.0.161
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -527,6 +527,12 @@ the details, and the 2.11 section below lists each step.
   `--offload-budget-pct` applies to planned pieces, and the planning
   model is told how many pieces it may ask for. Turns of a session whose
   only helpers are personas can be routed to planning.
+- **3.0.161** The line under a turn planned with `--agent` now also says
+  how many pieces came back without an answer. Long answers are cut to
+  what the write-up has room for, with a note, so its instructions are
+  no longer lost. For route rules, `turns_since_round` counts turns, and
+  `last_round_answered` is empty after a turn the planner answered by
+  itself.
 
 ## 2.11.0 - 2.11.123
 

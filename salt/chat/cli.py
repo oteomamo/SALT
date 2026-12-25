@@ -1506,6 +1506,36 @@ def fit_memory_block(block, words):
             if any(s.startswith("[") for s in kept) else "")
 
 
+def fit_results(runner, reply_tokens, results, build):
+    """The pieces as one call is shown them: whole, or with their answers
+    cut to one length when the call has no room for all of them.
+
+    ``build`` makes the call from the pieces and nothing else. What is cut
+    is only what this call reads, and a window nobody knows cuts nothing.
+    """
+    room = (runner.input_budget(reply_tokens)
+            if hasattr(runner, "input_budget") else None)
+
+    def fits(shown):
+        n = count_tokens(runner, "\n\n".join(m["content"]
+                                             for m in build(shown)))
+        return n is None or n + MEMORY_CAP_RESERVE <= room
+
+    if not room or fits(results):
+        return results
+    said = [protocol.reply_text(r.text).strip() for r in results]
+
+    def cut(cap):
+        return [dataclasses.replace(r, text=capped_answer(text, cap))
+                for r, text in zip(results, said)]
+
+    low, high = 1, max(map(len, said), default=1)
+    while high - low > 40:
+        cap = (low + high) // 2
+        low, high = (cap, high) if fits(cut(cap)) else (low, cap)
+    return cut(low)
+
+
 def round_context(state, runner, reply_tokens, base, recent=(),
                   memory_block=""):
     """What one call of a round carries of the conversation: the latest
@@ -1677,17 +1707,24 @@ class AgentRound:
         handle = orchestrator.verifier(state)
         if handle is None:
             return
-        base = orchestrator.verify_messages(draft, self.results)
+
+        def asked(pieces):
+            return getattr(handle, "dressed", list)(
+                orchestrator.verify_messages(draft, pieces))
+        shown = fit_results(handle.opened(), orchestrator.VERIFY_TOKENS,
+                            self.results, asked)
         recent, attached, material = round_context(
             state, handle.opened(), orchestrator.VERIFY_TOKENS,
-            getattr(handle, "dressed", list)(base), self.recent, material)
-        got = orchestrator.verify(state, draft, self.results, material,
+            asked(shown), self.recent, material)
+        got = orchestrator.verify(state, draft, shown, material,
                                   recent, attached)
         self.checked = orchestrator.verdict_record(got)
         if got.ran:
             n = len(got.issues)
             said = got.verdict + (f", {n} issue{'' if n == 1 else 's'}"
                                   if n else "")
+            if shown is not self.results:
+                said += ", on answers cut to fit its window"
         else:
             said = f"skipped ({got.note})"
         lines = [f"  checker {got.checker}: {said} ({got.seconds:.1f}s)"]
@@ -1714,11 +1751,15 @@ class AgentRound:
         limit = self.limits.max_delegations_per_turn
         if orchestrator.charged(self.results) >= limit:
             return
-        recent, attached, _ = self.context(
-            state, endpoint, orchestrator.follow_up_messages(
-                self.task, self.results, endpoint.capability,
-                orchestrator.targets_for(state, self.allowed)))
-        more = orchestrator.follow_up(state, self.task, self.results,
+
+        def asked(pieces):
+            return orchestrator.follow_up_messages(
+                self.task, pieces, endpoint.capability,
+                orchestrator.targets_for(state, self.allowed), limit=limit)
+        shown = fit_results(endpoint.runner, endpoint.reply_tokens,
+                            self.results, asked)
+        recent, attached, _ = self.context(state, endpoint, asked(shown))
+        more = orchestrator.follow_up(state, self.task, shown,
                                       endpoint, allowed=self.allowed,
                                       recent=recent, attached=attached,
                                       limit=limit)
@@ -1797,12 +1838,19 @@ class AgentRound:
                 return
             self.say("  writing it up ...")
             writer = self.writer = orchestrator.writing_endpoint(state)
+            shown = fit_results(
+                writer.runner, writer.reply_tokens, self.results,
+                lambda pieces: orchestrator.synthesis_messages(self.task,
+                                                               pieces))
+            if shown is not self.results:
+                print("  note: the helpers' answers do not fit the write-up "
+                      "whole, so the longest were cut")
             recent, attached, material = self.context(
                 state, writer,
-                orchestrator.synthesis_messages(self.task, self.results),
+                orchestrator.synthesis_messages(self.task, shown),
                 memory_block)
             stream = orchestrator.synthesis_stream(
-                state, self.task, self.results, material, endpoint=writer,
+                state, self.task, shown, material, endpoint=writer,
                 recent=recent, attached=attached)
             try:
                 for piece in stream:
@@ -1836,7 +1884,7 @@ class AgentRound:
                 protocol_failures=outcome.failures + self.extra_failures,
                 verify=self.checked)
             state.last_round = state.pending_round = self.record
-            state.last_round_turn = state.trie.n_turns
+            state.last_round_turn = state.kvtrace.turn
 
 
 def agent_limits(state, decision=None):
@@ -1892,7 +1940,7 @@ def turn_route(state, ask):
         {"id": "guard", "when": note, "then": {}} for note in why)
 
 
-AGENT_NOTICE = "[agent: {n} delegation{s}]"
+AGENT_NOTICE = "[agent: {n} delegation{s}{unanswered}]"
 
 
 def workers_ready(state):
@@ -1926,7 +1974,10 @@ def agent_notice(state, round_):
     if state.agent_quiet or round_.record is None:
         return
     n = len(round_.record.delegated)
-    print(AGENT_NOTICE.format(n=n, s="" if n == 1 else "s"))
+    lost = n - len(round_.record.answered)
+    print(AGENT_NOTICE.format(
+        n=n, s="" if n == 1 else "s",
+        unanswered=f", {lost} unanswered" if lost else ""))
 
 
 def agent_line(state, line):
