@@ -820,12 +820,15 @@ chmod 700 salt/chat/sessions
 ## The kv ledger
 
 Every turn is recorded in a per-conversation KV ledger under
-`salt/chat/sessions/<id>/kvtrace/`: an append-only `events.jsonl` whose usage
-keys follow the cached-token convention (`input` = freshly prefilled
+`salt/chat/sessions/<id>/kvtrace/`: an append-only `events.jsonl` whose
+usage keys follow the cached-token convention (`input` = freshly prefilled
 sentences, `input_cached_tokens` = context re-selected from the previous
-turn, `output` = generated tokens) plus a per-token `tokens.npy` matrix.
-`/stats` shows the running totals. On `--backend vllm` and `vllm-serve` every event also
-records the engine's measured prefix-cache reuse (`apc_cached_tokens` /
+turn, `output` = the tokens of the answer) plus a per-token `tokens.npy`
+matrix. What a model reasoned before its answer is in none of these. A turn
+that had such reasoning carries its token count as `reasoning_tokens`, next
+to the usage keys and never inside them. `/stats` shows the running totals
+of both. On `--backend vllm` and `vllm-serve` every event also records the
+engine's measured prefix-cache reuse (`apc_cached_tokens` /
 `apc_prompt_tokens`) - the positional ground truth next to the ledger's
 content-overlap split.
 

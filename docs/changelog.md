@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.175
+## 3.0.0 - 3.0.176
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -589,6 +589,9 @@ the details, and the 2.11 section below lists each step.
   on. After `Answer:`, "the answer is" or `\boxed{}` only what follows
   counts, so naming the right letter in passing no longer makes a wrong
   choice right. A reference `A` can now match, and -5 is no longer 5.
+- **3.0.176** The kv ledger counts what a reasoning model wrote before
+  its answer as `reasoning_tokens` next to the usage keys, which stay as
+  they were, and `/stats` shows it.
 
 ## 2.11.0 - 2.11.123
 

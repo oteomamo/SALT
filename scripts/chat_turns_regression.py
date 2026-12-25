@@ -33,8 +33,10 @@ sessions kept under a temporary directory. Groups:
      tokens and the engine stats as the runner left them for that turn
      and never a previous one, a thinking model's reasoning lands under
      `think` while the answer holds only what it said and memory holds
-     the answer alone, and an item's other fields ride along under
-     `item` while a bare string item carries none.
+     the answer alone, the ledger counts that reasoning beside its usage
+     keys, which stay as they were, on a folder an earlier version wrote
+     as well, and an item's other fields ride along under `item` while a
+     bare string item carries none.
   F. SCORING - the comparison ignores case, markup, punctuation and
      articles and keeps a decimal point and a minus sign, the three
      rules fire in order and the row names the one that did, an answer
@@ -498,6 +500,25 @@ def check_richer_rows(tmp, tok, mdl, device):
             "the reasoning reached memory")
         assert any("A nitrile gasket suits" in t for t in state.trie.texts), state.trie.texts
         assert all("nitrile resists" not in m["content"] for m in state.tail), state.tail
+        kv = state.trie.cache_dir / "kvtrace"
+        events = read_rows(kv / "events.jsonl")
+        n = [len(tok(rows[0][k], add_special_tokens=False).input_ids) for k in ("answer", "think")]
+        assert set(events[0]["usage"]) == {"input", "input_cached_tokens", "output", "total"}, events
+        assert [events[0]["usage"]["output"], events[0]["reasoning_tokens"]] == n, (events[0], n)
+        assert "reasoning_tokens" not in events[1], events[1]
+        assert "reasoning_tokens" in json.loads((kv / "manifest.json").read_text())
+        old = '{"format_version": 1, "usage_semantics": {"output": "generated reply tokens"}}'
+        (kv / "manifest.json").write_text(old)
+        said = io.StringIO()
+        with redirect_stdout(said):
+            again = make_state(root, tok, mdl, device, replies=[replies[0]])
+            cli.print_stats(again)
+            cli.chat_turn(again, "Which gasket suits a mooring mast?")
+            cli.print_stats(again)
+        line = "reasoning before the answer: {} tok | session total {}, not part of output"
+        for told in (line.format(0, n[1]), line.format(n[1], 2 * n[1])):
+            assert told in said.getvalue(), (told, said.getvalue())
+        assert (kv / "manifest.json").read_text() == old and len(read_rows(kv / "events.jsonl")) == 3
         # a document row reports no reply stats from an earlier turn
         doc = root / "notes.txt"
         doc.write_text(DOC_TEXT, encoding="utf-8")
@@ -513,8 +534,9 @@ def check_richer_rows(tmp, tok, mdl, device):
         cli.SESSIONS_DIR = sessions
     print("E. richer rows: seconds, prompt tokens and engine stats per turn "
           "and never a previous turn's, reasoning under think with the "
-          "answer and memory holding only what was said, and an item's "
-          "other fields under item")
+          "answer and memory holding only what was said, its tokens "
+          "counted beside the ledger's usage keys and in /stats, and an "
+          "item's other fields under item")
 
 
 def check_scoring(tmp, tok, mdl, device):

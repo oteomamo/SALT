@@ -2476,7 +2476,8 @@ def build_stats(state):
                    "failures": ing["failures"],
                    "pending": state.ingest.pending,
                    "sync": state.sync_ingest},
-        "kv": {"last_event": kv.last_event, "totals": kv.totals},
+        "kv": {"last_event": kv.last_event, "totals": kv.totals,
+               "reasoning_tokens": kv.reasoning_tokens},
         "workers": [{"name": h.name, "state": h.state, "calls": h.calls,
                      "mean_latency": h.mean_latency}
                     for h in state.worker_handles()]
@@ -2682,6 +2683,10 @@ def print_stats(state, payload=None):
               f"output {u['output']} tok | session totals "
               f"read {tot['input_cached_tokens']}, write {tot['input']}, "
               f"output {tot['output']}")
+        if d["kv"]["reasoning_tokens"]:
+            print(f"reasoning before the answer: "
+                  f"{last.get('reasoning_tokens', 0)} tok | session total "
+                  f"{d['kv']['reasoning_tokens']}, not part of output")
     apc = (last or {}).get("apc_cached_tokens")
     if apc is not None:
         n = (last or {}).get("apc_prompt_tokens") or 0
@@ -4045,6 +4050,7 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
             ts_start=ts_start,
             ts_end=datetime.now().isoformat(timespec="seconds"),
             prompt_tokens=getattr(state.runner, "last_prompt_tokens", None),
+            reasoning=protocol.think_text(state.last_reply_raw),
             extra=extra or None)
     except Exception as exc:
         print(f"[kvtrace] recording failed for this turn: {exc}")

@@ -44,6 +44,7 @@ class KVTrace:
         self.turn = 0
         self.prev_selected = set()
         self.totals = {"input": 0, "input_cached_tokens": 0, "output": 0}
+        self.reasoning_tokens = 0
         self.tokens = np.zeros((0, 3), dtype=np.int32)
         self.last_event = None
         self._load()
@@ -69,6 +70,7 @@ class KVTrace:
                 self.prev_selected = set(rec.get("selected_sent_idx", []))
                 for k in self.totals:
                     self.totals[k] += int(rec.get("usage", {}).get(k, 0))
+                self.reasoning_tokens += int(rec.get("reasoning_tokens", 0))
         tp = self._p("tokens.npy")
         if tp.exists():
             try:
@@ -113,9 +115,13 @@ class KVTrace:
                 "input": "KV WRITE: newly selected (freshly prefilled) sentences",
                 "input_cached_tokens": "KV READ: sentences re-selected from "
                                        "the previous turn's context",
-                "output": "generated reply tokens",
+                "output": "tokens of the answer, without the reasoning a "
+                          "model wrote before it",
                 "total": "input + input_cached_tokens + output",
             },
+            "reasoning_tokens": "beside usage, on a turn that had any: tokens "
+                                "of the reasoning before the answer, in no "
+                                "usage key and not in the tokens file",
         }
         tmp = self._p("manifest.json.tmp")
         tmp.write_text(json.dumps(manifest, indent=2))
@@ -130,7 +136,7 @@ class KVTrace:
     # ── recording ─────────────────────────────────────────────────────────
     def record_turn(self, *, tokenizer, trie, selected_idx, reply_text,
                     model_id, ts_start, ts_end, prompt_tokens=None,
-                    extra=None):
+                    reasoning="", extra=None):
         """Append one turn's ledger entry; returns the event record."""
         # its conversation's folder, should somebody have deleted it
         self.dir.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -181,6 +187,8 @@ class KVTrace:
             "prompt_tokens": prompt_tokens,
             "token_rows": [row_start, row_start + len(rows)],
         }
+        if reasoning:
+            event["reasoning_tokens"] = n_tok(reasoning)
         if extra:
             event.update(extra)
         try:
@@ -205,5 +213,6 @@ class KVTrace:
         self.turn += 1
         for k in self.totals:
             self.totals[k] += usage[k]
+        self.reasoning_tokens += event.get("reasoning_tokens", 0)
         self.last_event = event
         return event
