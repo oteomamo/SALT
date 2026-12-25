@@ -1271,8 +1271,8 @@ def run_offload(state, task, target=None, ingest=None):
           f"[{context.words_used} words] ...")
     result = delegate(state, req, context=context)
     if result.text:
-        print(result.text if result.text.endswith("\n") else result.text)
-    print(offload_status_line(result))
+        print(printable(result.text))
+    print(printable(offload_status_line(result)))
     remembered = False
     try:
         remembered = ingest_result(state, req, result)
@@ -1616,7 +1616,7 @@ class AgentRound:
 
     def say(self, text):
         if not self.quiet:
-            print(text, flush=True)
+            print(printable(text), flush=True)
 
     def note(self, result):
         if self.quiet:
@@ -1628,7 +1628,7 @@ class AgentRound:
             said = f"{said}, {n} word{'' if n == 1 else 's'}"
         elif result.error:
             said = f"{said}: {result.error}"
-        print(f"  {self.done}. {result.target}: {said}")
+        print(printable(f"  {self.done}. {result.target}: {said}"))
 
     def note_cost(self, state, endpoint):
         """Keep what the call just made cost, when the model that made
@@ -3484,6 +3484,16 @@ def template_opened(state, runner):
     return text is not None and thinking.opens_thinking(text)
 
 
+# what a terminal obeys rather than shows, apart from line breaks and tabs
+CONTROL_CODES = dict.fromkeys([*range(9), *range(11, 32), *range(127, 160)])
+
+
+def printable(text):
+    """A model's words without control codes, which can clear the screen
+    or write to the clipboard of the person reading."""
+    return text.translate(CONTROL_CODES)
+
+
 def chat_turn(state, line, reply_fn=None, reply_model_id=None,
               reply_tokenizer=None, reply_label=None, filed_at=None,
               reply_runner=None):
@@ -3623,7 +3633,7 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
     stream = (reply_fn(state, messages, memory_block) if reply_fn is not None
               else state.runner.stream_chat(messages))
     try:
-        for piece in stream:
+        for piece in map(printable, stream):
             print(piece, end="", flush=True)
             pieces.append(piece)
         gen_ok = True

@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.88
+## 3.0.0 - 3.0.89
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -313,6 +313,8 @@ the details, and the 2.11 section below lists each step.
   to one line. A `~` in `--sessions-dir` is your home folder now. It
   made a folder named `~` before, and conversations in one have to be
   moved by hand.
+- **3.0.89** `saltChat` prints replies without the control codes a
+  terminal obeys, which could clear the screen or fill the clipboard.
 
 ## 2.11.0 - 2.11.123
 

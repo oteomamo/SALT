@@ -107,6 +107,10 @@ wrote last. A `/clear` in one empties the conversation for both. The
 | `/new [id]`, `/clear` | start another conversation, wipe this one |
 | `/exit` | leave (also `/quit`, `/q`), the session is saved and resumable by id |
 
+A reply is printed as it arrives, without control codes. Those could
+clear the screen, rename the window or fill your clipboard. Line breaks
+and tabs stay.
+
 TAB completes `/commands`, `@worker` names, `salt@<file>`, and
 `attach@<file>` names (see
 [`salt/files/README.md`](https://github.com/oteomamo/SALT/blob/main/salt/files/README.md)).

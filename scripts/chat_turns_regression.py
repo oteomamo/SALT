@@ -57,6 +57,10 @@ sessions kept under a temporary directory. Groups:
      gets one line naming the limit and the flag that raises it, or the
      roster entry when a worker gave it, the ledger marks it, and one
      that ended by itself or was interrupted gets no such line.
+  J. CONTROL CODES - what a model says reaches the terminal with its line
+     breaks and tabs and with nothing else a terminal would obey, be it a
+     reply, a worker's answer or a line of a planned turn, and a reply is
+     kept that way.
 
 Needs the BGE encoder (downloaded to the HF cache on first use). CPU is
 the default device; the run takes about a minute.
@@ -73,6 +77,8 @@ import sys
 import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -721,6 +727,47 @@ def check_reply_end(tmp, tok, mdl, device):
           "marks it, and a finished or interrupted one gets no such line")
 
 
+def check_control_codes(tmp, tok, mdl, device):
+    from salt.agents.delegate import DelegationResult
+    from salt.agents.orchestrator import VERIFY_MIN_WORDS, Verdict
+    from salt.chat import cli
+    root = tmp / "codes"
+    root.mkdir()
+    codes = ("At nine:\r\n\t\x1b]52;c;ZXZpbA==\x07open\x9b2J\x00\x08\x7f, "
+             "più tardi.")
+    clean = "At nine:\n\t]52;c;ZXZpbA==open2J, più tardi."
+    worker = SimpleNamespace(name="w", opened=lambda: None,
+                             entry=SimpleNamespace(alias="w", timeout_s=9))
+    said = io.StringIO()
+    with mock.patch.multiple(
+            cli, SESSIONS_DIR=root, offload_handle=lambda *a: worker,
+            delegate=lambda state, req, context: DelegationResult(
+                1, "w", req.task, "error", codes, codes),
+            round_context=lambda *a: ((), "", "")), \
+            mock.patch.multiple(
+                cli.orchestrator, verifier=lambda state: worker,
+                verify=lambda *a: Verdict("revise", [
+                    {"kind": "unsupported", "claim": codes}], checker="w")), \
+            redirect_stdout(said):
+        state = make_state(root, tok, mdl, device, replies=[codes])
+        cli.chat_turn(state, "When does the museum open?")
+        cli.run_offload(state, "find the opening hours")
+        planned = cli.AgentRound("find the opening hours")
+        planned.note(DelegationResult(0, codes, "", "refused", error=codes))
+        planned.check(state, "word " * VERIFY_MIN_WORDS, "")
+    said = said.getvalue()
+    assert said.startswith(f"fake> {clean}\n\n"), said
+    assert state.tail[-1]["content"] == clean, state.tail
+    # the reply, the answer and its error, the piece's helper and error,
+    # and the checker's remark
+    assert said.count(clean) == 6, said
+    assert not set(cli.CONTROL_CODES) & set(map(ord, said)), said
+    print("J. control codes: a reply, a worker's answer and the lines of a "
+          "planned turn are printed with their line breaks and tabs and "
+          "without what a terminal obeys, and the reply is kept the same "
+          "way")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--device", default="cpu")
@@ -739,6 +786,7 @@ def main():
         check_templating(tmp, tok, mdl, args.device)
         check_template_thinking(tmp, tok, mdl, args.device)
         check_reply_end(tmp, tok, mdl, args.device)
+        check_control_codes(tmp, tok, mdl, args.device)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("PASS")
