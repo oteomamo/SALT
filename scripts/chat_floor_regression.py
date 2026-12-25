@@ -22,7 +22,8 @@ floor raises the first and the hold cuts the second. Groups:
      against a fake runner, a session launched without it never raises
      a block and prints no floor line, and a session launched with it
      raises the block of a young session, says so in the turn's stats
-     and prints the floor in /stats.
+     and prints the floor in /stats. A new conversation measures its own
+     tokens per word, which size its block.
   D. EVIDENCE - on a hand-built session with known vectors (no
      encoder): the mean cosine of the three closest rows and the share
      of the query's term information found in the rows match
@@ -274,10 +275,17 @@ def check_flag(tmp, tok, mdl, device):
     text = stats_text(on)
     assert ("memory floor: 400 words - the last block was raised to it"
             in text), text
+    assert on.tokens_per_word != cli.TOKENS_PER_WORD_SEED
+    sessions, cli.SESSIONS_DIR = cli.SESSIONS_DIR, tmp / "new"
+    try:
+        on.new_trie("fl_new")
+    finally:
+        cli.SESSIONS_DIR = sessions
+    assert on.tokens_per_word == cli.TOKENS_PER_WORD_SEED, on.tokens_per_word
     print("C. --memory-floor: off, auto and a word count parse and anything "
           "else is refused at launch; without the flag nothing is raised "
           "or printed; with it a young session's block is raised and "
-          "/stats says so")
+          "/stats says so; a new conversation measures its own words")
 
 
 def hand_built(tmp):

@@ -44,7 +44,8 @@ the conversation rows a window holds out. Groups:
      window holds out under off and clears on a mode; a pinned "today"
      is the day of each turn; a time that does not read, or that no
      calendar reaches, is refused; the census counts every turn looked
-     at; and /stats prints the window and the census.
+     at; and /stats prints the window and the census, with the rows a
+     window held out apart from those of the recent messages.
   E. THE TURN'S OWN TIME - a scripted run whose items carry timestamps
      tells the model how long ago a row was said counted from the
      item's time and not from the day the run is made.
@@ -615,6 +616,9 @@ def check_command_census(tmp, tok, mdl, device):
     assert any(ln.startswith("time census: 5 turns looked at, 2 windowed by the rule, "
                              "1 pinned by hand, 1 naming no time, 1 with no rows")
                for ln in text), text
+    seen = n_before - 16
+    assert (f"tail exclusion: on - {seen} tail-resident sentences left "
+            f"out last turn") in text, text
     assert cli.when_command(st, ["off"]) == "time window: off"
     turn(st, DATED)
     assert st.last_when is None and st.when_stats["asked"] == 5
@@ -636,7 +640,8 @@ def check_command_census(tmp, tok, mdl, device):
           "holds out under off and clears on a mode, a pinned today is the "
           "day of each turn, a year alone is read and an unreadable time "
           "refused, the census counts "
-          "what was looked at, and /stats prints the window and the census")
+          "what was looked at, and /stats prints the window and the census "
+          "and counts the rows of the recent messages apart")
 
 
 def labels_of(prompt):

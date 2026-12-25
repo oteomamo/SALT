@@ -548,6 +548,7 @@ class ChatState:
         self.ingest.close()
         self.trie = trie
         self.ingest = worker
+        self.tokens_per_word = TOKENS_PER_WORD_SEED
         self.last_stats = None
         self.last_branch_scores = None
         self.last_scope = None
@@ -2261,7 +2262,7 @@ def print_stats(state, payload=None):
               + (f", {keys} theme keys tracked" if keys is not None
                  else ""))
     if sw["tail_exclude"]:
-        n = s.get("excluded_sent")
+        n = s.get("tail_sent")
         print("tail exclusion: on"
               + (f" - {n} tail-resident sentences left out last turn"
                  if n is not None else ""))
@@ -2912,6 +2913,7 @@ def switch_model(state, name):
         state.runner = make_runner(cfg, device=state.device,
                                    backend=state.backend,
                                    **state.backend_opts)
+        state.tokens_per_word = TOKENS_PER_WORD_SEED
         warn_prompt_budget(state)  # new model may have a smaller window
         return
     except (Exception, KeyboardInterrupt) as exc:
@@ -3564,6 +3566,7 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
     if state.trie.n_sentences > 0 and not skipped:
         excl = (tail_resident_sent_idx(state.trie, state.tail)
                 if switches["tail_exclude"] else None)
+        n_tail = None if excl is None else len(excl)
         rows, q_vec = branch_query(state, line, switches)
         asked = f"{asked_part(line)} {dated_part(line)}"
         scope_sources, scope_note = scope_module.decide(
@@ -3596,7 +3599,7 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
                               scope_sources, *knobs, hold_ok=hold_ok))
         selected_idx = comp["selected_sent_idx"]
         commit = comp.get("commit")
-        state.last_stats = comp["stats"]
+        state.last_stats = dict(comp["stats"], tail_sent=n_tail)
         state.last_hold = hold_module.record(switches["memory_hold"],
                                              comp["stats"], hold_why)
         hold_module.count(state.hold_stats, state.last_hold)

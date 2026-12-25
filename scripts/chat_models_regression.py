@@ -32,7 +32,8 @@ CPU only, no model weights. Asserts:
      ends in a sentence.
   7. A reply that fills its limit without an end token is told from one
      that ended by itself, on the HF runner and on a served one, and
-     --max-new-tokens reaches the model at launch and after a switch.
+     --max-new-tokens reaches the model at launch and after a switch,
+     which also starts a new measure of its tokens per word.
   8. An encoder whose files are all on this machine is read without one
      request, and a copy with a file missing is completed online. The
      table of the token counter waits for the first count, and its
@@ -603,7 +604,8 @@ def check_limit():
                                unload=lambda: None)
 
     state = SimpleNamespace(runner=None, max_new_tokens=2048, device="cpu",
-                            backend="hf", backend_opts={})
+                            backend="hf", backend_opts={},
+                            tokens_per_word=9.0)
     with mock.patch.object(cli, "make_runner", make), \
             mock.patch.object(cli, "warn_prompt_budget", lambda state: None), \
             mock.patch.object(cli, "resolve_model",
@@ -612,6 +614,7 @@ def check_limit():
         state.max_new_tokens = None
         cli.switch_model(state, "b")
     assert seen == [2048, 512], seen
+    assert state.tokens_per_word == cli.TOKENS_PER_WORD_SEED
     said = io.StringIO()
     with contextlib.redirect_stderr(said):
         assert cli.main(["--model", "m", "--max-new-tokens", "0"]) == 1

@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.149
+## 3.0.0 - 3.0.150
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -481,6 +481,10 @@ the details, and the 2.11 section below lists each step.
   `/when today` no longer keeps pointing at the day it was typed on. A
   time no calendar reaches is refused instead of ending the command with
   an error. A year or a month alone, as in `/when 2024`, is taken too.
+- **3.0.150** /stats counts only the sentences of the recent messages as
+  left out for being on screen, not those of other days a time window
+  held out. A new conversation or chat model no longer starts with the
+  old one's measure of tokens per word.
 
 ## 2.11.0 - 2.11.123
 
