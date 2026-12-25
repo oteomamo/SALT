@@ -26,6 +26,8 @@ from transformers import AutoConfig
 
 from salt.chat.runner import (_model_input_limit, input_budget_for,
                               NEXT_SPEAKER, render_prompt, TEMPLATE_KEY)
+from salt.chat.serve import memory_hint
+from salt.chat.support import OWN_CODE, read_config
 from salt.chat.tokload import engine_tokenizer, load_tokenizer
 
 
@@ -53,6 +55,8 @@ class VLLMChatRunner:
               f"on{note}]")
         self.tokenizer = load_tokenizer(cfg["path"], trust_remote_code)
         engine_tok = engine_tokenizer(cfg["path"]) or cfg["path"]
+        hint = memory_hint(cfg, gpus or device.split(":")[1:],
+                           gpu_memory_utilization, max_model_len)
         self._loop = asyncio.new_event_loop()
         self._loop_thread = threading.Thread(target=self._loop.run_forever,
                                              daemon=True)
@@ -94,8 +98,14 @@ class VLLMChatRunner:
         starting = asyncio.run_coroutine_threadsafe(start(), self._loop)
         try:
             self.engine = starting.result()
-        except BaseException:
+        except BaseException as exc:
             self._give_up(starting)
+            if isinstance(exc, Exception):
+                unknown = "are not supported for now" in str(exc)
+                if unknown and not trust_remote_code and "auto_map" in (
+                        read_config(cfg["path"]) or ()):
+                    hint = OWN_CODE
+                exc.hint = hint
             raise
         finally:
             if mutated:

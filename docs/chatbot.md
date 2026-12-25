@@ -62,6 +62,13 @@ a base model, gets plain `user: ... assistant: ...` text. A line at the
 start says so, and a reply ends where the model begins to write the next
 speaker itself.
 
+vLLM keeps room for one conversation as long as the model's whole
+context window, and a long one may not fit on the card. `--max-model-len`
+sets a shorter window. Llama 3.1 8B starts on a 24 GB card with
+`--max-model-len 24576`, for example. When the window is the reason that
+`--backend vllm` did not start, the last line names a length that should
+fit.
+
 When a model cannot load, the start ends with one line naming the
 error, plus a hint line when the model's config shows the cause, and
 leaves no empty session behind. When `/model` cannot load the new model,

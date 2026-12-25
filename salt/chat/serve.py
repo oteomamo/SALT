@@ -14,6 +14,7 @@ card or a box whose first card also drives the display.
 import argparse
 import math
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -21,6 +22,7 @@ import sys
 
 from salt.chat.registry import (RegistryError, list_models,
                                 missing_weights, resolve_model)
+from salt.chat.support import read_config
 
 
 def compute_capability(gpu_index):
@@ -32,6 +34,16 @@ def compute_capability(gpu_index):
         return float(out.stdout.strip().splitlines()[0])
     except Exception:
         return None
+
+
+def card_gib(gpu_index):
+    """(all, free) memory of a card, the driver's own part left out."""
+    out = subprocess.run(
+        ["nvidia-smi", "--format=csv,noheader,nounits", "-i", str(gpu_index),
+         "--query-gpu=memory.total,memory.reserved,memory.free"],
+        capture_output=True, text=True, timeout=10)
+    total, reserved, free = map(float, out.stdout.split(","))
+    return (total - reserved) / 1024, free / 1024
 
 
 def resolve_dtype(dtype, cap):
@@ -82,6 +94,58 @@ def probe_gpu(gpus):
         # nvidia-smi -i accepts GPU-<uuid> and MIG ids directly
         return int(first) if first.isdigit() else first
     return 0 if not vis else None
+
+
+def caches_every_token(config):
+    """Whether each layer keeps each token at full size, as the sum in
+    memory_hint takes for granted."""
+    kinds = config.get("layer_types") or ["full_attention"]
+    sliding = (config.get("use_sliding_window", True)
+               and config.get("sliding_window"))
+    return ("num_key_value_heads" in config and not sliding
+            and set(kinds) == {"full_attention"}
+            and not re.search("mamba|kv_lora", " ".join(config)))
+
+
+def memory_hint(cfg, gpus, gpu_mem_util, max_model_len=0):
+    """One line on why vLLM may not find the memory it needs, else None.
+    Either something else holds it, or the window is too long, because
+    vLLM keeps room for one conversation of that length. Then the line
+    names a --max-model-len that fits, where the config allows a guess."""
+    try:
+        return _memory_hint(cfg, gpus, gpu_mem_util, max_model_len)
+    except Exception:
+        return None
+
+
+def _memory_hint(cfg, gpus, gpu_mem_util, max_model_len):
+    from salt.agents.provision import GIB, RESERVE_GIB, model_facts
+    memory = {gpu: card_gib(gpu) for gpu in gpus or [probe_gpu(None)]}
+    for gpu, (total, free) in memory.items():
+        if free < gpu_mem_util * total:
+            return (f"{cfg['alias']} asks for {gpu_mem_util * total:.1f} GiB "
+                    f"of GPU {gpu}, which has {free:.1f} GiB free. Stop what "
+                    f"else uses it, pick another card with --gpu, or ask for "
+                    f"less with --gpu-mem-util")
+    config, facts = read_config(cfg["path"]), model_facts(cfg)
+    if not facts or not caches_every_token(config) or (
+            config.get("dtype") or config.get("torch_dtype")) == "float32":
+        return None
+    cards = len(memory)
+    room = cards * gpu_mem_util * min(total for total, _ in memory.values())
+    fixed = facts.weights_gib + cards * RESERVE_GIB
+    window = max_model_len or facts.max_position
+    need = fixed + facts.kv_gib(window)
+    if need <= room:
+        return None
+    fits = int((room - fixed) * GIB / facts.kv_bytes_per_token) // 1024 * 1024
+    if fits <= 0:
+        return (f"{cfg['alias']} needs about {fixed:.1f} GiB of GPU memory "
+                f"just to load, and it may use {room:.1f} GiB.")
+    return (f"{cfg['alias']} needs about {need:.1f} GiB of GPU memory to "
+            f"hold a conversation of {window} tokens, and it may use "
+            f"{room:.1f} GiB. A length that should fit: "
+            f"--max-model-len {min(fits, facts.max_position)}")
 
 
 def build_cmd(vllm_bin, cfg, host, port, dtype, gpu_mem_util, gpus,
@@ -219,6 +283,11 @@ def main(argv=None):
     elif dtype == "bfloat16" and cap is None:
         print("note: could not detect the GPU's compute capability - if "
               "the server rejects bfloat16, add: -- --dtype float16")
+    # an engine option after -- may change any number in that sum
+    if not re.search("model.len|memory|parallel|quantiz", " ".join(extra)):
+        hint = memory_hint(cfg, gpus, gpu_mem_util, args.max_model_len)
+        if hint:
+            print(f"note: {hint}")
 
     from salt.chat.tokload import engine_tokenizer
     cmd = build_cmd(vllm_bin, cfg, args.host, args.port, served_dtype,

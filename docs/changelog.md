@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.143
+## 3.0.0 - 3.0.144
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -459,6 +459,9 @@ the details, and the 2.11 section below lists each step.
   `eval.py`.
 - **3.0.143** When `/model` cannot load a model because the card is too
   small, the one you had comes back.
+- **3.0.144** When a model's context window is too long for the card,
+  `saltChat --backend vllm` and `saltServe` name a `--max-model-len`
+  that should fit. A card that something else has filled is named too.
 
 ## 2.11.0 - 2.11.123
 

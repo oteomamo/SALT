@@ -19,7 +19,12 @@ the serve seam end to end:
      model's command is unchanged. Importing saltServe pulls no
      transformers. With --vllm-bin, the bin directory of that binary and
      of its resolved target lead the server's PATH, so that environment's
-     own tools are found, and without it PATH is left alone.
+     own tools are found, and without it PATH is left alone. When the card
+     has no room for one conversation as long as the model's window, a note
+     names a --max-model-len that fits and the server starts all the same.
+     Nothing is said when it fits, when --max-model-len already does, or
+     when the model's config does not tell. A card that is too full
+     already is named instead.
   4. Launcher refusals: unknown model, bad --vllm-bin, a bad port, and a
      bad --gpu token fail with actionable messages before anything starts.
   5. Stub fault injection (a local fake server, no GPU): mid-stream error
@@ -68,6 +73,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 import requests
 
@@ -294,6 +300,78 @@ def check_launch():
     assert probe.returncode == 0, "importing saltServe pulled transformers"
 
 
+def check_window():
+    import salt.chat.serve as serve
+    llama = {"num_hidden_layers": 32, "num_attention_heads": 32,
+             "num_key_value_heads": 8, "hidden_size": 4096,
+             "max_position_embeddings": 131072, "torch_dtype": "bfloat16"}
+    with tempfile.TemporaryDirectory() as tmp:
+        cfg = {"alias": "m", "hf_id": "o/m", "path": tmp, "downloaded": True}
+
+        def shape(**changed):
+            left = {k: v for k, v in {**llama, **changed}.items()
+                    if v is not None}
+            Path(tmp, "config.json").write_text(json.dumps(left))
+
+        def told(*argv):
+            seen, out = [], io.StringIO()
+            with mock.patch.object(os, "execvpe",
+                                   lambda path, cmd, env: seen.extend(cmd)), \
+                    contextlib.redirect_stdout(out):
+                serve.main(["m", "--vllm-bin", sys.executable, *argv])
+            assert seen.count("--max-model-len") == argv.count(
+                "--max-model-len"), "the note changed the command"
+            return out.getvalue()
+
+        with open(Path(tmp, "model.safetensors"), "wb") as f:
+            f.truncate(15 * 2 ** 30)            # sparse, it takes no space
+        shape()
+        with mock.patch.object(serve, "card_gib", lambda gpu: (24, 23)), \
+                mock.patch.object(serve, "compute_capability",
+                                  lambda gpu: 8.6), \
+                mock.patch.object(serve, "resolve_model", lambda name: cfg):
+            said = told()
+            assert "note: m needs about 32.5 GiB" in said, said
+            assert "131072 tokens" in said and "21.6 GiB" in said, said
+            fits = int(said.split("--max-model-len ")[1].split()[0])
+            assert 32000 < fits < 42000 and fits % 1024 == 0, fits
+            assert "note:" not in told("--max-model-len", str(fits))
+            assert f"--max-model-len {fits}" in told("--max-model-len",
+                                                     "90000")
+            for own in ("--max-model-len=-1", "--gpu_memory_utilization=1",
+                        "--tensor-parallel-size=2"):
+                assert "note:" not in told("--", own), own
+            assert "note:" in told("--", "--enable-auto-tool-choice")
+            assert "note:" not in told("--gpu", "0,1"), "two cards hold it"
+            tight = told("--gpu-mem-util", "0.5")
+            assert "just to load" in tight, tight
+            assert "--max-model-len" not in tight.split("GiB.")[0], tight
+            shape(max_position_embeddings=8192)
+            said = told("--max-model-len", "90000")
+            assert "--max-model-len 8192\n" in said, (
+                f"longer than the model allows: {said}")
+            for changed in ({"num_key_value_heads": None},
+                            {"kv_lora_rank": 512},
+                            {"mamba_d_state": 16},
+                            {"sliding_window": 4096},
+                            {"torch_dtype": "float32"},
+                            {"num_hidden_layers": None},
+                            {"layer_types": ["full_attention",
+                                             "linear_attention"]}):
+                shape(**changed)
+                assert "note:" not in told(), changed
+            shape(sliding_window=32768, use_sliding_window=False)
+            assert "note:" in told()
+            for gpus, said in (("0", False), ("1", True), ("0,1", True)):
+                with mock.patch.object(serve, "card_gib", lambda gpu: (
+                        24, 6.5 if gpu == "1" else 23)):
+                    assert ("of GPU 1, which has 6.5 GiB free" in told(
+                        "--gpu", gpus)) is said, gpus
+            with mock.patch.object(serve, "card_gib",
+                                   mock.Mock(side_effect=OSError)):
+                assert "note:" not in told(), "no card was read"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--gpu", type=int, default=0, help="CUDA GPU index")
@@ -321,10 +399,12 @@ def main():
 
     # 3. the server's command and environment (pure, GPU-free)
     check_launch()
+    check_window()
     print("3. launch: prefix caching and a corrected tokenizer asked for "
           "before the passthrough, the command unchanged when no tokenizer "
           "needs correcting, --vllm-bin's bin directory and its resolved "
-          "target's lead PATH, PATH untouched without it")
+          "target's lead PATH, PATH untouched without it, a window too long "
+          "for the card noted with a length that fits, and a full card named")
 
     cfg, cap, share = pick_model(args.gpu)
     model = cfg["alias"]

@@ -113,6 +113,7 @@ def failure_line(alias, exc):
 def report_failure(cfg, exc, backend, file=None):
     print(failure_line(cfg["alias"], exc), file=file)
     hint = (OWN_CODE if "trust_remote_code" in str(exc)
-            else load_hint(read_config(cfg.get("path")), backend))
+            else load_hint(read_config(cfg.get("path")), backend)
+            or getattr(exc, "hint", None))
     if hint:
         print(hint, file=file)

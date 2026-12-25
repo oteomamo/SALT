@@ -55,4 +55,19 @@ same card order and puts its encoder on the last card, inside that
 headroom. Cards older than Ampere are served in `float16`, which they
 require.
 
+## Long context windows
+
+vLLM keeps room for one conversation as long as the model's whole
+context window. The window of Llama 3.1 8B is 131072 tokens, which takes
+16 GiB on top of 15 GiB of weights, so a 24 GB card needs a shorter one:
+
+```bash
+saltServe llama-3.1-8b-instruct --max-model-len 24576
+```
+
+When the whole window looks too long for the card, `saltServe` prints a
+note with a length that should fit. A card that something else has filled
+gets a note too. These are estimates, and the server is started either
+way.
+
 Every flag for both sides is on the [Options](options.md) page.

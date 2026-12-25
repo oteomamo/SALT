@@ -72,6 +72,10 @@ CPU only, no model weights. Asserts:
  18. What a failed load had put on the card is gone before the previous
      model is loaded again, and unloading a model also drops the error of
      its last turn, whose traceback holds it.
+ 19. When the in-process vLLM engine does not start because the model's
+     window is too long for the card, the last line names a
+     --max-model-len that fits. A card that was full already is named
+     instead.
 
 Usage:
     python scripts/chat_models_regression.py
@@ -1363,6 +1367,15 @@ def check_ctrl_c(tmp):
                     time.sleep(0.1)
                 raise AssertionError("the engine's worker went on loading")
             assert threading.active_count() == before, threading.enumerate()
+
+            state.device = "cuda:1"
+            with mock.patch.dict(os.environ, {"CUDA_VISIBLE_DEVICES": "7"}), \
+                    mock.patch.object(runner_vllm, "memory_hint",
+                                      side_effect=KeyboardInterrupt) as asked:
+                assert "KeyboardInterrupt" in switch()
+                assert os.environ["CUDA_VISIBLE_DEVICES"] == "7"
+                assert asked.call_args[0][1] == ["1"], asked.call_args
+            assert threading.active_count() == before, threading.enumerate()
     finally:
         signal.signal(signal.SIGINT, heard)
 
@@ -1441,7 +1454,8 @@ def check_own_code(root):
 
     def engine(args):
         asked.append(args.trust_remote_code)
-        raise ValueError("no engine here")
+        raise ValueError("Model architectures ['Own'] are not supported for "
+                         "now. Supported architectures: ...")
 
     fake = {"vllm": SimpleNamespace(AsyncEngineArgs=SimpleNamespace),
             "vllm.v1.engine.async_llm": SimpleNamespace(
@@ -1457,8 +1471,8 @@ def check_own_code(root):
             code, said = load(path, "hf", trust_remote_code=True)
             assert code and flag not in said, (path.name, said)
         assert flag in load(tokenizer, "vllm")[1]
-        load(config, "vllm")
-        load(config, "vllm", trust_remote_code=True)
+        assert flag in load(config, "vllm")[1]
+        assert flag not in load(config, "vllm", trust_remote_code=True)[1]
         assert asked == [False, True], asked
 
     parser = cli.build_parser()
@@ -1584,6 +1598,54 @@ def check_let_go():
           "the previous one returns, and so is one whose last turn failed")
 
 
+def check_window_named(root):
+    (root / "config.json").write_text(json.dumps({
+        "num_hidden_layers": 32, "num_attention_heads": 32,
+        "num_key_value_heads": 8, "hidden_size": 4096,
+        "max_position_embeddings": 131072}))
+    with open(root / "model.safetensors", "wb") as f:
+        f.truncate(15 * 2 ** 30)                # sparse, it takes no space
+
+    def engine(args):
+        raise RuntimeError("Engine core initialization failed.")
+
+    fake = {"vllm": SimpleNamespace(AsyncEngineArgs=SimpleNamespace),
+            "vllm.v1.engine.async_llm": SimpleNamespace(
+                AsyncLLM=SimpleNamespace(from_engine_args=engine))}
+    state = SimpleNamespace(runner=None, max_new_tokens=None, device="cpu",
+                            backend="vllm")
+
+    free = [23]
+
+    def last_line(**opts):
+        state.backend_opts = opts
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            cli.switch_model(state, "m")
+        assert "m did not load: RuntimeError: Engine core" in out.getvalue()
+        return out.getvalue().splitlines()[-2]
+
+    with mock.patch.dict(sys.modules, fake), \
+            mock.patch.object(serve, "card_gib", lambda gpu: (24, *free)), \
+            mock.patch.object(runner_vllm, "load_tokenizer",
+                              lambda path, trust: None), \
+            mock.patch.object(runner_vllm, "engine_tokenizer",
+                              lambda path: None), \
+            mock.patch.object(cli, "resolve_model", lambda name: {
+                "alias": "m", "hf_id": "o/m", "path": str(root)}):
+        said = last_line()
+        assert "131072 tokens" in said and "--max-model-len " in said, said
+        fits = int(said.rsplit(" ", 1)[1])
+        assert 20000 < fits < 34000, said
+        assert "--max-model-len" not in last_line(max_model_len=fits)
+        free[0] = 6.5
+        said = last_line()
+        assert "6.5 GiB free" in said and "--max-model-len" not in said, said
+    print("19. a window too long for the card: the line after the engine's "
+          "failure names a --max-model-len that fits, or the card when it "
+          "was full already")
+
+
 def main():
     check_fixtures()
     check_registered()
@@ -1603,6 +1665,8 @@ def main():
         check_ctrl_c(tmp)
         check_own_code(Path(tmp))
     check_let_go()
+    with tempfile.TemporaryDirectory() as tmp:
+        check_window_named(Path(tmp))
     print("PASS")
 
 
