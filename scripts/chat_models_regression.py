@@ -38,7 +38,8 @@ CPU only, no model weights. Asserts:
      before .bin files, and none of the copies for other programs. Weights
      that did not arrive, or only in part, are refused with the reason and
      register nothing, a cached copy that lacks its README registers
-     offline, and a model that lost a part is not called ready.
+     offline, and a model that lost a part is not called ready. A name
+     the hub does not know is not called gated.
  10. The command printed for missing weights, by saltChat, /model,
      saltServe and a roster, brings them back under the same alias and
      keeps the settings edited in the entry, all but a named dtype. A
@@ -46,6 +47,8 @@ CPU only, no model weights. Asserts:
      an entry that cannot be read is named with the reason.
  11. --add takes the path of a model folder, links to it without a
      download, and names what a folder it refuses lacks.
+ 12. --remove deletes the entry of a model and says where its files stay.
+     It deletes no download and no folder placed by hand.
 
 Usage:
     python scripts/chat_models_regression.py
@@ -75,7 +78,8 @@ if not __debug__:
 import huggingface_hub
 import torch
 import transformers
-from huggingface_hub.errors import LocalEntryNotFoundError
+from huggingface_hub.errors import (GatedRepoError, LocalEntryNotFoundError,
+                                    RepositoryNotFoundError)
 from huggingface_hub.utils import filter_repo_objects
 from tokenizers import (Tokenizer, decoders, models, pre_tokenizers,
                         trainers)
@@ -729,6 +733,13 @@ def check_add():
             state["raise"] = LocalEntryNotFoundError
             code, said = run("--add", "org/single", "--alias", "off")
             assert code == 1 and "Download failed" in said, said
+            for error, words in ((RepositoryNotFoundError, "Check the name"),
+                                 (GatedRepoError, "This repo is gated")):
+                state["raise"] = lambda path: error(
+                    "401 Client Error", response=mock.MagicMock())
+                code, said = run("--add", "org/single", "--alias", "off")
+                assert code == 1 and words in said, said
+                assert said.count("Check the name") + said.count("gated") == 1
             state["raise"] = KeyboardInterrupt
             code, said = run("--add", "org/single", "--alias", "off")
             assert code == 1 and "goes on where it stopped" in said, said
@@ -912,6 +923,51 @@ def check_local():
           "without a download, and names what an unusable folder lacks")
 
 
+def check_remove():
+    with scratch_hub() as (root, run):
+        entries = root / "models"
+        for alias in ("one", "twin"):
+            assert run("--add", "org/one", "--alias", alias)[0] == 0
+        code, said = run("--remove", "org/one")
+        assert code == 1 and "one, twin" in said, said
+        denied = PermissionError(13, "Permission denied")
+        with mock.patch.object(Path, "unlink", side_effect=denied), \
+                mock.patch.object(os, "symlink", side_effect=denied):
+            for argv in (("--remove", "one"),
+                         ("--add", "org/one", "--alias", "new")):
+                code, said = run(*argv)
+                assert code == 1 and "Permission denied" in said, said
+        (entries / "new").rmdir()
+        for wrong in ("", "nobody", "..", "../models/twin"):
+            assert run("--remove", wrong)[0] == 1, wrong
+        assert said_by(run, "--remove", "one", "--add", "org/two") == "2\n"
+        (entries / "twin" / "tokenizer").mkdir()
+        (entries / "twin" / "config.json").write_text("{oops")
+        code, said = run("--remove", "twin")
+        assert code == 0 and f"{root}/hub/models--org--one\n" in said, said
+        assert run("--remove", "Org/One")[0] == 0
+        assert not list(entries.iterdir())
+        assert (cached(root, "org/one") / "model.safetensors").exists()
+        for _ in range(2):      # an editor's file does not hold the name
+            assert run("--add", "org/one", "--alias", "one")[0] == 0
+            (entries / "one" / "config.json~").write_text("")
+            assert run("--remove", "one")[0] == 0
+
+        placed = model_folder(entries / "hand" / "weights",
+                              "model.safetensors")
+        (entries / "hand" / "config.json").write_text(
+            json.dumps({"hf_id": "org/one"}))
+        whole = model_folder(entries / "whole", "model.safetensors")
+        code, said = run("--remove", "hand")
+        assert code == 0 and str(placed) in said, said
+        assert run("--remove", "whole")[0] == 1
+        assert [m["alias"] for m in list_models()] == []
+        assert len(list(placed.iterdir())) == len(list(whole.iterdir())) == 2
+    print("12. --remove takes an entry out by its name and says where the "
+          "files stay, and deletes no weights, no download and no folder "
+          "placed by hand")
+
+
 def main():
     check_fixtures()
     check_registered()
@@ -923,6 +979,7 @@ def main():
     check_add()
     check_entries()
     check_local()
+    check_remove()
     print("PASS")
 
 

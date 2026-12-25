@@ -22,7 +22,9 @@ saltChat --add Qwen/Qwen2.5-0.5B-Instruct --alias qwen05
 warning when this environment cannot load that model, then download it
 anyway. They fetch the weights in one form, however many a repository
 holds, and register the model once all of them are there. The path of a
-model folder on this machine works in place of the name.
+model folder on this machine works in place of the name, and
+`--remove NAME` takes a model off the list again without deleting its
+files.
 
 Chat, optionally seeding the trie with a document:
 

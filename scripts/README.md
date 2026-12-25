@@ -62,8 +62,8 @@ the data ends with status 77, and `verify.sh` names it as skipped.
   tokenizer loader every backend uses, checked on small tokenizers it
   builds itself and on every registered model. It also checks the stop
   tokens and the dtype keyword the HF backend hands to transformers, what
-  `--add` downloads, keeps and refuses, and that a start with everything
-  on this machine asks no other one.
+  `--add` downloads, keeps and refuses, what `--remove` deletes, and that
+  a start with everything on this machine asks no other one.
 - `chat_vllm_regression.py` covers the in-process `--backend vllm`.
 - `chat_serve_regression.py` covers persistent serving (`saltServe` and
   `--backend vllm-serve`), including its multi-GPU command construction.

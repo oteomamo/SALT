@@ -125,7 +125,11 @@ def _load_entry(alias):
 
 
 def _download_error(hf_id, exc):
+    from huggingface_hub.errors import RepositoryNotFoundError
     msg = f"Download failed for {hf_id!r} ({type(exc).__name__}: {exc})"
+    if type(exc) is RepositoryNotFoundError:    # a gated one is known
+        return msg + ("\nHuggingFace knows no repository of that name, or "
+                      "it is private. Check the name first.")
     low = str(exc).lower()
     if "gated" in low or "401" in low or "403" in low or "restricted" in low:
         msg += ("\nThis repo is gated: request access on huggingface.co, "
@@ -249,7 +253,7 @@ def register_model(hf_id, alias=None, *, dtype=None,
             f"{placed} was put there by hand, and --add leaves it as it is. "
             f"Move it away first, or pick another name with --alias.")
     old = _read_entry(alias)[0] or {}
-    if entry.exists() and not force:
+    if (entry / "config.json").exists() and not force:
         raise RegistryError(
             f"Alias {alias!r} already registered (holds "
             f"{old.get('hf_id', 'an unreadable entry')}). Pick another "
@@ -328,9 +332,32 @@ def resolve_model(name):
         f"Register it with: saltChat --add <hf_id>")
 
 
-def remove_model(alias):
-    """Delete the registry entry only; the HF cache is untouched."""
-    entry = _entry_dir(alias)
-    if not entry.exists():
-        raise RegistryError(f"No registry entry named {alias!r}.")
-    shutil.rmtree(entry)
+def remove_model(name):
+    """Delete a registry entry, never the weights. Returns its alias and
+    the folder that holds them, None when there is none."""
+    names = [name] if name in _aliases() else [
+        m["alias"] for m in list_models()
+        if m["hf_id"].lower() == (name or "").lower()]
+    if not names:
+        known = ", ".join(_aliases()) or "none registered"
+        raise RegistryError(f"No registered model matches {name!r} "
+                            f"(known: {known}).")
+    if len(names) > 1:
+        raise RegistryError(f"{name!r} is registered as {', '.join(names)}. "
+                            f"Name the one to remove.")
+    entry = _entry_dir(names[0])
+    if _placed_by_hand(entry) == entry:
+        raise RegistryError(f"{entry} is a model folder that was put there "
+                            f"by hand, so it is left as it is.")
+    weights = Path(os.path.realpath(entry / "weights"))
+    if weights.parent.parent.name.startswith("models--"):
+        weights = weights.parent.parent     # the repo's HF cache folder
+    for part in (entry / "weights", entry / "config.json"):
+        if part.is_symlink() or part.is_file():
+            part.unlink()
+    shutil.rmtree(entry / "tokenizer", ignore_errors=True)
+    try:
+        entry.rmdir()
+    except OSError:
+        pass    # what else is in there was put there by hand
+    return names[0], weights if weights.exists() else None

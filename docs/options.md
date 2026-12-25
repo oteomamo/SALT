@@ -44,6 +44,7 @@ Models:
 | `--alias NAME` | derived | short name for `--add` |
 | `--dtype T` | `bfloat16`, or the one already set | weight dtype at registration |
 | `--force` | off | re-register over an existing alias, the same model keeps its settings |
+| `--remove NAME` | none | take a model out of the registry, its files stay on disk |
 | `--list` | off | list registered models and exit |
 
 Session:

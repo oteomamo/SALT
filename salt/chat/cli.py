@@ -63,7 +63,7 @@ from salt.chat.pdfio import (FILE_SUFFIXES, ExtractionError, keep_rule,
                              read_document, split_document_sentences)
 from salt.chat.registry import (RegistryError, broken_entries, list_models,
                                 missing_weights, register_model,
-                                resolve_model)
+                                remove_model, resolve_model)
 from salt.chat.runner import TEMPLATE_KEY, make_runner, render_prompt
 from salt.chat import scope as scope_module
 from salt.chat import summary as summary_module
@@ -4307,7 +4307,8 @@ def build_parser():
     p.add_argument("--model",
                    help="registered alias or HF id to chat with (default: "
                         "the single registered model, if there is one)")
-    p.add_argument("--add", metavar="HF_ID",
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--add", metavar="HF_ID",
                    help="download + register a model by HuggingFace id, or "
                         "register the one in a local folder by its path, "
                         "then exit")
@@ -4317,6 +4318,9 @@ def build_parser():
     p.add_argument("--force", action="store_true",
                    help="overwrite an existing registry entry on --add. The "
                         "same model keeps the settings in its config.json")
+    g.add_argument("--remove", metavar="NAME",
+                   help="take a model out of the registry, then exit. The "
+                        "files of the model stay on disk")
     p.add_argument("--list", action="store_true",
                    help="list registered models, then exit")
     p.add_argument("--conversation-id",
@@ -4934,10 +4938,21 @@ def main(argv=None):
             cfg = register_model(
                 args.add, alias=args.alias, dtype=args.dtype, force=args.force,
                 on_config=lambda c: warn_unloadable(c, args.backend))
-        except RegistryError as exc:
+        except (RegistryError, OSError) as exc:
             print(exc, file=sys.stderr)
             return 1
         print(f"Registered {cfg['hf_id']} as {cfg['alias']!r} -> {cfg['path']}")
+        return 0
+    if args.remove is not None:
+        try:
+            alias, folder = remove_model(args.remove)
+        except (RegistryError, OSError) as exc:
+            print(exc, file=sys.stderr)
+            return 1
+        print(f"Removed {alias!r} from the registry.")
+        if folder:
+            print(f"The files of the model stay in {folder}\n"
+                  f"Delete that folder yourself if nothing else needs it.")
         return 0
     if args.list:
         print_models()
