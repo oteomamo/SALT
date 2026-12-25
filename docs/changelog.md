@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.77
+## 3.0.0 - 3.0.78
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -281,6 +281,9 @@ the details, and the 2.11 section below lists each step.
 - **3.0.77** A reply that stops at its token limit says so, and
   `--max-new-tokens` sets the limit for a session. Every reply ended at
   512 tokens before, without a word about it.
+- **3.0.78** A line that stands in two attached files is remembered for
+  both. The second of two contracts made from one template kept only the
+  lines that differ, and a question about the rest of it found nothing.
 
 ## 2.11.0 - 2.11.123
 

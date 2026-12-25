@@ -274,8 +274,10 @@ auto` (the default) sizes it to the space left after the fixed prompt and
 never lets it pass 4096 tokens, so a huge document cannot fill the window
 with memory.
 `--memory-cap window` keeps only the window fit, and `--memory-cap off`
-restores the old unbounded sizing. An `attach@` file skips the trie
-entirely: its full text rides uncompressed in every prompt.
+restores the old unbounded sizing. A line that stands in two files belongs
+to both, so two contracts made from one template are each searched in full.
+An `attach@` file skips the trie entirely: its full text rides uncompressed
+in every prompt.
 
 `--branch-stats` shows how each branch relates to the question. After
 every query turn, `/stats` lists the conversation and each attached file

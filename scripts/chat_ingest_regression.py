@@ -52,6 +52,9 @@ worker mirroring chat_turn's order - and asserts:
      whole files too. What each has shown is kept, a save that fails is
      no reason to stop, and rows an older version saved over come back.
      saltChat says what came in.
+ 20. A line that stands in two attached files is in the branch of each,
+     also when two programs attach one file each. The same file attached
+     again adds nothing, nor does a reply that repeats a file's line.
 
 Needs the BGE encoder (fetched to the HF cache on first use). The CPU
 run takes under a minute. Refuses to run under `python -O`.
@@ -352,6 +355,44 @@ def check_shared(tmp, tok, mdl, device):
          session_trie.get_bge_sentence_embeddings) = real
     print("two programs: rows added in turns, before a save, beside a read "
           "and by four at once all survive, each with its own vector")
+
+
+def check_same_lines(tmp, tok, mdl, device):
+    kw = dict(tokenizer=tok, model=mdl, device=device)
+    clauses = ["Either party may end this agreement with thirty days of "
+               "written notice.",
+               "Payment is due within fourteen days after the invoice was "
+               "received."]
+    files = {"alder.txt": ["This contract is between Alder Bakery and the "
+                           "Northgate Mill."] + clauses,
+             "birch.txt": ["This contract is between Birch Hotel and the "
+                           "Riverside Laundry."] + clauses}
+
+    def attach(trie, name, **more):
+        return trie.add_turn("", "doc", source=name, sentences=files[name],
+                             **kw, **more)["added"]
+
+    def held(trie):
+        return {name: [t for t, s in zip(trie.texts, trie.sources)
+                       if s == name] for name in files}
+
+    trie = SessionTrie("same-lines", cache_dir=tmp, model_name=BGE_MODEL)
+    trie.add_turn(clauses[0], "user", **kw)
+    for name in files:
+        assert attach(trie, name) == 3 and attach(trie, name) == 0, name
+    assert held(trie) == files, held(trie)
+    assert trie.add_turn(clauses[1], "assistant", **kw)["added"] == 0
+
+    one, two = (SessionTrie("same-lines-shared", cache_dir=tmp,
+                            model_name=BGE_MODEL) for _ in range(2))
+    attach(one, "alder.txt", save=False)
+    attach(two, "birch.txt")
+    one.save()
+    whole = SessionTrie("same-lines-shared", cache_dir=tmp,
+                        model_name=BGE_MODEL)
+    assert held(whole) == files, held(whole)
+    print("same lines: two files that share clauses hold all of theirs, "
+          "attached by one program or by two")
 
 
 def run_transcript(mode, cache_dir, tok, mdl, device, budget):
@@ -844,6 +885,9 @@ def main():
 
         # assert 19: one conversation, several programs
         check_shared(tmp, tok, mdl, args.device)
+
+        # assert 20: a line that stands in two files
+        check_same_lines(tmp, tok, mdl, args.device)
 
         # assert 14: the word-budget cap (W20)
         ckw = dict(tokenizer=tok, model=mdl, device=args.device)

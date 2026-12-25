@@ -449,6 +449,12 @@ class SessionTrie:
     def _norm_hash(text):
         return hashlib.sha1(" ".join(text.lower().split()).encode("utf-8")).hexdigest()
 
+    def _lines_of(self, source):
+        """The hashes of what a file's branch holds."""
+        return {self._norm_hash(t) for t, s, on
+                in zip(self.texts, self.sources, self.alive)
+                if on and s == source}
+
     def add_turn(self, text, role="user", *, tokenizer, model, device="cpu",
                  source=None, origin=None, sentences=None, keep=None,
                  dedup_cos=None, max_sentences=None, save=True,
@@ -460,7 +466,8 @@ class SessionTrie:
         stored for provenance; it does not affect weighting (user/assistant/doc
         text is ingested identically). `source` (e.g. an attached file's name)
         groups the sentences into their own trie branch at compress time —
-        see FILE_TOKEN_PREFIX; None means the main conversation trie.
+        see FILE_TOKEN_PREFIX; None means the main conversation trie. A file
+        keeps every line of its own once, whatever else holds it.
 
         `origin` records WHO produced the text when it was not one of this
         session's own two speakers — the roster name of the worker that
@@ -555,10 +562,12 @@ class SessionTrie:
         # cross-turn dedupe: drop sentences already present in the corpus.
         # The new ones count as present once their rows are, below: noted
         # here, a message whose encoding fails could never be sent again
+        seen = (self._seen_hashes if source is None
+                else self._lines_of(source))
         fresh, noted = [], set()
         for s in sentences:
             h = self._norm_hash(s)
-            if h not in self._seen_hashes and h not in noted:
+            if h not in seen and h not in noted:
                 noted.add(h)
                 fresh.append(s)
         n_filtered = len(all_texts) - len(fresh)
@@ -744,9 +753,8 @@ class SessionTrie:
             # The verbatim-dedupe hash goes with it: a masked sentence
             # lives in memory nowhere, so an exact re-send must be judged
             # afresh, not dropped against a dead row (the near-dup path
-            # withdraws for the same reason). Masking is oldest-first and
-            # two living rows never share a hash, so no living row's copy
-            # is exposed by the discard.
+            # withdraws for the same reason). Another living row can only
+            # hold the same text in a file, which reads its own lines.
             self._seen_hashes.discard(self._norm_hash(self.texts[i]))
         return n_evict
 
@@ -1785,8 +1793,10 @@ class SessionTrie:
                     if not (name.startswith("row_") and key >= n):
                         shown[key] = max(value, shown.get(key, value))
         there = set(whole.texts)
+        held = {s: whole._seen_hashes if s is None else whole._lines_of(s)
+                for s in set(self.sources[n:])}
         new = [i for i in range(n, self.n_sentences)
-               if self._norm_hash(self.texts[i]) not in whole._seen_hashes
+               if self._norm_hash(self.texts[i]) not in held[self.sources[i]]
                and (self.alive[i] or self.texts[i] not in there)]
         for name in ROW_LISTS:
             getattr(whole, name).extend(getattr(self, name)[i] for i in new)
