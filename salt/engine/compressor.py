@@ -98,6 +98,27 @@ def count_tokens(text):
 # =============================================================================
 # Model / IO
 # =============================================================================
+def usable_device(asked=None):
+    """The device asked for, which has to be there. Without one the GPU,
+    or the CPU and a line about it."""
+    cards = torch.cuda.device_count() if torch.cuda.is_available() else 0
+    if asked is None:
+        if cards:
+            return "cuda"
+        print("No CUDA GPU found: running on the CPU, which is slower.")
+        return "cpu"
+    try:
+        device = torch.device(asked)
+    except RuntimeError:
+        raise ValueError(f"--device {asked}: it takes cuda, cuda:1 or "
+                         f"cpu") from None
+    if device.type == "cuda" and (device.index or 0) >= cards:
+        raise ValueError(f"--device {asked}: this machine has "
+                         + (f"{cards} CUDA GPU{'s' * (cards > 1)}, counted "
+                            f"from 0" if cards else "no CUDA GPU"))
+    return asked
+
+
 def load_samples(path, max_samples=None):
     with open(path, "r", encoding="utf-8") as f:
         samples = [json.loads(line) for line in f if line.strip()]

@@ -12,9 +12,9 @@ salt \
   --verbose
 ```
 
-Defaults: 20% token budget (`--token-budget-pct`), GPU compression
-(`--device cpu` runs without one), `BAAI/bge-small-en-v1.5` as the
-compression model (`--model`).
+Defaults: 20% token budget (`--token-budget-pct`), GPU compression, or
+the CPU where there is no GPU (`--device` picks one),
+`BAAI/bge-small-en-v1.5` as the compression model (`--model`).
 
 Each line of the output is one JSON record, with the compressed text in
 its `context` field. The statistics of the run go beside it, here in

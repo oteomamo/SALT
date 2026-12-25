@@ -15,6 +15,8 @@ Asserts:
   4. The batch script runs with what is there: the conda environment or
      the python on the PATH, the CPU without a GPU, the HF backend without
      vLLM. What it cannot do it says before compressing.
+  5. Without a GPU the command runs on the CPU and says so in a line. A
+     device that was named is the one that is used.
 
 Needs the BGE encoder (downloaded to the HF cache on first use). CPU is
 the default device.
@@ -33,13 +35,17 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 if not __debug__:
     sys.exit("this harness is assert-based - run it without python -O")
 
+import torch
+
 from salt.compress import main as salt
+from salt.engine import compressor
 from salt.engine.compressor import metadata_path
 
 STORY = (
@@ -222,6 +228,48 @@ def check_batch_script(tmp):
           "refuses what it cannot do before it starts")
 
 
+class Loading(Exception):
+    """Raised where the encoder would load, with the device it goes to."""
+
+
+def check_no_gpu(tmp):
+    doc = tmp / "one.txt"
+    doc.write_text(STORY, encoding="utf-8")
+
+    def load(name, device):
+        raise Loading(device)
+
+    def start(card, *argv):
+        out = io.StringIO()
+        with mock.patch.object(torch.cuda, "is_available", lambda: card), \
+                mock.patch.object(torch.cuda, "device_count", lambda: 2), \
+                mock.patch.object(compressor, "load_bge", load), \
+                contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(out):
+            try:
+                salt(["--doc", str(doc), "--output", str(tmp / "one.jsonl"),
+                      *argv])
+            except Loading as exc:
+                return exc.args[0], out.getvalue()
+            except SystemExit as exc:
+                return exc.code, out.getvalue().splitlines()[-1]
+
+    where, said = start(False)
+    assert where == "cpu" and "No CUDA GPU found" in said, (where, said)
+    for card, argv, want in ((True, (), "cuda"),
+                             (True, ("--device", "cuda:1"), "cuda:1"),
+                             (False, ("--device", "cpu"), "cpu")):
+        where, said = start(card, *argv)
+        assert where == want and "No CUDA GPU" not in said, (argv, where)
+    for card, name, why in ((False, "cuda", "has no CUDA GPU"),
+                            (True, "cuda:2", "has 2 CUDA GPUs"),
+                            (True, "gpu", "takes cuda, cuda:1 or cpu")):
+        code, said = start(card, "--device", name)
+        assert code == 2 and f"--device {name}: " in said and why in said, said
+    print("5. without a GPU the command runs on the CPU and says so, and a "
+          "named device is kept or refused in a sentence")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--device", default="cpu")
@@ -232,6 +280,7 @@ def main():
         check_run(tmp, args.device)
         check_lines(tmp, args.device)
         check_batch_script(tmp)
+        check_no_gpu(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("PASS")

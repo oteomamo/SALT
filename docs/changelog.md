@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.103
+## 3.0.0 - 3.0.106
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -353,6 +353,9 @@ the details, and the 2.11 section below lists each step.
   now send each message to `salt-mcp` on their own, with two hooks that
   the MCP page gives. `session_add_turn` has a new `hook` argument for
   them.
+- **3.0.106** `salt` runs on the CPU where there is no GPU and says so,
+  instead of ending in an error. A device you name that the machine does
+  not have is refused in a sentence.
 
 ## 2.11.0 - 2.11.123
 

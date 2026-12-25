@@ -64,7 +64,9 @@ def build_parser():
                    help="coverage: submodular CELF (default). "
                         "legacy: the multi-phase trie_select heuristic.")
     p.add_argument("--model", type=str, default="BAAI/bge-small-en-v1.5")
-    p.add_argument("--device", type=str, default="cuda")
+    p.add_argument("--device", type=str, default=None,
+                   help="cuda, cuda:1 or cpu (default: cuda, or cpu where "
+                        "there is no GPU)")
     p.add_argument("--token-budget-pct", type=float, default=0.20)
     p.add_argument("--max-keywords-ratio", type=float, default=0.4)
     p.add_argument("--theme-percentile", type=float, default=None,
@@ -170,6 +172,10 @@ def main(argv=None):
         parser.error("--doc is plain-prose only; drop --synthetic/--code/"
                      "--fewshot.")
     dataset_modes.resolve_mode_defaults(args)   # sets args.mode + mode defaults
+    try:
+        args.device = compressor.usable_device(args.device)
+    except ValueError as exc:
+        parser.error(str(exc))
 
     if args.doc:
         from pathlib import Path

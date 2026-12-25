@@ -167,7 +167,7 @@ One shot compression of a dataset or a single document.
 | `--selector coverage\|legacy` | `coverage` | CELF coverage selection or the legacy heuristic |
 | `--token-budget-pct P` | `0.20` | share of the document kept |
 | `--model NAME` | BGE small | encoder |
-| `--device D` | `cuda` | encoder device |
+| `--device D` | `cuda`, or `cpu` without a GPU | encoder device |
 | `--theme-percentile P` | mode default | frequency cutoff for theme keywords |
 | `--lam L` | `0.5` | coverage discount between ranking and set cover |
 | `--query-mass R` | `1.0` | query weight as a ratio of document mass |

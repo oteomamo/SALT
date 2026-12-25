@@ -2,8 +2,8 @@
 
 Requires Python 3.10 and a CUDA GPU with an NVIDIA driver 570 or newer,
 since the pinned torch is built for CUDA 12.8. Everything but vLLM also
-runs without one, just slower: `saltChat` and the quick start switch to
-the CPU on their own, and `salt` and `eval.py --backend hf` take
+runs without one, just slower: `salt`, `saltChat` and the quick start
+switch to the CPU on their own, and `eval.py --backend hf` takes
 `--device cpu`.
 
 **1. Clone the repository**
