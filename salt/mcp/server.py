@@ -518,9 +518,11 @@ def session_memory(engine, pool, conversation_id, query,
     selection is committed, so the next call sees the coverage this one
     moved, exactly as a chat turn would.
     """
-    from salt.chat.cli import format_memory_block
+    from types import SimpleNamespace
+    from salt.chat.cli import fitted_block
     from salt.engine.trie_core import embed_query
     from salt.mcp.agents import chat_defaults
+    from salt.mcp.memory import count_tokens
     query = need_text("session_memory's query", query, max_chars)
     budget_pct = need_budget(budget_pct)
     known(pool, conversation_id)
@@ -550,17 +552,20 @@ def session_memory(engine, pool, conversation_id, query,
         trie.restore_vectors(engine.tokenizer, engine.model, engine.device)
         vector = embed_query(trie.plain_query(query), engine.tokenizer,
                              engine.model, engine.device)
-        comp = trie.compress(query=query, budget_pct=budget_pct,
-                             tokenizer=engine.tokenizer, model=engine.model,
-                             device=engine.device, query_embedding=vector,
-                             max_words=read_ceiling(memory_cap),
-                             memory_floor=max(
-                                 trie.closest_words(vector),
-                                 LEAST_WORDS if budget_pct is None else 0),
-                             query_mass=chat_defaults().query_mass,
-                             defer_commit=True)
+        comp, block, _ = fitted_block(
+            SimpleNamespace(
+                trie=trie, turn_labels=True, conversation_map=False,
+                count_tokens=lambda text: count_tokens(engine, text)),
+            dict(query=query, budget_pct=budget_pct,
+                 tokenizer=engine.tokenizer, model=engine.model,
+                 device=engine.device, query_embedding=vector,
+                 max_words=read_ceiling(memory_cap),
+                 memory_floor=max(
+                     trie.closest_words(vector),
+                     LEAST_WORDS if budget_pct is None else 0),
+                 query_mass=chat_defaults().query_mass,
+                 defer_commit=True), token_ceiling(memory_cap), None)
     selected = comp["selected_sent_idx"]
-    block = format_memory_block(trie, selected)
     # a read is a turn, and commits like one. A read-only server drops
     # the commit instead, which is the same thing a delegation does:
     # the selection happened, the session did not move
@@ -1082,9 +1087,9 @@ def build_parser():
                         "folder (default: any that this server can read)")
     p.add_argument("--memory-cap", default="auto", metavar="N|auto|off",
                    help="ceiling on the block a memory read returns, in "
-                        "tokens counted at 1.6 a word: 'auto' is 4096, a "
-                        "number sets it, 'off' sizes the block by the "
-                        "budget alone (default: auto)")
+                        "tokens with its labels: 'auto' is 4096, a number "
+                        "sets it, 'off' sizes the block by the budget "
+                        "alone (default: auto)")
     p.add_argument("--read-only", action="store_true",
                    help="answer reads and refuse every write, leaving "
                         "every conversation exactly as it was found")

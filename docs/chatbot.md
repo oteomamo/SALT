@@ -512,12 +512,13 @@ is nothing to search, so the model is not asked.
 
 The memory block is a fifth of what the turn may select from, and a
 ceiling stops it growing. `--memory-cap auto`, on by default, never
-lets the block pass 4096 tokens, about 2500 to 3000 words depending on
-the model. A fifth reaches that once a session remembers about 15000
-words. From there the block keeps the same size and covers a smaller
-share as the session grows: about 6% of a 50000-word session and under
-2% of a 200000-word one. Those words are the ones the selector judged
-closest to the question, so a long session leans on it to choose well.
+lets the block pass 4096 tokens. That is about 2500 to 3000 words of a
+file, depending on the model. In a chat of short messages it is less
+than half as many, because the label of every message counts too. From
+there the block keeps the same size and covers a smaller share as the
+session grows: at most 6% of a 50000-word session and under 2% of a
+200000-word one. Those words are the ones the selector judged closest
+to the question, so a long session leans on it to choose well.
 
 Two numbers, both off by default, size the block where a fraction
 does badly.
@@ -780,7 +781,8 @@ page lists them all with when to reach for each. In concept:
   wherever the tree puts it next.
 - **Ceiling.** `--memory-cap auto` (the default) fits the memory block
   to the space the model's window actually has left and stops at 4096
-  tokens, instead of a percentage that grows without bound.
+  tokens with its labels, instead of a percentage that grows without
+  bound.
 - **Floor.** A fifth of a young session is only a few lines. With
   `--memory-floor auto` a memory block has at least 400 words, or all
   of memory while the session holds less, and `/stats` says when the

@@ -2072,6 +2072,7 @@ def check_ceiling(root):
     flag moves it."""
     import inspect
     from salt.chat.cli import MEMORY_CAP_AUTO_TOKENS, TOKENS_PER_WORD_SEED
+    from salt.mcp.memory import count_tokens
     from salt.mcp.pool import SessionPool
     from salt.mcp.server import (Engine, add_turns, build_parser,
                                  build_server, create_session, read_ceiling,
@@ -2090,9 +2091,8 @@ def check_ceiling(root):
     assert parser.parse_args([]).memory_cap == "auto", (
         "a server started without the flag has another ceiling")
     said = " ".join(parser.format_help().split())
-    assert f"'auto' is {MEMORY_CAP_AUTO_TOKENS}" in said and (
-        f"{TOKENS_PER_WORD_SEED:g} a word" in said), (
-        "the flag's help names other numbers than the chat turn's")
+    assert f"'auto' is {MEMORY_CAP_AUTO_TOKENS}" in said, (
+        "the flag's help names another number than the chat turn's")
 
     engine = Engine("cpu").ready()
     cid, query = "mcp-ceiling", "what happens to the panels in December"
@@ -2122,8 +2122,11 @@ def check_ceiling(root):
     assert usual == free, (
         f"the default ceiling changed a read far under it: "
         f"{usual['stats']} against {free['stats']}")
-    assert cut["stats"]["word_budget"] == tight and (
+    assert cut["stats"]["word_budget"] <= tight and (
         cut["stats"]["word_budget_capped"] is True), cut["stats"]
+    assert (0.5 * CEILING_TOKENS < count_tokens(engine, cut["memory"])
+            <= CEILING_TOKENS), (
+        "the labels of a read are not counted in its ceiling")
     assert cut["stats"]["n_selected"] < free["stats"]["n_selected"], (
         f"a read cut to {tight} words selected as much as an uncut one: "
         f"{cut['stats']}")
@@ -2131,8 +2134,7 @@ def check_ceiling(root):
         "a read cut to the ceiling came back as long as an uncut one")
 
     wired = asyncio.run(wire_read(root, cid, query))["stats"]
-    assert wired["word_budget"] == tight and (
-        wired["word_budget_capped"] is True), (
+    assert wired == cut["stats"], (
         f"--memory-cap did not reach the read: {wired}")
 
     env = dict(os.environ)

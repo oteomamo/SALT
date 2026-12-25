@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.189
+## 3.0.0 - 3.0.190
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -609,9 +609,11 @@ the details, and the 2.11 section below lists each step.
 - **3.0.181** A message whose reply was stopped before its first word,
   or ended inside its reasoning, stays among the recent messages, so a
   follow-up such as 'answer that in one sentence' is understood.
-- **3.0.182** In a window of 4,096 tokens a long chat of short messages
-  no longer gives the model a prompt without its beginning. The memory
-  block is fitted to the room there is with its labels counted.
+- **3.0.182, 3.0.190** A memory block stays within its limit, 4096
+  tokens or the room a small window has, with its labels counted. In a
+  chat of short messages the labels take more room than the words, so a
+  block took more than twice as much of the prompt, and in a window of
+  4,096 tokens the model read a prompt without its beginning.
 - **3.0.183, 3.0.189** The question now weighs sixteen times as much as
   all the themes of a conversation together when the memory of a turn is
   selected, in `session_memory` of `salt-mcp` too. Much of a block went

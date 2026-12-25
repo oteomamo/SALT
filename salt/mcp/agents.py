@@ -97,6 +97,10 @@ class DelegationState:
     def conversation_id(self):
         return self.session.conversation_id if self.session else ""
 
+    def count_tokens(self, text):
+        from salt.mcp.memory import count_tokens
+        return count_tokens(self.runtime.engine, text)
+
     def worker(self, name):
         return self.runtime.worker(name)
 

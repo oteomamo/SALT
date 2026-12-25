@@ -163,7 +163,7 @@ def build_context(state, req):
     """
     # imported here, not at module load: the chat layer carries the encoder
     # stack, and importing the agent layer has to stay free
-    from salt.chat.cli import (format_memory_block, memory_word_cap,
+    from salt.chat.cli import (block_room, fitted_block, memory_word_cap,
                                report_ingest_failures)
     from salt.chat.hold import may_hold
     # the ingest worker owns add_turn on its own thread, and in async mode a
@@ -190,20 +190,18 @@ def build_context(state, req):
         selection["memory_floor"] = max(
             selection["memory_floor"] or 0,
             min(LEAST_WORDS, selection["memory_hold"] or LEAST_WORDS))
-    comp = state.trie.compress(query=query, budget_pct=budget,
-                               tokenizer=state.bge_tok,
-                               model=state.bge_model,
-                               device=state.bge_device,
-                               max_words=min(caps) if caps else None,
-                               defer_commit=True,
-                               exclude_sent_idx=None,
-                               hold_ok=may_hold(query)[0], **selection)
+    comp, text, _ = fitted_block(
+        state, dict(query=query, budget_pct=budget,
+                    tokenizer=state.bge_tok, model=state.bge_model,
+                    device=state.bge_device,
+                    max_words=min(caps) if caps else None,
+                    defer_commit=True, exclude_sent_idx=None,
+                    hold_ok=may_hold(query)[0], **selection),
+        block_room(state, query), None)
     # the commit is deliberately dropped on the floor: dropping it is what
     # keeps a delegation invisible to the session's own memory
-    selected = comp["selected_sent_idx"]
-    text = format_memory_block(state.trie, selected, state.turn_labels,
-                               state.conversation_map)
-    return DelegationContext(text=text, selected_idx=tuple(selected),
+    return DelegationContext(text=text,
+                             selected_idx=tuple(comp["selected_sent_idx"]),
                              stats=dict(comp["stats"]))
 
 

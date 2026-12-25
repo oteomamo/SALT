@@ -413,12 +413,11 @@ whole. A small fraction of it can be less than one sentence, so a read
 always has room for the one closest to the query.
 
 The block stops at the ceiling a chat turn has, however long the
-conversation is and whatever `budget_pct` asks for. The server has no
-model to count tokens with, so it counts 1.6 tokens a word, which puts
-the default of 4096 tokens at 2560 words. `--memory-cap` sets another
-ceiling or turns it off. The reply's `word_budget` says how many words
-the block could spend, and `word_budget_capped` says whether the
-ceiling cut it.
+conversation is and whatever `budget_pct` asks for: 4096 tokens with
+its labels. The server counts them with the encoder, a few percent off
+what a chat model counts. `--memory-cap` sets another ceiling or turns
+it off. The reply's `word_budget` says how many words the block could
+spend, and `word_budget_capped` says whether the ceiling cut it.
 
 A read is a turn. The selection is committed the way a chat turn
 commits it, so what the conversation has already surfaced shapes what

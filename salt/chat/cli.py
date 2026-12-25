@@ -3160,11 +3160,18 @@ def memory_word_cap(state, user_line=""):
 
 
 def block_room(state, line, runner=None):
-    """Tokens the memory block may take in the window of the model that
-    reads it, or None where the cap is not the one that looks at it."""
-    if state.memory_cap not in ("auto", "window"):
+    """Tokens the memory block may take with its labels, or None where
+    nothing bounds it. ``runner`` is the model that reads it when that
+    is not the chat model."""
+    cap = state.memory_cap
+    if cap in (None, "off"):
         return None
+    if cap not in ("auto", "window"):
+        return int(cap)
     room = window_fit_tokens(state, line, runner)
+    if cap == "auto":
+        room = min(MEMORY_CAP_AUTO_TOKENS if room is None else room,
+                   MEMORY_CAP_AUTO_TOKENS)
     return None if room is None else max(room, 1)
 
 
@@ -4957,11 +4964,11 @@ def build_parser():
                    help="token budget for the compressed memory block")
     p.add_argument("--memory-cap", default="auto",
                    metavar="N|auto|window|off",
-                   help="absolute ceiling on the compressed memory block, "
-                        "in tokens. 'auto' fits the block to the space the "
-                        "model's window has left after the fixed prompt "
-                        "and a reply reserve and never exceeds "
-                        f"{MEMORY_CAP_AUTO_TOKENS} tokens, 'window' is the "
+                   help="absolute ceiling on the compressed memory block "
+                        "with its labels, in tokens. 'auto' fits it to "
+                        "the space the model's window has left after the "
+                        "fixed prompt and a reply reserve and never "
+                        f"exceeds {MEMORY_CAP_AUTO_TOKENS} tokens, 'window' is the "
                         "window fit alone, a number caps it at that many "
                         "tokens, 'off' restores the old unbounded "
                         "percentage sizing (default: auto)")

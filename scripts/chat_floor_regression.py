@@ -294,21 +294,29 @@ def check_flag(tmp, tok, mdl, device):
     for n in range(120):
         off.trie.add_turn(f"The solar panel {n} gave {n + 90} watts.", "user",
                           tokenizer=tok, model=mdl, device=device, save=False)
-    room = 700
+    room, usual = 700, cli.MEMORY_CAP_AUTO_TOKENS
     off.budget = 1.0
-    off.runner.max_input_len += room - cli.window_fit_tokens(off, QUERY)
-    for cap, fits in (("auto", True), ("off", False)):
-        off.memory_cap = cap
-        with redirect_stdout(io.StringIO()):
-            cli.chat_turn(off, QUERY, filed_at=ASKED_AT + 3600)
+    small = off.runner.max_input_len + room - cli.window_fit_tokens(
+        off, QUERY)
+    for window, cap, most, fits in (
+            (small, "auto", usual, True), (small, "off", usual, False),
+            (100000, "auto", room, True), (100000, str(room), usual, True),
+            (100000, "auto", usual, False)):
+        off.runner.max_input_len, cli.MEMORY_CAP_AUTO_TOKENS = window, most
+        off.memory_cap = cli.parse_memory_cap(cap)
+        try:
+            with redirect_stdout(io.StringIO()):
+                cli.chat_turn(off, QUERY, filed_at=ASKED_AT + 3600)
+        finally:
+            cli.MEMORY_CAP_AUTO_TOKENS = usual
         sent = off.runner.prompts[-1][-1]["content"]
         block = off.count_tokens(sent[:sent.rindex(QUERY)])
-        assert (0.6 * room < block <= room) is fits, (cap, block)
+        assert (0.6 * room < block <= room) is fits, (window, cap, block)
     print("C. --memory-floor: off, auto and a word count parse and anything "
           "else is refused at launch; without the flag nothing is raised "
           "or printed; with it a young session's block is raised and "
           "/stats says so; a new conversation measures its own words; a "
-          "small window holds the block and its labels")
+          "small window and a ceiling hold the block with its labels")
 
 
 def hand_built(tmp):

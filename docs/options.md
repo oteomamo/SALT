@@ -98,7 +98,7 @@ Memory sizing:
 | Flag | Default | What it does |
 |---|---|---|
 | `--budget-pct P` | `0.20` | share of the remembered words the memory block may use |
-| `--memory-cap N\|auto\|window\|off` | `auto` | absolute ceiling on the block, fitted to the model's window and never above 4096 tokens |
+| `--memory-cap N\|auto\|window\|off` | `auto` | absolute ceiling on the block with its labels, fitted to the model's window and never above 4096 tokens |
 | `--memory-floor N\|auto\|off` | `off` | the least a memory block holds, in words: a short one is raised to that many, or to all of memory while the session holds less, `auto` is 400 |
 | `--memory-hold N\|auto\|off` | `off` | the most a turn reads when memory holds nothing for it, in words: a turn the remembered rows do not bear on reads a block of that size in place of the full one, on a memory of 5000 words or more and never on a turn about the memory itself, `auto` is 400 |
 | `--query-mass N\|off` | `16` | how much the question weighs against all the themes together when the block is chosen. A name that stands in more than a tenth of the lines is left out of the search. `off` is an even split, with every name |
