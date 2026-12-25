@@ -19,7 +19,7 @@ import torch
 from transformers import AutoConfig
 
 from salt.chat.runner import (_model_input_limit, input_budget_for,
-                              render_prompt, TEMPLATE_KEY)
+                              NEXT_SPEAKER, render_prompt, TEMPLATE_KEY)
 from salt.chat.tokload import engine_tokenizer, load_tokenizer
 
 
@@ -132,13 +132,14 @@ class VLLMChatRunner:
             self.reply_limit = min(max_new_tokens,
                                    self.max_input_len - len(ids))
 
+        stop = None if used_chat else list(NEXT_SPEAKER)
         if do_sample:
             params = SamplingParams(temperature=temperature,
                                     top_p=float(gen_cfg.get("top_p", 1.0)),
-                                    max_tokens=max_new_tokens)
+                                    max_tokens=max_new_tokens, stop=stop)
         else:
             params = SamplingParams(temperature=0.0,
-                                    max_tokens=max_new_tokens)
+                                    max_tokens=max_new_tokens, stop=stop)
 
         self._request_no += 1
         request_id = f"{self.alias}-{self._request_no}"

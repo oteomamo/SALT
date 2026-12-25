@@ -27,9 +27,9 @@ saltChat --remove qwen05
 ```
 
 `--add` takes a HuggingFace name or the path of a folder that holds a
-model, its `config.json` and its weights. `--remove` deletes the entry
-only. The download cache and your own folders stay, and it prints where
-the files are.
+model, its `config.json`, weights and tokenizer. `--remove` deletes the
+entry only. The download cache and your own folders stay, and it prints
+where the files are.
 
 Before the download, `--add` fetches the model's own `config.json` and
 prints a warning when this environment cannot load that model, then

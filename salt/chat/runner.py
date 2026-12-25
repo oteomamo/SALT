@@ -56,6 +56,18 @@ def _model_input_limit(config, tokenizer):
 # every backend renders its prompt locally
 TEMPLATE_KEY = "chat_template_kwargs"
 
+# how the plain format opens a turn. A model that writes one of these has
+# ended its own reply and goes on as somebody else
+NEXT_SPEAKER = ("\n\nuser:", "\n\nassistant:", "\n\nsystem:")
+
+
+def _system_in_user(messages):
+    """The chat with its system text in front of the first user message."""
+    text, rest = messages[0]["content"], list(messages[1:])
+    if rest and rest[0]["role"] == "user":
+        text += "\n\n" + rest.pop(0)["content"]
+    return [{"role": "user", "content": text}] + rest
+
 
 def render_prompt(tokenizer, messages, template_kwargs=None):
     """Chat-template the messages; plain-concat fallback for models without
@@ -72,21 +84,44 @@ def render_prompt(tokenizer, messages, template_kwargs=None):
     template: it is asked again with nothing, and only a model with no
     usable template at all reaches the plain-concat fallback. Losing the
     template over an optional setting would rewrite the whole prompt,
-    which is a far larger change than the one that was asked for.
+    which is a far larger change than the one that was asked for. The
+    same goes for a template with no place for a system message, which
+    gets that text at the top of the first user message.
     """
-    if template_kwargs:
-        try:
-            return tokenizer.apply_chat_template(
-                messages, tokenize=False, add_generation_prompt=True,
-                **template_kwargs), True
-        except Exception:
-            pass
-    try:
-        return tokenizer.apply_chat_template(
-            messages, tokenize=False, add_generation_prompt=True), True
-    except Exception:
-        text = "\n\n".join(f"{m['role']}: {m['content']}" for m in messages)
-        return text + "\n\nassistant:", False
+    chats = [messages]
+    if messages and messages[0]["role"] == "system":
+        chats.append(_system_in_user(messages))
+    for chat in chats:
+        for kwargs in ([template_kwargs] if template_kwargs else []) + [{}]:
+            try:
+                return tokenizer.apply_chat_template(
+                    chat, tokenize=False, add_generation_prompt=True,
+                    **kwargs), True
+            except Exception:
+                pass
+    text = "\n\n".join(f"{m['role']}: {m['content']}" for m in messages)
+    return text + "\n\nassistant:", False
+
+
+def until_next_speaker(pieces):
+    """A streamed reply in the plain format, up to where the model opens
+    the next turn itself."""
+    held = ""
+    for piece in pieces:
+        held += piece
+        ends = [i for i in map(held.find, NEXT_SPEAKER) if i >= 0]
+        if ends:
+            held = held[:min(ends)]
+            break
+        # an end that may still grow into such an opening waits
+        keep = max((n for n in range(1, max(map(len, NEXT_SPEAKER)))
+                    if held.endswith(tuple(s[:n] for s in NEXT_SPEAKER))),
+                   default=0)
+        if len(held) > keep:
+            yield held[:len(held) - keep]
+            held = held[len(held) - keep:]
+    if held:
+        yield held
 
 
 def input_budget_for(max_input_len, gen_cfg, max_new_tokens=None):
@@ -275,12 +310,14 @@ class ChatRunner:
             daemon=True)
         thread.start()
         try:
-            yield from streamer
+            yield from streamer if used_chat else until_next_speaker(streamer)
         finally:
             stop_flag.stop = True
             thread.join()
         if self._gen_error is not None:
             raise self._gen_error
+        if not streamer.text_queue.empty():     # cut at the next speaker
+            self.finish_reason = "stop"
 
     def _generate(self, gen_kwargs, streamer, stops):
         try:

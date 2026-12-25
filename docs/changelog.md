@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.136
+## 3.0.0 - 3.0.137
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -440,6 +440,10 @@ the details, and the 2.11 section below lists each step.
   already on this machine, without a copy or a network.
 - **3.0.136** `saltChat --remove NAME` takes a model off the list. It
   deletes the entry only and says where the weights stay.
+- **3.0.137** Models whose chat format has no system role, such as Gemma
+  2, are talked to in their own format again. A model without a chat
+  template is named when it loads, and its reply ends where it starts to
+  write the next speaker itself.
 
 ## 2.11.0 - 2.11.123
 

@@ -27,6 +27,7 @@ PROBE = [
 ]
 
 _warned = set()
+_plain = set()
 
 
 def _render(tok):
@@ -118,6 +119,17 @@ def load_tokenizer(path):
         print(f"note: the tokenizer at {path} does not reproduce its "
               f"tokenizer.json, so prompts may not reach the model exactly "
               f"as written")
+    if set(tok("user", add_special_tokens=False).input_ids) <= {
+            tok.unk_token_id}:      # made up by transformers, and empty
+        raise ValueError(f"it has no tokenizer. The files of the one it was "
+                         f"trained with belong in {os.path.realpath(path)}")
+    from salt.chat.runner import render_prompt
+    if path not in _plain and not render_prompt(tok, PROBE)[1]:
+        _plain.add(path)
+        print(f"note: the model at {path} has no chat template that works "
+              f"here, so the conversation reaches it as plain 'user: ... "
+              f"assistant: ...' text. A model made for chat, often named "
+              f"-Instruct or -it, answers better")
     return tok
 
 

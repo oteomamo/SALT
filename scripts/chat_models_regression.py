@@ -49,11 +49,16 @@ CPU only, no model weights. Asserts:
      download, and names what a folder it refuses lacks.
  12. --remove deletes the entry of a model and says where its files stay.
      It deletes no download and no folder placed by hand.
+ 13. A chat template that refuses a system message gets its text at the top
+     of the first user message, and any other renders as it always did. A
+     model without a template is named once, and its plain format reply
+     ends where the model opens the next turn, on all three backends.
 
 Usage:
     python scripts/chat_models_regression.py
 """
 
+import asyncio
 import contextlib
 import io
 import json
@@ -89,8 +94,10 @@ from salt.chat import runner as runner_mod
 from salt.agents.roster import RosterError, load_roster
 from salt.chat import cli, registry, serve, tokload
 from salt.chat.registry import fetch_config, list_models
-from salt.chat.runner import ChatRunner, dtype_keyword, eos_union
+from salt.chat.runner import (NEXT_SPEAKER, ChatRunner, dtype_keyword,
+                              eos_union, render_prompt, until_next_speaker)
 from salt.chat.runner_serve import VLLMServeChatRunner
+from salt.chat.runner_vllm import VLLMChatRunner
 from salt.chat.tokload import (PROBE, engine_tokenizer, faithful,
                                load_tokenizer, resolve_tokenizer)
 from salt.engine import compressor
@@ -968,6 +975,119 @@ def check_remove():
           "placed by hand")
 
 
+REFUSES = ("{% if messages[0]['role'] == 'system' %}"
+           "{{ raise_exception('System role not supported') }}{% endif %}"
+           + CHATML)
+
+
+class Rambler(StubModel):
+    """Answers, then goes on as the next speaker until it is stopped."""
+
+    def generate(self, **kwargs):
+        kwargs["streamer"].put(kwargs["input_ids"])
+        for token in self.reply * 500:
+            if kwargs["stopping_criteria"][0].stop:
+                break
+            kwargs["streamer"].put(torch.tensor([token]))
+        return super().generate(**kwargs)
+
+
+class Engine:
+    """The vLLM engine as far as one short reply needs it."""
+
+    async def generate(self, prompt, params, request_id):
+        self.params = params
+        yield SimpleNamespace(
+            outputs=[SimpleNamespace(text="hi", finish_reason="stop")],
+            prompt_token_ids=prompt["prompt_token_ids"], num_cached_tokens=0)
+
+
+def stops_sent(tok, chat):
+    """The stop texts each vLLM backend asks for."""
+    entry = {"alias": "stub", "gen": {}}
+    sent = []
+    served = VLLMServeChatRunner.__new__(VLLMServeChatRunner)
+    served.cfg, served.tokenizer, served.server_url = entry, tok, "http://"
+    served.served_model, served.read_timeout = "stub", None
+    served.max_input_len = None
+    served.http = SimpleNamespace(
+        post=lambda *a, **kw: sent.append(kw["json"]) or Lines("stop"))
+    list(served.stream_chat(chat))
+
+    runner = VLLMChatRunner.__new__(VLLMChatRunner)
+    runner.cfg, runner.alias, runner.tokenizer = entry, "stub", tok
+    runner.max_input_len, runner._request_no = None, 0
+    runner.engine, runner._loop = Engine(), asyncio.new_event_loop()
+    thread = threading.Thread(target=runner._loop.run_forever)
+    thread.start()
+    with mock.patch.dict(sys.modules, {
+            "vllm": SimpleNamespace(SamplingParams=dict),
+            "vllm.inputs": SimpleNamespace(TokensPrompt=dict)}):
+        assert list(runner.stream_chat(chat)) == ["hi"]
+    runner._loop.call_soon_threadsafe(runner._loop.stop)
+    thread.join()
+    runner._loop.close()
+    return sent[0].get("stop"), runner.engine.params["stop"]
+
+
+def check_format():
+    tok = PreTrainedTokenizerFast(tokenizer_object=byte_level_bpe(),
+                                  eos_token="<|im_end|>",
+                                  pad_token="<|endoftext|>")
+
+    def rendered(chat):
+        return tok.apply_chat_template(chat, tokenize=False,
+                                       add_generation_prompt=True)
+
+    rules, asked, said, again = PROBE
+    top = {"role": "user", "content": rules["content"] + "\n\n"
+           + asked["content"]}
+    tok.chat_template = CHATML
+    assert render_prompt(tok, PROBE) == (rendered(PROBE), True)
+    assert stops_sent(tok, PROBE) == (None, None)
+    tok.chat_template = REFUSES
+    for kwargs in (None, {"enable_thinking": False}):
+        assert render_prompt(tok, PROBE, kwargs) == (
+            rendered([top, said, again]), True)
+    assert render_prompt(tok, [rules, said, again]) == (
+        rendered([{**top, "content": rules["content"]}, said, again]), True)
+    assert render_prompt(tok, PROBE[1:]) == (rendered(PROBE[1:]), True)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, template, notes in (("own", CHATML, 0), ("none", None, 1),
+                                      ("refuses", REFUSES, 0)):
+            tok.chat_template = template
+            tok.save_pretrained(Path(tmp, name))
+            heard = "".join(said_by(load_tokenizer, str(Path(tmp, name)))
+                            for _ in range(2))
+            assert heard.count("no chat template") == notes, heard
+            assert not notes or f"{name} has" in heard, heard
+        try:
+            made_up = load_tokenizer(str(model_folder(Path(tmp, "bare"))))
+        except (TypeError, ValueError):
+            made_up = None
+        assert made_up is None, "a model without its tokenizer was loaded"
+
+    tok.chat_template = None
+    plain, used = render_prompt(tok, PROBE)
+    assert not used and plain.startswith("system: "), plain
+    assert stops_sent(tok, PROBE) == (list(NEXT_SPEAKER),) * 2
+    for text, want in ((" Paris.\n\nuser: and Rome?", " Paris."),
+                       ("a\n\nusers: b\nuser: c\n\nus", None),
+                       ("\n\nsystem: x\n\nuser:", "")):
+        for pieces in ([text], list(text), re.findall(".{1,4}", text, re.S)):
+            assert "".join(until_next_speaker(pieces)) == (
+                text if want is None else want), pieces
+    runner = stub_runner(tok, None)
+    runner.model = Rambler(None, tok(" Paris.\n\nuser: and Rome?\n\n"
+                                     "assistant: Rome.\n\n").input_ids)
+    assert "".join(runner.stream_chat(PROBE)) == " Paris."
+    assert runner.finish_reason == "stop"
+    print("13. chat format: a template without a system role gets that text "
+          "in the first user message, and a model without a template is named "
+          "once and stops at the next speaker on all three backends")
+
+
 def main():
     check_fixtures()
     check_registered()
@@ -980,6 +1100,7 @@ def main():
     check_entries()
     check_local()
     check_remove()
+    check_format()
     print("PASS")
 
 

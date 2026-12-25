@@ -15,7 +15,7 @@ import requests
 from transformers import AutoConfig
 
 from salt.chat.runner import (_model_input_limit, input_budget_for,
-                              render_prompt, TEMPLATE_KEY)
+                              NEXT_SPEAKER, render_prompt, TEMPLATE_KEY)
 from salt.chat.tokload import load_tokenizer
 
 
@@ -138,6 +138,8 @@ class VLLMServeChatRunner:
             payload["top_p"] = float(gen_cfg.get("top_p", 1.0))
         else:
             payload["temperature"] = 0.0
+        if not used_chat:
+            payload["stop"] = list(NEXT_SPEAKER)
 
         self.last_engine_stats = None
         usage = {}

@@ -50,6 +50,13 @@ on either backend, with the encoder riding the last card. Memory
 shares, window caps and device flags are on the [Options](options.md)
 page.
 
+Every turn is written in the model's own chat format. A model whose
+format has no place for a system message, like Gemma 2, gets that text at
+the top of the first user message. A model without a chat format, such as
+a base model, gets plain `user: ... assistant: ...` text. A line at the
+start says so, and a reply ends where the model begins to write the next
+speaker itself.
+
 When a model cannot load, the start ends with one line naming the
 error, plus a hint line when the model's config shows the cause, and
 leaves no empty session behind.
