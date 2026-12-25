@@ -32,7 +32,7 @@ One JSON object per line — this is the shape `salt` and `eval.py` consume:
 | `context` | str | the long document to compress |
 | `answers` | list[str] | gold answers |
 | `length` | int | reported token length |
-| `dataset` | str | task name, e.g. `gov_report` |
+| `dataset` | str | task name, e.g. `gov_report`. Leave it out for records of your own, which `salt` calls `custom` |
 | `language` | str | `en` |
 | `all_classes` | list \| null | label set for classification (`trec`), else null |
 

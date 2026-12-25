@@ -120,7 +120,8 @@ python eval.py \
 The scores go to `eval_all.json` in the folder, or beside a single file given
 with `--compressed`, and are written after each task. A run that is stopped
 keeps those it has. A task that fails is named, the others go on, and the exit
-status is 1.
+status is 1. The run also says how many answers came back empty, which points to
+a model that was not loaded right.
 
 A score file holds the scores of one model. When another model is scored, the
 first one's move to a file with its name in it, such as
@@ -128,6 +129,18 @@ first one's move to a file with its name in it, such as
 the tasks that `--model` has no scores of yet, so it also goes on with a run
 that was stopped. Without it every task is scored again, and an earlier score
 stays until then.
+
+Records of your own that name no dataset are called `custom`. Each is asked its
+own question, from its `input`, and the answer is compared with its `answers` by
+the words they share. `--dataset` picks the prompt and the measure of a LongBench
+task instead, such as `gov_report` for a one-page summary:
+
+```bash
+python eval.py --compressed out/tickets.jsonl --dataset gov_report
+```
+
+The folder given with `--data-dir` holds one file per LongBench task, named after
+it. The five Chinese tasks have no prompt here and are refused.
 
 Under vLLM 0.19, score Ministral with `--tokenizer-mode hf`. The default
 `auto` loads Mistral's own tokenizer there, which leaves many answers empty.

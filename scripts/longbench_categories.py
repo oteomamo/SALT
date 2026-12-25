@@ -33,7 +33,7 @@ def load_scores(path):
         path = path / "eval_all.json"
     if not path.exists():
         raise SystemExit(f"not found: {path}")
-    data = json.loads(path.read_text())
+    data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
     results = data.get("results", data)   # tolerate a bare results dict
     scores = {ds: v["score"] for ds, v in results.items()
               if isinstance(v, dict) and "score" in v}

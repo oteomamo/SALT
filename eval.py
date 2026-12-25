@@ -20,6 +20,10 @@ Examples
     # HF backend, portable single-GPU
     python eval.py --backend hf --compressed gov_report_compressed.jsonl \
         --model meta-llama/Llama-3.1-8B-Instruct --gpu 0
+
+    # Records of your own, each with its question and answers
+    python eval.py --compressed out/tickets.jsonl \
+        --model meta-llama/Llama-3.1-8B-Instruct
 """
 
 import argparse
@@ -159,6 +163,11 @@ DATASET2PROMPT = {
         "Please determine the type of the question below. Here are some "
         "examples of questions.\n\n{context}\n{input}"
     ),
+    # records of no LongBench task: any text and a question about it
+    "custom": (
+        "Read the following text and answer the question briefly.\n\n"
+        "{context}\n\nQuestion: {input}\nAnswer:"
+    ),
 }
 
 DATASET2METRIC = {
@@ -168,6 +177,7 @@ DATASET2METRIC = {
     "triviaqa": "qa_f1", "samsum": "rouge",
     "passage_count": "count", "passage_retrieval_en": "retrieval",
     "lcc": "code_sim", "repobench-p": "code_sim", "trec": "classification",
+    "custom": "qa_f1",
 }
 
 DATASET2GENLEN = {
@@ -176,6 +186,7 @@ DATASET2GENLEN = {
     "gov_report": 512, "qmsum": 512, "multi_news": 512,
     "triviaqa": 32, "samsum": 128, "passage_count": 32,
     "passage_retrieval_en": 32, "lcc": 64, "repobench-p": 64, "trec": 64,
+    "custom": 128,
 }
 
 # Continuation-style tasks: no chat template, first-line post-processing, stop on newline.
@@ -365,27 +376,30 @@ def middle_truncate(tokenizer, prompt, max_len):
 
 
 def detect_dataset_for_file(jsonl_path, override=None):
+    """The dataset a file's first record names, or else its file name. One
+    that names none is "custom", and None stands for one without a prompt."""
     if override:
         return override.lower()
+    ds = None
     try:
-        with open(jsonl_path, "r", encoding="utf-8") as f:
+        with open(jsonl_path, "r", encoding="utf-8-sig") as f:
             for line in f:
                 if not line.strip():
                     continue
                 rec = json.loads(line)
-                ds = (rec.get("dataset") or "").lower()
-                if ds in DATASET2PROMPT:
-                    return ds
+                ds = (rec.get("dataset") or "custom").lower()
                 break
     except Exception:
         pass
+    if ds in DATASET2PROMPT and ds != "custom":
+        return ds
     stem = Path(jsonl_path).stem.lower()
     if stem in DATASET2PROMPT:
         return stem
     for name in DATASET2PROMPT:
         if stem.startswith(name + "_") or stem.startswith(name + "-"):
             return name
-    return None
+    return "custom" if ds == "custom" else None
 
 
 # =============================================================================
@@ -517,14 +531,17 @@ def make_backend(args):
 # Evaluation
 # =============================================================================
 def eval_jsonl(jsonl_path, ds_name, backend, verbose=False, ctx_preview_chars=300):
-    with open(jsonl_path) as f:
+    with open(jsonl_path, encoding="utf-8-sig") as f:
         samples = [json.loads(line) for line in f if line.strip()]
+    if not samples:
+        raise ValueError("no record in the file")
 
     metric_name = DATASET2METRIC.get(ds_name, "qa_f1")
     print(f"    {ds_name:<28} ({len(samples)} samples, {metric_name})...",
           end="" if not verbose else "\n", flush=True)
 
-    user_prompts = [build_user_prompt(s.get("context", ""), s.get("input", ""), ds_name)
+    user_prompts = [build_user_prompt(s.get("context") or "",
+                                      s.get("input") or "", ds_name)
                     for s in samples]
 
     t0 = time.time()
@@ -534,9 +551,10 @@ def eval_jsonl(jsonl_path, ds_name, backend, verbose=False, ctx_preview_chars=30
     scores, per_sample = [], []
     for i, (sample, raw) in enumerate(zip(samples, raw_preds)):
         prediction = post_process_prediction(raw, ds_name)
-        answers = sample.get("answers") or []
-        if isinstance(answers, str):
-            answers = [answers]
+        answers = sample.get("answers")
+        if not isinstance(answers, list):
+            answers = [] if answers is None else [answers]
+        answers = [str(a) for a in answers]
         score, best_gt = score_sample(prediction, answers, ds_name,
                                       sample.get("all_classes"))
         scores.append(score)
@@ -550,8 +568,8 @@ def eval_jsonl(jsonl_path, ds_name, backend, verbose=False, ctx_preview_chars=30
 
         if verbose:
             sid = sample.get("_id", f"sample_{i}")
-            q = sample.get("input", "")
-            ctx = sample.get("context", "")
+            q = sample.get("input") or ""
+            ctx = sample.get("context") or ""
             ctx_words = len(ctx.split())
             zero_flag = "  [ZERO]" if score == 0.0 else ""
             print(f"\n  --- [{i+1}/{len(samples)}] {str(sid)[:24]}  "
@@ -569,6 +587,17 @@ def eval_jsonl(jsonl_path, ds_name, backend, verbose=False, ctx_preview_chars=30
         print(f"\n    {ds_name}: {avg_score:.2f}  ({n_zero} zeros, {elapsed:.0f}s)")
     else:
         print(f" {avg_score:6.2f}  ({n_zero} zeros, {elapsed:.0f}s)")
+    n_empty = sum(1 for raw in raw_preds if not raw.strip())
+    if n_empty:
+        print(f"    {n_empty} of {len(samples)} answers came back empty."
+              + (" The model may need another tokenizer, such as "
+                 "--tokenizer-mode hf for Ministral under vLLM 0.19."
+                 if n_empty == len(samples) else ""), file=sys.stderr)
+    n_bare = sum(1 for sample in samples
+                 if sample.get("answers") in (None, "", []))
+    if n_bare:
+        print(f"    {n_bare} of {len(samples)} records have no answers to "
+              f"compare with and count as 0.", file=sys.stderr)
 
     return {ds_name: {
         "metric": metric_name, "score": avg_score, "n_samples": len(samples),
@@ -582,8 +611,7 @@ def folder_files(data_dir, target_datasets=None):
     if target_datasets is None:
         target_datasets = [f.stem for f in sorted(data_dir.glob("*.jsonl"))
                            if f.stem in DATASET2PROMPT]
-    files = {ds: data_dir / f"{ds}.jsonl" for ds in target_datasets}
-    return {ds: f for ds, f in files.items() if f.exists()}
+    return {ds: data_dir / f"{ds}.jsonl" for ds in target_datasets}
 
 
 def _load_scores(path):
@@ -626,6 +654,12 @@ def save_scores(path, scores):
     os.replace(tmp, path)
 
 
+def table_rows(all_results):
+    """LongBench's tasks in their order, then any other there is a score of."""
+    names = {ds for results in all_results.values() for ds in results}
+    return ALL_DATASETS + sorted(names - set(ALL_DATASETS))
+
+
 def print_comparison(all_results, target_names, file=None):
     def out(s=""):
         print(s, file=file)
@@ -639,7 +673,7 @@ def print_comparison(all_results, target_names, file=None):
     out(header)
     out(f"  {'-'*ds_w}" + f" {'-'*col_w}" * (len(target_names) + 1))
     col_totals = {t: [] for t in target_names}
-    for ds in ALL_DATASETS:
+    for ds in table_rows(all_results):
         row = f"  {ds:<{ds_w}}"
         best_score = -1
         best_target = ""
@@ -687,7 +721,8 @@ def main():
                         help="One or more compressed (or original) JSONL files.")
     parser.add_argument("--dataset", type=str, default=None,
                         help="Force the dataset name for --compressed files "
-                             "(otherwise auto-detected from the JSONL).")
+                             "(otherwise auto-detected from the JSONL). "
+                             "'custom' asks the question of each record.")
     parser.add_argument("--datasets", type=str, default=None,
                         help="Comma-separated subset of datasets to run for --data-dir.")
     parser.add_argument("--model", type=str, default="meta-llama/Llama-3.1-8B-Instruct")
@@ -723,9 +758,18 @@ def main():
     parser.add_argument("--gpu", type=int, default=0,
                         help="GPU index (single-GPU vLLM, or HF CUDA_VISIBLE_DEVICES).")
     args = parser.parse_args()
+    if hasattr(sys.stdout, "reconfigure"):   # a sign it lacks ends no run
+        sys.stdout.reconfigure(errors="replace")
 
     if not args.data_dir and not args.compressed:
         parser.error("must provide --data-dir or --compressed")
+    target_datasets = ([d.strip().lower() for d in args.datasets.split(",")
+                        if d.strip()] if args.datasets else None)
+    for name in [args.dataset, *(target_datasets or [])]:
+        if name is not None and name.lower() not in DATASET2PROMPT:
+            parser.error(f"unknown dataset {name!r}, it can be "
+                         f"{', '.join(DATASET2PROMPT)}. The Chinese tasks of "
+                         f"LongBench are not supported.")
 
     failed = []
     targets = []
@@ -737,13 +781,14 @@ def main():
         for f in args.compressed:
             ds = detect_dataset_for_file(f, args.dataset)
             if ds is None:
-                print(f"  WARNING: cannot determine dataset for {f}; skipping.")
+                print(f"  No prompt for the dataset of {f}. Name one with "
+                      f"--dataset, such as custom for the question of each "
+                      f"record." if Path(f).exists() else
+                      f"  No such file: {f}", file=sys.stderr)
+                failed.append(str(f))
                 continue
             targets.append({"key": str(f), "kind": "file",
                             "path": Path(f), "ds_name": ds})
-
-    target_datasets = ([d.strip() for d in args.datasets.split(",")]
-                       if args.datasets else None)
 
     def _eval_path(t):
         return (t["path"] / "eval_all.json" if t["kind"] == "folder"
@@ -756,9 +801,24 @@ def main():
         t["scores"] = stored_scores(_eval_path(t), args.model)
         t["todo"] = [ds for ds in t["files"]
                      if not (args.skip_existing and ds in t["scores"])]
-        if args.skip_existing and not t["todo"]:
+        if args.skip_existing and t["scores"] and not t["todo"]:
             print(f"  SKIP (exists): {t['key']}")
-        else:
+            continue
+        if t["kind"] == "folder" and target_datasets is None:
+            other = [f.name for f in sorted(t["path"].glob("*.jsonl"))
+                     if f.stem not in t["files"]
+                     and not f.stem.endswith("_metadata")]
+            if other:
+                print(f"  Not named after a dataset: {', '.join(other)}. "
+                      f"Score such a file with --compressed.", file=sys.stderr)
+        if not t["files"]:
+            print(f"  No file to score in {t['key']}", file=sys.stderr)
+            failed.append(t["key"])
+        for ds in [ds for ds in t["todo"] if not t["files"][ds].exists()]:
+            print(f"  No such file: {t['files'][ds]}", file=sys.stderr)
+            failed.append(f"{ds} in {t['key']}")
+            t["todo"].remove(ds)
+        if t["todo"]:
             targets_to_eval.append(t)
 
     for t in list(targets_to_eval):
@@ -778,8 +838,8 @@ def main():
         print(f"\n{'='*70}\n  EVALUATING [{args.backend}]: {t['key']}  [{t['kind']}"
               + (f", dataset={t['ds_name']}" if t['kind'] == 'file' else "") + "]"
               f"\n{'='*70}")
-        done = [ds for ds in t["files"] if ds not in t["todo"]]
-        if done:
+        done = [ds for ds in t["files"] if ds in t["scores"]]
+        if args.skip_existing and done:
             print(f"  Scored already: {', '.join(done)}")
         eval_out = _eval_path(t)
         results = t["scores"] = {ds: r for ds, r in t["scores"].items()
@@ -791,7 +851,8 @@ def main():
                     verbose=args.verbose,
                     ctx_preview_chars=args.ctx_preview_chars))
             except Exception as exc:
-                print(f"\n    {ds_name} is not scored, "
+                print()
+                print(f"    {ds_name} is not scored, "
                       f"{type(exc).__name__}: {exc}", file=sys.stderr)
                 failed.append(f"{ds_name} in {t['key']}")
                 continue
@@ -814,7 +875,7 @@ def main():
         print(f"\n{'='*70}\n  {Path(key).name}\n{'='*70}")
         print(f"  {'Dataset':<28} {'Metric':<15} {'Score':>8} {'Zeros':>6}")
         print(f"  {'-'*28} {'-'*15} {'-'*8} {'-'*6}")
-        for ds in ALL_DATASETS:
+        for ds in table_rows(all_results):
             if ds in results:
                 r = results[ds]
                 print(f"  {ds:<28} {r['metric']:<15} {r['score']:>8.2f} "
@@ -824,7 +885,7 @@ def main():
         target_names = list(all_results.keys())
         print_comparison(all_results, target_names)
         if args.comparison:
-            with open(args.comparison, "w") as f:
+            with open(args.comparison, "w", encoding="utf-8") as f:
                 print_comparison(all_results, target_names, file=f)
             print(f"\n  Comparison saved: {args.comparison}")
 

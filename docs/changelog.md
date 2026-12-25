@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.111
+## 3.0.0 - 3.0.112
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -373,6 +373,10 @@ the details, and the 2.11 section below lists each step.
   them and keeps those of different models apart. A task that fails no
   longer costs the others, and `--skip-existing` scores only what a
   model has no scores of yet.
+- **3.0.112** Records that name no dataset are `custom`, and `eval.py`
+  asks them their own question instead of a summary of a government
+  report. Unknown dataset names are refused. A model whose answers came
+  back empty is reported, where it only scored 0.
 
 ## 2.11.0 - 2.11.123
 

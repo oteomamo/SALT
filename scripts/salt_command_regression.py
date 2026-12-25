@@ -46,6 +46,12 @@ Asserts:
      stays until its task is scored again, --skip-existing
      finds both again and scores what is missing, and a file of an
      earlier version is read as it always was.
+ 13. Records that name no dataset are "custom" and are asked their own
+     question. A name eval.py has no prompt for is refused before a model
+     is loaded, and a file that is not there is named.
+ 14. eval.py says how many answers came back empty and how many records
+     have none to compare with, gives no score to a file without a record,
+     and reads its files as UTF-8 on a system that has another encoding.
 
 Needs the BGE encoder (downloaded to the HF cache on first use). CPU is
 the default device.
@@ -607,7 +613,8 @@ def write_tasks(folder, *tasks, **record):
     for task in tasks:
         (folder / f"{task}.jsonl").write_text(json.dumps({
             "_id": 17, "context": "Rome is old.", "input": "Which city?",
-            "answers": ["Rome"], **record}), encoding="utf-8")
+            "answers": ["Rome"], **record}, ensure_ascii=False),
+            encoding="utf-8")
 
 
 def check_scores_saved(tmp):
@@ -704,6 +711,100 @@ def check_scores_by_model(tmp):
           "only what was missing was scored again")
 
 
+def check_own_data(tmp, device):
+    data, out = tmp / "tickets.jsonl", tmp / "tickets_out.jsonl"
+    data.write_text(json.dumps({
+        "context": STORY, "input": "When was the storm?", "answers": 1994}))
+    run("--data", str(data), "--output", str(out), "--device", device,
+        "--token-budget-pct", "0.9")
+    rec, = rows(out)
+    assert rec["dataset"] == "custom", rec["dataset"]
+    status, said, asked = score(["--compressed", out], answer="In 1994")
+    assert status == 0 and " 66.67 " in said, said
+    prompt = asked["custom"]
+    assert rec["context"] in prompt and prompt.endswith(
+        "Question: When was the storm?\nAnswer:"), prompt
+    saved = json.loads((tmp / "tickets_out_eval.json").read_text())["results"]
+    assert list(saved) == ["custom"], saved
+
+    data.write_text(json.dumps({
+        "_id": None, "context": STORY, "input": None, "answers": 0}))
+    status, said, asked = score(["--compressed", data, "--verbose"], "0")
+    assert status == 0 and " 100.00 " in said, said
+    assert asked["custom"].endswith("Question: \nAnswer:"), asked
+
+    asked = score(["--compressed", out, "--dataset", "GOV_REPORT"])[2]
+    assert "one-page summary" in asked["gov_report"]
+    data.write_text(json.dumps({**rec, "dataset": "squad"}))
+    status, said, asked = score(["--compressed", data])
+    assert (status, asked) == (1, {}) and "with --dataset, such as custom" \
+        in said.replace("\n", " "), said
+    folder = tmp / "named"
+    write_tasks(folder, "hotpotqa")
+    for argv, wanted in (
+            (["--compressed", out, "--dataset", "vcsum"], "'vcsum'"),
+            (["--data-dir", folder, "--datasets", "hotpotqa,hotpot"],
+             "'hotpot'")):
+        status, said, asked = score(argv)
+        assert (status, asked) == (2, {}), said
+        said = " ".join(said.split())
+        assert f"unknown dataset {wanted}, it can be narrativeqa," in said
+        assert "Chinese tasks of LongBench are not supported" in said, said
+    status, said, asked = score(["--data-dir", folder, tmp / "nowhere",
+                                 "--datasets", "hotpotqa,trec"])
+    assert status == 1 and list(asked) == ["hotpotqa"], said
+    for path in (folder / "trec.jsonl", tmp / "nowhere" / "trec.jsonl"):
+        assert f"No such file: {path}\n" in said, said
+    status, said, asked = score(["--compressed", tmp / "typo.jsonl"])
+    assert status == 1 and f"No such file: {tmp / 'typo.jsonl'}\n" in said
+    assert score(["--data-dir", folder, "--datasets", "hotpotqa, "])[0] == 0
+    shutil.copy(out, folder)
+    status, said, asked = score(["--data-dir", folder, tmp / "nowhere"])
+    assert status == 1 and list(asked) == ["hotpotqa"], said
+    assert f"Not named after a dataset: {out.name}. " in said, said
+    assert f"No file to score in {tmp / 'nowhere'}\n" in said, said
+    print(f"13. a record of no dataset is asked its question, and "
+          f"{len(saved)} score of it is kept as 'custom'")
+
+
+def check_empty_answers(tmp):
+    folder = tmp / "quiet"
+    write_tasks(folder, "hotpotqa", _id="Köln",
+                input="Which city, Köln or Genève?")
+    said = score(["--data-dir", folder])[1]
+    assert "empty" not in said and "compare" not in said, said
+    status, said, asked = score(["--data-dir", folder], answer="\n")
+    assert status == 0 and "1 of 1 answers came back empty. The model may " \
+        "need another tokenizer" in said, said
+    write_tasks(tmp / "bare", "hotpotqa", answers=[])
+    said = score(["--data-dir", tmp / "bare"])[1]
+    assert "1 of 1 records have no answers to compare with" in said, said
+    (tmp / "bare" / "musique.jsonl").write_text("\n")
+    status, said, asked = score(["--data-dir", tmp / "bare"])
+    assert status == 1 and list(asked) == ["hotpotqa"], said
+    assert "musique is not scored, ValueError: no record in the file" in said
+    code = ("import locale, runpy, sys, types\n"
+            "main = runpy.run_path(sys.argv.pop(1))['main']\n"
+            "main.__globals__['make_backend'] = lambda args: "
+            "types.SimpleNamespace(generate=lambda *a: ['Rome'])\n"
+            "main()\n"
+            "print(locale.getpreferredencoding(False))")
+    path = Path(__file__).resolve().parents[1] / "eval.py"
+    env = {**os.environ, "LC_ALL": "C", "PYTHONUTF8": "0",
+           "PYTHONCOERCECLOCALE": "0"}
+    done = subprocess.run(
+        [sys.executable, "-c", code, str(path), "--verbose", "--data-dir",
+         str(folder)], capture_output=True, text=True, env=env)
+    assert done.returncode == 0, done.stderr
+    assert "hotpotqa: 100.00" in done.stdout, done.stdout
+    table = subprocess.run(
+        [sys.executable, str(path.parent / "scripts/longbench_categories.py"),
+         str(folder)], capture_output=True, text=True, env=env)
+    assert " 100.00 " in table.stdout, table.stderr
+    print(f"14. empty answers are counted, and a file with other letters is "
+          f"read under {done.stdout.split()[-1]}")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--device", default="cpu")
@@ -722,6 +823,8 @@ def main():
         check_failures(tmp, args.device)
         check_scores_saved(tmp)
         check_scores_by_model(tmp)
+        check_own_data(tmp, args.device)
+        check_empty_answers(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("PASS")
