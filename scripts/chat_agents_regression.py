@@ -9113,6 +9113,34 @@ def check_greedy_at_zero():
           "combination a session already used derives exactly as before")
 
 
+def check_page_examples(tmp):
+    """What the agents page shows has to work when copied from it."""
+    import re
+    from salt.agents import personas as P
+
+    page = (REPO / "docs" / "agents.md").read_text(encoding="utf-8")
+    shown = {
+        "the page": re.search(r"```markdown\n(---\n.*?)```", page, re.S)[1],
+        "the module": textwrap.dedent(
+            re.search(r"\n\n(    ---\n.*?)\n\n", P.__doc__, re.S)[1])}
+    for where, text in shown.items():
+        path = Path(tmp) / "shown.md"
+        path.write_text(text, encoding="utf-8")
+        try:
+            persona = P.load_persona(path)
+        except P.PersonaError as exc:
+            raise AssertionError(f"the example of {where}: {exc}")
+        assert persona.name == "explainer" and persona.is_target, persona
+
+    commands = re.findall(r"^```\w*\n(saltChat .*?)\n```", page,
+                          re.S | re.M)
+    assert len(commands) >= 5, commands
+    for line in commands:
+        args = cli.build_parser().parse_args(
+            line.replace("\\\n", " ").split()[1:])
+        assert args.model, f"stops where two models are registered: {line}"
+
+
 def check_persona_files(tmp):
     """The persona format: what loads, everything that refuses, and the
     samples that ship."""
@@ -9218,10 +9246,12 @@ def check_persona_files(tmp):
     assert "personas/*.md" in pyproject, (
         "the sample personas are not package data, so an installed wheel "
         "would ship without them")
+    check_page_examples(tmp)
     print("78. persona files: the format loads and every malformed shape "
           "refuses with the file and the fix, directory and duplicate "
-          "handling hold, and the three shipped samples ride the chat "
-          "model with target notes that share no words")
+          "handling hold, the three shipped samples ride the chat "
+          "model with target notes that share no words, and the persona "
+          "and the commands of the agents page work as written")
 
 
 def check_chat_handle():

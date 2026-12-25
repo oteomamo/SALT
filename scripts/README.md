@@ -100,8 +100,8 @@ the data ends with status 77, and `verify.sh` names it as skipped.
   (a conda environment) or `SALT_PY` (an interpreter) runs them in
   another environment.
 - The shipped demo conversation replays a mixed chat and delegation
-  session against a running worker:
-  `saltChat --roster salt/agents/roster_sample.json --turns
+  session against a running worker (`saltServe qwen05 --port 8081`):
+  `saltChat --model NAME --roster salt/agents/roster_sample.json --turns
   salt/agents/demo_turns.json --conversation-id demo`.
 - `setup_env.sh` creates the `salt` conda environment and installs the
   dependencies.

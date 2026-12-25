@@ -17,8 +17,7 @@ Run a second model as a server, in its own terminal:
 saltServe qwen05 --port 8081
 ```
 
-Write a roster file that names it, or copy the one that ships as
-`salt/agents/roster_sample.json`:
+Write a roster file that names it:
 
 ```json
 {
@@ -30,19 +29,22 @@ Write a roster file that names it, or copy the one that ships as
 }
 ```
 
-Start the chat with that file:
+Start the chat with that file. `NAME` is the model you talk to, one that
+`saltChat --list` shows:
 
 ```
-saltChat --roster roster.json --conversation-id demo
+saltChat --model NAME --roster roster.json --conversation-id demo
 ```
 
 Then talk for a few turns and hand one task over:
 
 ```
 you> /roster probe
+Probing 1 roster entry ...
   NAME    ROLE    ALIAS   MODE    ENDPOINT               STATE
   qwen05  worker  qwen05  attach  http://127.0.0.1:8081  PROBED
       serving qwen05, window 32768 tokens
+  from roster.json
 
 you> /offload summarize the sizing argument for the installer
   delegating to qwen05 (qwen05), 9 sentences of context [214 words] ...
@@ -51,9 +53,10 @@ The house has 9 kW of panels against a 5 kW inverter ...
 ```
 
 The worker got this conversation's memory, selected for that task, and
-the session that asked is unchanged by the answer. The rest of this page
-is what the roster can say, what a worker costs, and what to do when one
-stops answering.
+the session that asked is unchanged by the answer. With more than one
+worker in the file, say who gets the task: `/offload @qwen05 <task>`.
+The rest of this page is what the roster can say, what a worker costs,
+and what to do when one stops answering.
 
 ## The roster file
 
@@ -77,9 +80,9 @@ stops answering.
 resolves to, and `role` is `worker` or `orchestrator`. A roster may name
 one orchestrator at most. Loading validates every entry up front, so a
 bad port, an unknown alias or a model whose weights are missing stops
-the launch instead of failing later. This file ships as
-`salt/agents/roster_sample.json`, ready to copy, with one entry of each
-mode in it.
+the launch instead of failing later. `salt/agents/roster_sample.json`
+ships ready to copy, with this entry and a second one that the session
+starts itself.
 
 The launch also reads every target's `notes` side by side, workers and
 personas together, and warns when two are described in shared words:
@@ -99,8 +102,7 @@ and then the system prompt it works under.
 name: explainer
 worker: chat
 role: target
-notes: "teaching and explanation: step by step reasoning, analogies,
-the why behind a fact, worked examples"
+notes: "step by step reasoning, analogies, the why behind a fact"
 ---
 You are the EXPLAINER helper. Walk the reasoning in steps a newcomer
 can follow.
@@ -530,7 +532,7 @@ Three calls, in that order. The chat model is shown what an ordinary
 turn shows it, the latest messages, the files attached in full and this
 conversation's memory with the question under it, and answers with
 either the answer itself or a list of pieces and the helper each piece
-goes to. Each piece then goes to its helper with the conversation's
+goes to. Each piece then goes to its helper, with the conversation's
 memory selected for that piece alone, so a helper never sees the plan or
 the other pieces and every task has to stand on its own. What comes back
 goes to the chat model once more, with the same messages, files and
@@ -566,7 +568,7 @@ By default the session's own chat model plans it. A roster can name a
 model for the job instead, with `"role": "orchestrator"`:
 
 ```json
-{"name": "boss", "alias": "QwQ-32B", "role": "orchestrator",
+{"name": "boss", "alias": "qwq-32b", "role": "orchestrator",
  "server_url": "http://127.0.0.1:8080",
  "max_tokens": 3072, "temperature": 0.6}
 ```
@@ -783,13 +785,15 @@ and a marker inside that last sentence says there was more.
 
 ### Reasoning models
 
-A model that thinks out loud is welcome anywhere in the roster. What it
-thought is printed, so nobody loses it, and it never enters the
-conversation: the working is cut before a reply is remembered, before an
-answer is read as a directive, and before a helper's words are quoted
-into a write-up. A conversation cannot recall something a model
-considered and dropped. An answer that only mentions a `<think>` tag, in
-a sentence or in a code block, is kept whole.
+A model that thinks out loud is welcome anywhere in the roster. Where
+its answer is printed its thinking is printed too. A plan and the pieces
+of a planned turn are not printed, and neither is the thinking behind
+them. It never enters the conversation: the working is cut before a
+reply is remembered, before an answer is read as a directive, and before
+a helper's words are quoted into a write-up. A conversation cannot
+recall something a model considered and dropped. An answer that only
+mentions a `<think>` tag, in a sentence or in a code block, is kept
+whole.
 
 Some of these models carry the opening `<think>` tag in their chat
 template rather than writing it. It is put back in front of the reply,
@@ -824,12 +828,11 @@ cost nothing.
 
 ## Letting a session decide its own switches
 
-SALT ships a set of memory switches, all but tail exclusion off by
-default: how long a
-surfaced theme stays suppressed, whether attached files are profiled
-apart from the conversation, whether the keyword order is frozen, and so
-on. They are off because what each one is worth depends on the
-conversation, and a default that helps one kind of session hurts
+SALT ships a set of memory switches, most of them off by default: how
+long a surfaced theme stays suppressed, whether attached files are
+profiled apart from the conversation, whether the keyword order is
+frozen, and so on. They are off because what each one is worth depends
+on the conversation, and a default that helps one kind of session hurts
 another. `--switch-agent` hands that decision to something that can look
 at the conversation first.
 
@@ -851,7 +854,8 @@ one changes while its sentence is true:
 ```
 
 ```
-saltChat --switch-agent --switch-rules salt/agents/switch_rules_sample.json
+saltChat --model NAME --switch-agent \
+         --switch-rules salt/agents/switch_rules_sample.json
 ```
 
 `when` is read by a parser written for this and nothing else. It
@@ -967,12 +971,13 @@ answer is remembered, defaulting to whatever the session was launched
 with. See [scripted turns](chatbot.md#scripted-turns) for the file
 format and what `--turns-out` writes for a delegated row.
 
-A short mixed conversation ships as `salt/agents/demo_turns.json`, three
-questions to the chat model and two tasks to the worker the sample
-roster names. With a worker up, it runs end to end:
+A short mixed conversation ships as `salt/agents/demo_turns.json`: a
+document, four messages to the chat model, two tasks for a worker and one
+turn planned out. The tasks go to `qwen05`, so start that server first
+and run the demo from the root of the repository:
 
 ```
-saltChat --roster salt/agents/roster_sample.json \
+saltChat --model NAME --roster salt/agents/roster_sample.json \
          --turns salt/agents/demo_turns.json --conversation-id demo
 ```
 
@@ -1007,9 +1012,11 @@ used but not stopped from here.
 
 ```
 you> /roster probe
+Probing 1 roster entry ...
   NAME    ROLE    ALIAS   MODE    ENDPOINT               STATE
   qwen05  worker  qwen05  attach  http://127.0.0.1:8081  PROBED
       serving qwen05, window 32768 tokens
+  from roster.json
 ```
 
 `/roster` lists what the file declared and `/roster probe` asks every

@@ -11,8 +11,7 @@ under::
     name: explainer
     worker: chat
     role: target
-    notes: "teaching and explanation: step by step reasoning, analogies,
-    the why behind a fact, worked examples"
+    notes: "step by step reasoning, analogies, the why behind a fact"
     ---
     You are the EXPLAINER helper. ...
 

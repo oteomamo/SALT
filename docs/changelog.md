@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.167
+## 3.0.0 - 3.0.168
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -555,6 +555,9 @@ the details, and the 2.11 section below lists each step.
   be used again with `/worker probe NAME` and stopped with `/worker stop
   NAME`, as the message about it says. A server that another running
   saltChat or another account started can be used but not stopped.
+- **3.0.168** The examples on the agents page work when copied: the
+  persona loads, the commands name a model, and the demo says what it
+  needs.
 
 ## 2.11.0 - 2.11.123
 

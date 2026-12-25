@@ -1276,8 +1276,9 @@ To delegate, run a second model as a server and name it in a roster file:
    "models": [{"name": "qwen05", "alias": "qwen05", "role": "worker",
                "server_url": "http://127.0.0.1:8081"}]}
 
-then start the session with --roster FILE. A copy of that file ships as
-salt/agents/roster_sample.json."""
+then start the session with --model NAME --roster FILE and hand it a task
+with /offload @qwen05 <task>. salt/agents/roster_sample.json ships ready to
+copy, with that entry and one more."""
 
 
 def helper_names(state):
