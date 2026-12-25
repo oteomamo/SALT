@@ -512,11 +512,13 @@ def typed_checks():
     def take(state, text, role, source=None, **_):
         got.append(source)
         told.append(out.getvalue())
-        return {"added": 1, "filtered": 0, "n_total": 1}
+        return {"source": source, "added": 1, "gone": 0, "kept": 0,
+                "filtered": 0, "n_total": 1}
 
     told = []
     state = SimpleNamespace(
-        trie=SimpleNamespace(attached_sources=[]), full_attachments={},
+        trie=SimpleNamespace(name_file=lambda name, *_: name, paths={}),
+        full_attachments={},
         save_full_attachment=lambda name, text: got.append(name),
         count_tokens=len)
     with tempfile.TemporaryDirectory() as tmp, mock.patch.multiple(

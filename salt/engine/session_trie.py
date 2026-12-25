@@ -314,6 +314,11 @@ class SessionTrie:
         self.turns = []                 # list[int] turn index the sentence entered on
         self.sources = []               # list[str|None]: None = conversation,
                                         #   else attachment id -> per-file branch
+        self.paths = {}                 # dict[str, str]: attachment id -> the
+                                        #   file it was read from, if known
+        self.places = {}                # dict[int, int]: where a row stands in
+                                        #   its file, if not at its number
+        self._attached = set()          # those attached since `_synced`
         # who produced the text when it was not this session's own two
         # speakers: the worker's roster name on a delegated answer, None
         # everywhere else (and on every row saved before 2.10.22)
@@ -395,7 +400,13 @@ class SessionTrie:
             return 0
         said = self._said_at()
         return sum(self._said(i) in said for i in range(self.n_sentences)
-                   if not self.alive[i])
+                   if not (self.alive[i] or self.sources[i]))
+
+    @property
+    def n_capped(self):
+        """The masked rows of the conversation. Those of an attachment were
+        in an older version of it."""
+        return sum(not a and not s for a, s in zip(self.alive, self.sources))
 
     @property
     def live_words(self):
@@ -539,16 +550,41 @@ class SessionTrie:
             self.dirty = True
         return len(rows)
 
-    def _lines_of(self, source):
-        """The hashes of what a file's branch holds."""
-        return {self._norm_hash(t) for t, s, on
-                in zip(self.texts, self.sources, self.alive)
-                if on and s == source}
+    def _rows_of(self, source):
+        """The living rows of an attachment, by the hash of their text."""
+        return {self._norm_hash(self.texts[i]): i
+                for i in range(self.n_sentences)
+                if self.sources[i] == source and self.alive[i]}
+
+    def name_file(self, name, path, text):
+        """What the file at `path` is called in this conversation: the name
+        it has here already, else `name`, with as much of its folder before
+        it as tells it from another file of that name. Where that one is
+        not known to be somewhere else (a session of an earlier version, a
+        file that was moved), half of its sentences in `text` make it the
+        same file."""
+        for known, there in self.paths.items():
+            if there == path:
+                return known
+        taken = {*self.attached_sources, *self.paths}
+        folders = [" ".join(f.split()) or "_" for f in Path(path).parts[1:-1]]
+        base, text = name.rsplit("/", 1)[-1], text.lower()
+        for other in sorted(taken):
+            if (other.rsplit("/", 1)[-1] == base
+                    and not os.path.isfile(self.paths.get(other, ""))):
+                held = [self.texts[i] for i in self._rows_of(other).values()]
+                held = held[::len(held) // 200 + 1]
+                if 2 * sum(t.lower() in text for t in held) >= len(held):
+                    return other
+        longer = ["/".join((*folders[i:], base))
+                  for i in range(len(folders) - 1, -1, -1)]
+        counted = [f"{base} ({i})" for i in range(2, len(taken) + 3)]
+        return next(n for n in (name, *longer, *counted) if n not in taken)
 
     def add_turn(self, text, role="user", *, tokenizer, model, device="cpu",
                  source=None, origin=None, sentences=None, keep=None,
                  dedup_cos=None, max_sentences=None, save=True,
-                 filed_at=None, renew=False):
+                 filed_at=None, path=None, renew=False):
         """Split/filter/encode NEW text and append it to the growing corpus.
 
         Runs the dense-attention keyword pass and the BGE [CLS] embedding pass on
@@ -556,8 +592,16 @@ class SessionTrie:
         stored for provenance; it does not affect weighting (user/assistant/doc
         text is ingested identically). `source` (e.g. an attached file's name)
         groups the sentences into their own trie branch at compress time —
-        see FILE_TOKEN_PREFIX; None means the main conversation trie. A file
-        keeps every line of its own once, whatever else holds it.
+        see FILE_TOKEN_PREFIX; None means the main conversation trie. A
+        sentence that an attachment has already is not stored for it again,
+        whoever else has said it.
+
+        `path` (opt-in) is the file an attachment was read from. The text
+        then takes the place of what the same file held before: sentences
+        that are gone are masked like those past `max_sentences`, new ones
+        are added and the others stay. `name_file` says what the file is
+        called. For an attachment the result has that name as `source`, and
+        how many of its sentences stayed (`kept`) and went (`gone`).
 
         `origin` records WHO produced the text when it was not one of this
         session's own two speakers — the roster name of the worker that
@@ -604,7 +648,7 @@ class SessionTrie:
         `max_sentences` (opt-in, None = off) caps the living conversation
         corpus: once this ingest pushes it past the cap, the oldest living
         conversation rows are masked out of memory until it meets the cap
-        again. Attachments are never masked. Nothing is deleted, so the
+        again. It leaves attachments alone. Nothing is deleted, so the
         text, the vector and above all the row index of a masked sentence
         stay valid forever — see `_evict_if_needed`, which also explains
         why a bounded session wants one of the coverage bounds on too.
@@ -661,9 +705,17 @@ class SessionTrie:
         # cross-turn dedupe: drop sentences already present in the corpus.
         # The new ones count as present once their rows are, below: noted
         # here, a message whose encoding fails could never be sent again
-        seen = (self._seen_hashes if source is None
-                else self._lines_of(source))
         hashes = [self._norm_hash(s) for s in sentences]
+        seen, gone, about = self._seen_hashes, [], {}
+        if source is not None:
+            if path is not None:
+                source = self.name_file(source, path, " ".join(sentences))
+            seen = self._rows_of(source)
+            if path is not None and hashes:
+                here = set(hashes)
+                gone = [i for h, i in seen.items() if h not in here]
+            about = {"source": source, "gone": len(gone),
+                     "kept": len(seen) - len(gone) if hashes else 0}
         renew = (renew and source is None and dedup_cos is None
                  and not seen.isdisjoint(hashes))
         said_at = self._said_at() if renew else {}
@@ -682,8 +734,17 @@ class SessionTrie:
         if not fresh:
             turn = self._next_turn_index
             self._next_turn_index += 1
+            if path is not None and sentences and (
+                    self._set_places(source, hashes) or gone
+                    or self.paths.get(source) != path):
+                self._attach(source, path, gone)
+                if save:
+                    self.save()
+                else:
+                    self.dirty = True
             return {"added": 0, "filtered": n_filtered, "near_dups": 0,
-                    "masked": 0, "n_total": self.n_sentences, "turn": turn}
+                    "masked": 0, "n_total": self.n_sentences, "turn": turn,
+                    **about}
 
         # --- the two expensive model passes, on NEW sentences only ---
         self.restore_vectors(tokenizer, model, device)
@@ -778,6 +839,9 @@ class SessionTrie:
         self.embeddings = (bge if self.embeddings is None
                            else np.vstack([self.embeddings, bge]))
         self._next_turn_index += 1
+        if path is not None:
+            self._set_places(source, hashes)
+            self._attach(source, path, gone)
         n_masked = self._evict_if_needed(max_sentences)
         if save:
             self.save()
@@ -785,7 +849,26 @@ class SessionTrie:
             self.dirty = True
         return {"added": len(fresh), "filtered": n_filtered,
                 "near_dups": n_near_dups, "masked": n_masked,
-                "n_total": self.n_sentences, "turn": turn}
+                "n_total": self.n_sentences, "turn": turn, **about}
+
+    def place(self, row):
+        """What the rows of one file are sorted by to read as it does."""
+        return self.places.get(row, row)
+
+    def _set_places(self, source, hashes):
+        """Note where the rows of a file stand in its new text. Returns
+        whether that is not where they stood."""
+        rows = self._rows_of(source)
+        order = [rows[h] for h in dict.fromkeys(hashes) if h in rows]
+        if order == sorted(order, key=self.place):
+            return False
+        self.places.update((row, at) for at, row in enumerate(order))
+        return True
+
+    def _attach(self, source, path, gone):
+        self.paths[source] = path
+        self._attached.add(source)
+        self.mask_rows(gone)
 
     def _near_dup_gate(self, fresh, bge, role, threshold):
         """Rows of `fresh` to keep, plus one log record per suppressed
@@ -1906,6 +1989,9 @@ class SessionTrie:
             have = set(whole.kw_order)
             whole.kw_order += [k for k in self.kw_order if k not in have]
             whole.theme_admitted |= self.theme_admitted
+            for name, path in self.paths.items():
+                if name not in self._attached:
+                    whole.paths.setdefault(name, path)
             whole._n_compress = max(whole._n_compress, self._n_compress)
             for name in ("coverage", "coverage_turn", "row_shown", "row_turn"):
                 shown = getattr(whole, name)
@@ -1914,12 +2000,25 @@ class SessionTrie:
                     if not (name.startswith("row_") and key >= n):
                         shown[key] = max(value, shown.get(key, value))
         there = set(whole.texts)
-        held = {s: whole._seen_hashes if s is None else whole._lines_of(s)
-                for s in set(self.sources[n:])}
+        # an attachment goes by the name it has there, and holds there what
+        # it holds here
+        seen, names = {None: whole._seen_hashes}, {}
+        for mine in sorted(self._attached):
+            held = self._rows_of(mine)
+            names[mine] = theirs = whole.name_file(
+                mine, self.paths[mine],
+                " ".join(self.texts[i] for i in held.values()))
+            whole._attach(theirs, self.paths[mine],
+                          [i for h, i in whole._rows_of(theirs).items()
+                           if h not in held])
+        sources = [names.get(s, s) for s in self.sources]
+        for s in {*sources[n:], *names.values()} - {None}:
+            seen[s] = whole._rows_of(s)
         before = whole.n_sentences
-        new = [i for i in range(n, self.n_sentences)
-               if (i in self._renewed or self._norm_hash(self.texts[i])
-                   not in held[self.sources[i]])
+        new = [i for i in range(self.n_sentences)
+               if (i >= n or self.alive[i] and self.sources[i] in names)
+               and (i in self._renewed or self._norm_hash(self.texts[i])
+                    not in seen[sources[i]])
                and (self.alive[i] or self.texts[i] not in there)]
         again = self._renewed.intersection(new)
         said_at = whole._said_at() if again else {}
@@ -1929,8 +2028,10 @@ class SessionTrie:
         for name in ROW_LISTS:
             getattr(whole, name).extend(getattr(self, name)[i] for i in new)
         if new:
+            whole.sources[-len(new):] = [sources[i] for i in new]
             later = whole._next_turn_index - turn
-            whole.turns[-len(new):] = [self.turns[i] + later for i in new]
+            whole.turns[-len(new):] = [max(self.turns[i], turn) + later
+                                       for i in new]
             rows = self.embeddings[new]
             if whole.embeddings is None:
                 whole.embeddings = np.zeros((before, self.dim), rows.dtype)
@@ -1938,6 +2039,11 @@ class SessionTrie:
             whole.dim = self.dim
         whole._seen_hashes.update(self._norm_hash(self.texts[i])
                                   for i in new if self.alive[i])
+        for mine, theirs in names.items():
+            rows = whole._rows_of(theirs)
+            whole.places.update((rows[h], self.places[i])
+                                for h, i in self._rows_of(mine).items()
+                                if i in self.places and h in rows)
         whole._next_sentence_index += len(new)
         whole._next_turn_index += self._next_turn_index - turn
         return whole
@@ -1984,7 +2090,7 @@ class SessionTrie:
         if whole is not self:
             self._disk = False      # no write is the one held here
         self._synced = self.n_sentences, self._next_turn_index
-        self._renewed.clear()
+        self._renewed, self._attached = set(), set()
         self.dirty = False
 
     def _write(self):
@@ -2010,6 +2116,7 @@ class SessionTrie:
         state = {
             "texts": self.texts, "roles": self.roles, "turns": self.turns,
             "sources": self.sources, "origins": self.origins,
+            "paths": self.paths, "places": self.places,
             "timestamps": self.timestamps,
             "n_words": self.n_words, "keyword_weights": self.keyword_weights,
             "alive": self.alive,
@@ -2090,6 +2197,8 @@ class SessionTrie:
         # sessions saved before per-file branches existed have no sources,
         # and those saved before ingest time was recorded have no timestamps
         self.sources = state.get("sources", [None] * len(self.texts))
+        self.paths = state.get("paths", {})
+        self.places = state.get("places", {})
         self.timestamps = state.get("timestamps", [None] * len(self.texts))
         # sessions saved before delegated answers could be remembered have
         # no origins, and every row of them was this session's own doing
@@ -2158,6 +2267,7 @@ class SessionTrie:
                               if r < n}
             self.row_turn = {r: t for r, t in self.row_turn.items()
                              if r < n}
+            self.places = {r: p for r, p in self.places.items() if r < n}
             for t in dropped:
                 self._seen_hashes.discard(self._norm_hash(t))
         if max(sizes) > n or n_rows > n:

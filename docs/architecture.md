@@ -212,9 +212,11 @@ reports how many are still live.
 Masked is not deleted. A masked sentence keeps its text, its embedding
 and its row number, so the saved session stays complete, the kv
 ledger's earlier references still resolve, and a resumed session sees
-the store it saved. Attached files are never masked and never count
-against the cap. An attachment is a bounded cost the user chose, while
-conversation is the part that grows without asking. Masking a sentence
+the store it saved. The cap leaves attached files alone and does not
+count them. An attachment is a bounded cost the user chose, while
+conversation is the part that grows without asking. What an updated file
+no longer has is masked in the same way when the file is attached again,
+so two versions of it never mix in an answer. Masking a sentence
 also forgets its verbatim-dedupe hash, so re-sending it word for word
 stores it again rather than dropping it against a row no longer in
 memory. The near-duplicate gate likewise compares against living

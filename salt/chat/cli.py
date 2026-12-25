@@ -585,7 +585,8 @@ class ChatState:
         d = self.attachments_dir()
         if not d.is_dir():
             return
-        files = {f.name[:-4]: f for f in d.glob("*.txt")}
+        files = {f.relative_to(d).as_posix()[:-4]: f
+                 for f in d.rglob("*.txt")}
         # persisted attach order first: the system message must render the
         # same bytes across a restart or a warm server cache misses on it
         for name in self._attach_order():
@@ -611,9 +612,10 @@ class ChatState:
         # only expose the attachment once the write has succeeded
         text = text.encode("utf-8", errors="replace").decode("utf-8")
         d = self.attachments_dir()
+        f = d / (name + ".txt")
         d.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        d.mkdir(exist_ok=True)
-        (d / (name + ".txt")).write_text(text, encoding="utf-8")
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text, encoding="utf-8")
         self.full_attachments[name] = text
         # the live dict is the order the prompt renders, so it is the
         # order that must persist - order.json alone can lag it (sessions
@@ -787,7 +789,8 @@ def format_memory_block(trie, sel_idx, turn_labels=True, conv_map=False):
     by_src = {}
     for i in sel_idx:
         by_src.setdefault(trie.sources[i], []).append(i)
-    totals = Counter(s for s in trie.sources if s)
+    totals = Counter(s for s, alive in zip(trie.sources, trie.alive)
+                     if s and alive)
     sections = []
     if conv_map:
         lines, total = conversation_map(trie)
@@ -799,7 +802,7 @@ def format_memory_block(trie, sel_idx, turn_labels=True, conv_map=False):
                         n=len(lines), total=total))
             sections.append(head + "\n" + "\n".join(lines))
     for src in sorted(k for k in by_src if k):
-        idxs = by_src[src]
+        idxs = sorted(by_src[src], key=trie.place)
         # explicit quotes, not !r: repr flips to double quotes on names with
         # apostrophes
         sections.append(f"[from attached file '{src}' — {len(idxs)} of "
@@ -2148,7 +2151,7 @@ def build_stats(state):
                          state.coverage_gc or state.coverage_max_keys
                          or state.coverage_half_life
                          or state.stable_coverage_keys)},
-        "memory": {"n_near_dups": t.n_near_dups, "n_masked": t.n_masked,
+        "memory": {"n_near_dups": t.n_near_dups, "n_masked": t.n_capped,
                    "n_renewed": t.n_renewed},
         "delegations": state.delegation_stats,
         "rounds": state.agent_stats,
@@ -2455,7 +2458,7 @@ def take_in(trie, tokenizer, model, device):
 
 
 def add_to_trie(state, text, role, source=None, origin=None, sentences=None,
-                keep=None, save=True, context=None, filed_at=None):
+                keep=None, save=True, context=None, filed_at=None, path=None):
     dedup_cos = state.dedup_cos
     if keep is None and role == "user" and state.short_turns != "off":
         keep = keep_chat_unit
@@ -2473,7 +2476,7 @@ def add_to_trie(state, text, role, source=None, origin=None, sentences=None,
                                sentences=sentences, keep=keep,
                                dedup_cos=dedup_cos,
                                max_sentences=state.max_sentences, save=save,
-                               filed_at=filed_at, renew=True)
+                               filed_at=filed_at, path=path, renew=True)
 
 
 def submit_ingest(state, text, role, save=True, context=None, origin=None,
@@ -2612,30 +2615,36 @@ def ingest_doc(state, path):
     except ExtractionError as exc:
         print(exc)
         return
-    merging = p.name in state.trie.attached_sources
     units = split_document_sentences(text)
     if len(units) >= 25:   # half a minute on a busy CPU
         print(f"Indexing {len(units)} sentences of {p.name} ...")
     info = add_to_trie(state, text, "doc", source=p.name, sentences=units,
-                       keep=keep_rule(text))
-    if info["added"] == 0:
-        if merging:
-            print(f"{p.name}: nothing new to add (already attached).")
+                       keep=keep_rule(text), path=str(p.resolve()))
+    name, added, gone = info["source"], info["added"], info["gone"]
+    if not added + gone:
+        if info["kept"]:
+            print(f"{name}: nothing has changed since it was attached.")
         else:
-            print(f"{p.name}: no ingestible sentences - all "
+            print(f"{name}: no ingestible sentences - all "
                   f"{info['filtered']} extracted units were filtered "
                   f"(references/fragments).")
         return
     pages = f"{n_pages} pages, " if n_pages else ""
-    branch = (f"merged into the existing {p.name!r} branch" if merging
-              else "under its own branch")
-    print(f"Attached {p.name}: {pages}{info['added']} sentences "
-          f"({info['filtered']} filtered) {branch}; "
-          f"{info['n_total']} total in session.")
-    if merging:
-        print(f"note: a source named {p.name!r} was already attached - "
-              f"same-named files share one trie branch.")
+    if gone + info["kept"]:
+        print(f"Updated {name}: {pages}{added} sentence{'s' * (added != 1)} "
+              f"came, {gone} went and {info['kept']} stayed.")
+    else:
+        print(f"Attached {name}: {pages}{added} sentences "
+              f"({info['filtered']} filtered) under its own branch; "
+              f"{info['n_total']} total in session.")
+        note_name(name, p)
     warn_prompt_budget(state)
+
+
+def note_name(name, path):
+    if name.endswith(f"/{path.name}"):
+        print(f"note: another file named {path.name!r} is attached, so this "
+              f"one is called {name!r}.")
 
 
 def staged_files():
@@ -2681,9 +2690,13 @@ def list_staged(state):
         return
     in_trie = set(state.trie.attached_sources)
     in_full = set(state.full_attachments)
+    paths = state.trie.paths
+    names = {path: name for name, path in paths.items()}
     for f in files:
-        marks = (("*" if f.name in in_trie else " ")
-                 + ("+" if f.name in in_full else " "))
+        # a name without a path is from an earlier version
+        name = names.get(str(f.resolve()), "" if f.name in paths else f.name)
+        marks = (("*" if name in in_trie else " ")
+                 + ("+" if name in in_full else " "))
         print(f" {marks} {f.name}  ({f.stat().st_size / 1024:.0f} KB)")
     print("   (* = in trie via salt@, + = full context via attach@)")
 
@@ -2717,16 +2730,21 @@ def handle_attach_at(state, line):
     except ExtractionError as exc:
         print(exc)
         return
-    replacing = candidate.name in state.full_attachments
-    state.save_full_attachment(candidate.name, text)
+    path = str(candidate.resolve())
+    name = state.trie.name_file(candidate.name, path, " ".join(text.split()))
+    replacing = name in state.full_attachments
+    state.save_full_attachment(name, text)
+    state.trie.paths[name], state.trie.dirty = path, True
     n_tok = state.count_tokens(text)
     pages = f"{n_pages} pages, " if n_pages else ""
     toks = f"~{n_tok} tokens" if n_tok is not None else f"{len(text)} chars"
-    print(f"Attached {candidate.name} in full: {pages}{toks} - "
+    print(f"Attached {name} in full: {pages}{toks} - "
           f"included in every prompt from now on.")
     if replacing:
         print(f"note: replaced the previous full-context attachment named "
-              f"{candidate.name!r}.")
+              f"{name!r}.")
+    else:
+        note_name(name, candidate)
     warn_prompt_budget(state)
 
 
@@ -2749,7 +2767,7 @@ def prompt_fixed_tokens(state):
     for name, text in state.full_attachments.items():
         system += (f"\n\nAttached document '{name}' (full text):"
                    f"\n---\n{text}\n---")
-    key = (tuple(state.full_attachments), instructions, inventory,
+    key = (tuple(state.full_attachments.items()), instructions, inventory,
            state.runner.alias)
     if state._fixed_tokens_cache is None or \
             state._fixed_tokens_cache[0] != key:
@@ -2909,7 +2927,8 @@ def scope_command(state, rest):
     if arg.lower() in scope_module.MODES:
         state.scope_mode, state.scope_names = arg.lower(), None
         return f"scope: {state.scope_mode}"
-    parts = arg.split(",") if "," in arg else arg.split()
+    parts = ([arg] if arg in attached else
+             arg.split(",") if "," in arg else arg.split())
     names = {p.strip() for p in parts if p.strip()}
     unknown = sorted(names - set(attached))
     if unknown:

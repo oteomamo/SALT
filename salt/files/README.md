@@ -17,7 +17,8 @@ headers/footers, page numbers, and line-break hyphenation cleaned up) and
 ingested into the session trie **under its own branch**: the file forms one
 sub-trie hanging off the conversation's root, so several attachments never
 crowd each other out — the coverage selector spreads the per-turn budget
-across files and conversation themes.
+across files and conversation themes. Attach a file again after you changed
+it, and its new text takes the place of the old.
 
 `attach@<name>` is the full-context alternative: the file's whole extracted
 text rides uncompressed in every prompt instead of entering the trie.

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Regression harness for the chat-mode near-duplicate ingest gate
-(--dedup-cos).
+(--dedup-cos), and for what repeats mean in attached files.
 
 Replays two scripted transcripts through SessionTrie with the gate off
 (dedup_cos=None) and on (0.92, the saltChat suggestion): a CLEAN transcript
@@ -54,8 +54,27 @@ plumbing lives in salt/chat/cli.py, outside this harness). Asserts:
      bit-identical to the ungated run's rows for the same text — the
      "gate runs AFTER the model passes" invariant and all three
      keep_rows reindex slices are asserted, not assumed.
-
- 11. A correction is no restatement: a sentence with another number, day,
+ 11. A file keeps every sentence of its own, also one that was said in
+     the conversation or stands in another file, and each only once.
+ 12. A file attached again from the same path holds its new text and
+     nothing else: what is gone is masked and not deleted, what stayed
+     keeps its row, what comes back is stored again. The counts say so,
+     the memory block reads in the order of the new text, it and the
+     file list count living rows only, and a sentence the person has
+     said too is still known to have been said.
+ 13. Two files of one name from two folders stay two files, and the
+     longer name is found again by its path. A file that was moved keeps
+     its name while most of its text is the same.
+ 14. In a session saved without paths, a file with half the sentences of
+     the one of its name or more takes its place, any other one stays
+     beside it and nothing is masked.
+ 15. Two programs on one conversation: a file updated in one stays
+     updated when the other has saved meanwhile, a version both read is
+     stored once, it reads in its order, and two files of one name
+     attached at the same time are told apart.
+ 16. The chat says what came, went and stayed, and a whole file (attach@)
+     does not push another one of its name out.
+ 17. A correction is no restatement: a sentence with another number, day,
      name or a no for a yes is stored however close it is, and so is the
      one that goes back to the first, unless it was said in those words.
 
@@ -68,6 +87,8 @@ Usage:
 """
 
 import argparse
+import contextlib
+import io
 import json
 import pickle
 import shutil
@@ -82,6 +103,8 @@ if not __debug__:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from salt.chat import cli
+from salt.engine.chat_text import keep_chat_unit
 from salt.engine.compressor import load_bge
 from salt.engine.session_trie import SessionTrie
 from salt.engine.trie_core import get_bge_sentence_embeddings
@@ -201,6 +224,170 @@ def run_clean(cache_dir, cid, dedup_cos, tok, mdl, device, budget):
                          "cov": dict(trie.coverage),
                          "near_dups": iu["near_dups"] + ia["near_dups"]})
     return trie, per_turn
+
+
+MARTA = "The project lead is Marta."
+PLAN = ["The launch date is the fourth of March.",
+        "The budget is ninety thousand dollars.", MARTA,
+        "The venue is the old brewery on Canal Street."]
+PLAN_2 = ["The launch date is the ninth of June.", *PLAN[2:],
+          "The budget is forty thousand dollars."]
+MUSEUM = ["The museum closes at six in the evening.",
+          "Tickets for the harbour tour are sold at the gate.", MARTA]
+
+
+def check_files(tmp, tok, mdl, device):
+    kw = dict(tokenizer=tok, model=mdl, device=device)
+    say = dict(kw, keep=keep_chat_unit)
+
+    def file(*parts):
+        path = Path(tmp, "disk", *parts)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("here")
+        return path
+
+    def session(name):
+        return SessionTrie(name, cache_dir=tmp, model_name=BGE_MODEL)
+
+    def attach(trie, rows, path):
+        info = trie.add_turn("", "doc", source=path.name, sentences=rows,
+                             path=str(path), **say)
+        return tuple(info[k] for k in ("source", "added", "gone", "kept"))
+
+    def held(trie, source):
+        return sorted(t for t, s, alive in zip(trie.texts, trie.sources,
+                                               trie.alive)
+                      if alive and s == source)
+
+    def block(trie, *rows):
+        text = cli.format_memory_block(
+            trie, [i for i, alive in enumerate(trie.alive) if alive])
+        at = [text.index(row) for row in rows]
+        assert at == sorted(at), f"not in the order of the file: {text}"
+        return text
+
+    # assert 11: repeats count per file
+    a, b = file("a", "plan.txt"), file("b", "plan.txt")
+    trie = session("files")
+    assert trie.add_turn(MARTA, "user", **say)["added"] == 1
+    assert attach(trie, PLAN + PLAN[:1], a) == ("plan.txt", 4, 0, 0)
+    assert held(trie, "plan.txt") == sorted(PLAN)
+    assert trie.add_turn(PLAN[3], "assistant", **say)["added"] == 0
+
+    # assert 12: a new version takes the place of the old one
+    texts, saved = list(trie.texts), trie.n_sentences
+    assert attach(trie, PLAN, a) == ("plan.txt", 0, 0, 4)
+    assert attach(trie, PLAN_2, a) == ("plan.txt", 2, 2, 2)
+    assert trie.texts[:saved] == texts and trie.n_sentences == saved + 2
+    for t in (trie, session("files")):
+        assert held(t, "plan.txt") == sorted(PLAN_2) and t.n_masked == 2
+        text = block(t, *PLAN_2)
+        assert "4 of 4 indexed" in text and PLAN[0] not in text, text
+        assert "SALT (4 sentences)" in cli.attachment_inventory(t, {})
+    out = trie.compress(query="When is the launch date?", budget_pct=1.0,
+                        **kw)
+    assert PLAN_2[0] in out["context"] and PLAN[0] not in out["context"]
+    assert attach(trie, PLAN_2[:1], a)[2:] == (3, 1)
+    assert trie.add_turn(MARTA, "user", **say)["added"] == 0    # said before
+    assert trie.add_turn(PLAN[3], "user", **say)["added"] == 1
+    assert attach(trie, PLAN, a) == ("plan.txt", 4, 1, 0)
+    for rows in (PLAN[::-1], PLAN):     # lines that only changed places
+        assert attach(trie, rows, a) == ("plan.txt", 0, 0, 4)
+        block(session("files"), *rows)
+    assert attach(trie, ["https://plan.example/new"], a)[1:3] == (0, 0)
+    assert held(trie, "plan.txt") == sorted(PLAN)
+    print("attached files: a new version takes the place of the old one, "
+          "which is masked and not deleted")
+
+    # assert 13: one name, several files
+    assert attach(trie, MUSEUM, b) == ("b/plan.txt", 3, 0, 0)
+    assert attach(trie, MUSEUM[1:], b) == ("b/plan.txt", 0, 1, 2)
+    assert held(trie, "plan.txt") == sorted(PLAN)
+    c = file("c", "b", "plan.txt")
+    assert attach(trie, MUSEUM, c)[0] == "c/b/plan.txt"
+    a.unlink()
+    moved, other = file("moved", "plan.txt"), file("other", "plan.txt")
+    assert attach(trie, MUSEUM, other)[0] == "other/plan.txt"
+    assert attach(trie, PLAN[1:], moved) == ("plan.txt", 0, 1, 3)
+    b.unlink()
+    assert attach(trie, MUSEUM, file("d", "plan.txt"))[0] == "b/plan.txt"
+    a, b = file("a", "plan.txt"), file("b", "plan.txt")
+    assert attach(trie, PLAN, a) == ("a/plan.txt", 4, 0, 0)
+
+    # assert 14: a session that knows no paths
+    trie = session("old")
+    attach(trie, PLAN, a)
+    sp = trie.cache_dir / "state.pkl"
+    state = pickle.loads(sp.read_bytes())
+    del state["paths"]
+    sp.write_bytes(pickle.dumps(state))
+    trie = session("old")
+    assert attach(trie, MUSEUM, b) == ("b/plan.txt", 3, 0, 0)
+    assert held(trie, "plan.txt") == sorted(PLAN)
+    assert attach(trie, PLAN_2, a) == ("plan.txt", 2, 2, 2)
+    print("attached files: two of one name stay apart, by the place they "
+          "were read from")
+
+    # assert 15: two programs at once
+    attach(session("both"), PLAN, a)
+    one, two = session("both"), session("both")
+    two.add_turn("The caterer needs a number by Friday.", "user", **say)
+    attach(one, PLAN_2, a)
+    both = session("both")
+    assert held(both, "plan.txt") == sorted(PLAN_2) and both.n_masked == 2
+    assert held(both, None) == ["The caterer needs a number by Friday."]
+    block(both, *PLAN_2)
+    one.refresh(), two.refresh()
+    for trie in (one, two):
+        attach(trie, PLAN, a)
+    assert held(session("both"), "plan.txt") == sorted(PLAN)
+    one.refresh(), two.refresh()
+    attach(two, PLAN_2, a)
+    assert attach(one, PLAN[1:], a) == ("plan.txt", 0, 1, 3)
+    assert held(session("both"), "plan.txt") == sorted(PLAN[1:])
+    one.refresh(), two.refresh()
+    attach(one, MUSEUM[:1], file("a", "notes.txt"))
+    attach(two, MUSEUM[1:2], file("b", "notes.txt"))
+    both = session("both")
+    assert held(both, "notes.txt") == MUSEUM[:1]
+    assert held(both, "b/notes.txt") == MUSEUM[1:2]
+    print("attached files: two programs neither bring an old version back "
+          "nor mix two files")
+
+    # assert 16: the chat
+    def chat():
+        args = cli.build_parser().parse_args(["--sync-ingest",
+                                              "--device", device])
+        return cli.ChatState(args, tok, mdl, None, session("chat"))
+
+    def typed(line):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            cli.handle_input(state, line)
+        return out.getvalue()
+
+    state, b = chat(), file("old plans", "plan.txt")
+    a.write_text(" ".join(PLAN))
+    b.write_text(" ".join(MUSEUM))
+    assert "Attached plan.txt: 4 sentences" in typed(f"/doc {a}")
+    assert "nothing has changed" in typed(f"/doc {a}")
+    a.write_text(" ".join(PLAN_2))
+    assert "Updated plan.txt: 2 sentences came, 2 went and 2 stayed." \
+        in typed(f"/doc {a}")
+    said = typed(f"/doc {b}")
+    assert "Attached old plans/plan.txt: 3 sentences" in said and \
+        "called 'old plans/plan.txt'" in said, said
+    typed(f"attach@{a}"), typed(f"attach@{b}")
+    assert "replaced" in typed(f"attach@{a}")
+    assert "session cap" not in typed("/stats")
+    typed("/scope old plans/plan.txt")
+    assert state.scope_names == {"old plans/plan.txt"}
+    state.trie.save()
+    whole = chat().full_attachments
+    assert whole == {"plan.txt": " ".join(PLAN_2),
+                     "old plans/plan.txt": " ".join(MUSEUM)}, whole
+    print("attached files: the chat says what came, went and stayed, and "
+          "keeps both whole files of one name")
 
 
 def main():
@@ -451,6 +638,7 @@ def main():
             "a pre-feature state.pkl did not backfill n_near_dups = 0")
         print("counter round trip + pre-feature backfill OK")
         check_corrections(tmp, args.threshold, tok, mdl, args.device)
+        check_files(tmp, tok, mdl, args.device)
         print("PASS")
     finally:
         if args.keep:

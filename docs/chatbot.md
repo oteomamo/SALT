@@ -283,6 +283,20 @@ to both, so two contracts made from one template are each searched in full.
 An `attach@` file skips the trie entirely: its full text rides uncompressed
 in every prompt.
 
+A file is remembered with the place it was read from. Attach it again
+after a change, or start again with the same `--doc`, and the new text
+takes the place of the old: sentences that are gone no longer turn up, new
+ones are added, and a line says how many came, went and stayed. A file of
+the same name from another folder stays a file of its own and is called by
+its folder too, such as `2024/report.txt`. A sentence that stands in two
+files is remembered for both.
+
+Conversations saved by earlier versions do not know where a file came
+from, and no conversation knows where you have moved a file to. There a
+file counts as the one of that name when it still has at least half of its
+sentences, and is kept apart from it otherwise. A file attached in full
+takes the place of the one of its name there.
+
 `--branch-stats` shows how each branch relates to the question. After
 every query turn, `/stats` lists the conversation and each attached file
 of at least three indexed sentences (a shorter one counts with the

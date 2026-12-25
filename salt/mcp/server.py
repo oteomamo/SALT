@@ -633,22 +633,23 @@ def ingest_document(engine, pool, conversation_id, path=None, text=None,
     session = pool.get(known(pool, conversation_id))
     session.drain()
     trie = session.trie
-    merging = name in trie.attached_sources
-    before = trie.n_sentences
+    before, names = trie.n_sentences, trie.attached_sources
     with engine.lock:
         info = trie.add_turn(body, role="doc", tokenizer=engine.tokenizer,
                              model=engine.model, device=engine.device,
                              source=name,
                              sentences=split_document_sentences(body),
-                             keep=keep_rule(body), save=False)
+                             keep=keep_rule(body), save=False,
+                             path=str(target) if path else None)
     session.save()
     session.failed += warnings
     return answered(session, {
         "conversation_id": trie.conversation_id,
-        "source": name,
-        "merged_into_existing": merging,
+        "source": info["source"],
+        "merged_into_existing": info["source"] in names,
         "pages": n_pages,
         "added": info["added"],
+        "removed": info["gone"],
         "filtered": info["filtered"],
         "n_sentences": trie.n_sentences,
         "new_sentences": trie.n_sentences - before,

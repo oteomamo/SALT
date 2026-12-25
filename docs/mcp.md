@@ -473,10 +473,14 @@ conversation around it never crowd each other out of the memory block.
 
 `source_name` is what excerpts are labeled with. Only the last part of
 whatever is passed is kept, and on one line, so a name can never point
-somewhere on disk or pass for a heading of the memory block. Ingesting
-twice under one name merges into that same branch, the way attaching a
-file twice does at the prompt. When a page of a PDF could not be read,
-the reply has a `warnings` list that says so.
+somewhere on disk or pass for a heading of the memory block. A file read
+again from the same `path` takes the place of its older version, the way
+attaching it again does at the prompt, and `removed` in the reply says how
+many sentences went. Another file of the same name gets its folder in
+front, so the name to use from then on is the `source` of the reply. A
+`text` under a name that is there already is added to it. When a page of a
+PDF or some characters of a text file could not be read, the reply has a
+`warnings` list that says so.
 
 A document past `--max-ingest-chars` is refused. A plain text file that
 is far past it is refused by its size, before any of it is read.

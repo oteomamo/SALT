@@ -34,7 +34,9 @@ client does, and covers the surface a client depends on:
      part and one of several lines writes no heading of its own, and an
      unreadable file is refused rather than half read. A PDF with a
      damaged page is read without it and the reply says so, and a web
-     page goes in without its tags.
+     page goes in without its tags. A file read again from the same path
+     takes the place of its older version, and another file of that name
+     gets a name of its own.
   8. Bad calls: a malformed argument, an oversized text, an unknown
      conversation and an unknown tool each come back as a typed refusal
      naming its kind, never as a traceback, and the server answers the
@@ -696,6 +698,22 @@ async def drive(sessions):
                 read = payload(await session.call_tool("salt_compress", {
                     "path": str(report), "query": query}))
                 assert read["warnings"] == filed["warnings"], read
+            plan, other = sessions / "plan.txt", sessions / "old" / "plan.txt"
+            other.parent.mkdir()
+            replies = []
+            for path, says in ((plan, "The gate code is 4471."),
+                               (plan, "The gate code is 9001."),
+                               (other, "The gate is painted green.")):
+                path.write_text(says)
+                filed = payload(await session.call_tool(
+                    "salt_ingest_document",
+                    {"conversation_id": "mcp-short", "path": str(path)}))
+                replies.append((filed["source"], filed["added"],
+                                filed["removed"],
+                                filed["merged_into_existing"]))
+            assert replies == [("plan.txt", 1, 0, False),
+                               ("plan.txt", 1, 1, True),
+                               ("old/plan.txt", 1, 0, False)], replies
             after = payload(await session.call_tool("session_memory", {
                 "conversation_id": "mcp-turns",
                 "query": "when was the roof replaced", "budget_pct": 0.4}))
@@ -720,8 +738,9 @@ async def drive(sessions):
                   f"under a name stripped to {typed['source']!r}, one under "
                   f"a name of three lines in one, a web page without its "
                   f"tags, 4 bad calls refused, a PDF read without its "
-                  f"damaged page, and the excerpts labeled with the file "
-                  f"they came from")
+                  f"damaged page, a changed file in the place of its older "
+                  f"version, and the excerpts labeled with the file they "
+                  f"came from")
 
             await check_bad_calls(session, sessions)
 

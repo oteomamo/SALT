@@ -172,7 +172,7 @@ def snapshot(state, stats=None):
     attachment_words = _attachment_words(trie)
     out = {"n_sentences": trie.n_sentences,
            "n_alive": trie.n_alive,
-           "masked": trie.n_masked,
+           "masked": trie.n_capped,
            "alive_ratio": _share(trie.n_alive, trie.n_sentences),
            "n_turns": trie.n_turns,
            "live_words": trie.live_words,
