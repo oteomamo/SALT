@@ -206,12 +206,12 @@ to also write one row per turn, so the run can be reviewed or scored
 afterward. A file that already holds something is never overwritten: the
 run stops before the model loads, and you name another file or go on with
 the earlier run through `--turns-resume`. A row carries the id, the turn
-number, the question and the answer, the seconds the turn took, the prompt
-tokens the model saw, the session it ran in and, on a served backend, the
-engine's prefix-cache counts. When a thinking model reasoned first, its
-reasoning lands under `think` and the answer holds only what it said, which
-is also all that memory keeps. A reply that was cut short is marked:
-`reply_end` is `length` when it stopped at its token limit and
+counted from 0, the question and the answer, the seconds the turn took, the
+prompt tokens the model saw, the session it ran in and, on a served
+backend, the engine's prefix-cache counts. When a thinking model reasoned
+first, its reasoning lands under `think` and the answer holds only what it
+said, which is also all that memory keeps. A reply that was cut short is
+marked: `reply_end` is `length` when it stopped at its token limit and
 `interrupted` after a Ctrl-C. An item's other fields, a dataset's category
 or split for instance, ride along under `item`.
 
@@ -254,16 +254,17 @@ reasoning, or the worker it went to did not answer. Raise
 reasoning. Items are matched by id, and those that share an id by their
 place in the file as well.
 
-A run scores itself when its items carry a reference answer. An item's
-`gold`, `answer`, `solution` or `expected` field is the reference, or name
-the field with `--turns-gold-field KEY`. The row then carries `gold`, a
-`correct` verdict, the `match` rule that decided it and the token `f1`
-against the reference. The rules are conservative and run in order: `exact`
-when the whole answer equals the reference, `final` when the answer's last
-line equals it once a label like `Answer:` is removed, and `contains` when
-the reference appears whole inside the answer. The comparison ignores case,
-punctuation, markup and articles but not a minus sign, and a list of
-references accepts any of them.
+A run scores itself when its items carry a reference answer, with or
+without `--turns-out`. An item's `gold`, `answer`, `solution` or `expected`
+field is the reference, or name the field with `--turns-gold-field KEY`.
+The row then carries `gold`, a `correct` verdict, the `match` rule that
+decided it and the token `f1` against the reference. The rules are
+conservative and run in order: `exact` when the whole answer equals the
+reference, `final` when the answer's last line equals it once a label like
+`Answer:` is removed, and `contains` when the reference appears whole
+inside the answer. The comparison ignores case, punctuation, markup and
+articles but not a minus sign, and a list of references accepts any of
+them.
 
 An answer that says `Answer:` or "the answer is", or puts its result in a
 LaTeX `\boxed{}`, is judged by what follows the last of these, so a

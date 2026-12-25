@@ -1373,7 +1373,7 @@ def check_worker_commands(tmp):
     src = (REPO / "salt" / "chat" / "cli.py").read_text(encoding="utf-8")
     assert "args.workers_autostart and state.roster is not None" in src
     assert src.index("start_all_workers(state)") < src.index(
-        "for doc in args.doc:"), (
+        "attach_docs(state, args.doc)"), (
         "autostart runs after the --doc ingests, so a document is compressed "
         "before the workers it might be delegated to exist")
     assert 'self.trie.cache_dir / "workers"' in src, (
@@ -2534,12 +2534,15 @@ def check_launch_flags(tmp, tok, mdl):
                         ("--agent-max-wall", "-5"),
                         ("--agent-max-wall", "nan"),
                         ("--offload-budget-pct", "-0.2"),
-                        ("--offload-budget-pct", "130")):
+                        ("--offload-budget-pct", "130"),
+                        ("--offload-timeout", "0"), ("--tail", "-1"),
+                        ("--scope-margin", "nan")):
         err = io.StringIO()
         with redirect_stderr(err), redirect_stdout(io.StringIO()):
             rc = cli.main(["--device", "cpu", flag, value])
-        assert rc == 1 and f"{flag} must be" in err.getvalue(), (
-            f"{flag} {value} was accepted: {err.getvalue()}")
+        said = err.getvalue()
+        assert rc == 1 and flag in said and "must be" in said, (
+            f"{flag} {value} was accepted: {said}")
 
     def launch(*flags):
         out, states = io.StringIO(), []
@@ -2558,8 +2561,9 @@ def check_launch_flags(tmp, tok, mdl):
         assert state.offload_budget_pct == share, state.offload_budget_pct
     assert "--workers-autostart" not in out and "-rules" not in out, out
     _, out = launch("--workers-autostart", "--switch-rules", "no.json",
-                    "--route-rules", "no.json")
-    for line in ("--workers-autostart starts the workers of a --roster",
+                    "--route-rules", "no.json", "--dtype", "float16")
+    for line in ("--dtype and --force only matter with --add",
+                 "--workers-autostart starts the workers of a --roster",
                  "--switch-rules is only read with --switch-agent",
                  "--route-rules is only read with --agent --route-agent"):
         assert out.count(line) == 1, (line, out)

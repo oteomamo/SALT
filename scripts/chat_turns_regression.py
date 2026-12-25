@@ -22,7 +22,8 @@ sessions kept under a temporary directory. Groups:
      and the document of an answered one is not attached again.
   D. LONG RUNS - every turn prints its time and an ETA on the error
      stream and never in the transcript, a failing turn
-     writes its row with the error and the run goes on, --turns-resume
+     writes its row with the error and the run goes on, the line that
+     says so counts from 1 like the header, --turns-resume
      keeps the file, skips the items it already answers, retries a
      failed one and never skips a document, a launch that names no
      session goes on in the one the rows name, says so when the memory
@@ -35,8 +36,9 @@ sessions kept under a temporary directory. Groups:
      `think` while the answer holds only what it said and memory holds
      the answer alone, the ledger counts that reasoning beside its usage
      keys, which stay as they were, on a folder an earlier version wrote
-     as well, and an item's other fields ride along under `item` while a
-     bare string item carries none.
+     as well, and loses no turn behind a line that a crash cut, and an
+     item's other fields ride along under `item` while a bare string item
+     carries none.
   F. SCORING - the comparison ignores case, markup, punctuation and
      articles and keeps a decimal point and a minus sign, the three
      rules fire in order and the row names the one that did, an answer
@@ -49,16 +51,18 @@ sessions kept under a temporary directory. Groups:
      nothing, the reference never repeats under `item`, an explicit
      field wins over a common key, a failed turn is not judged but
      counted apart until its retry replaces it, and the run ends with
-     the count overall and per category on the error stream.
+     the count overall and per category on the error stream, without an
+     output file as well.
   G. TEMPLATING - a template's fields are read in order of first use
      and one that does not parse or names no field is refused, a chat
      item's message is composed from its fields with \\n as a line
      break while a bare string, a document, an offload and an agent
      line stay as they are, a field the template used never repeats
      under `item` and is never the reference, an item lacking a field
-     the template names stops the load, the composed message is what
-     the model sees and what the row says, and the launch refuses the
-     template beside --turns-field.
+     the template names, or whose field its format does not fit, stops
+     the load, the composed message is what the model sees and what the
+     row says, and the launch refuses the template beside
+     --turns-field.
   H. TEMPLATE-OPENED THINKING - a `<think>` in a user line or a memory
      excerpt never cuts a plain template's answer, a template that opens
      the block itself has a capped reply with no closer kept out of
@@ -98,7 +102,9 @@ sessions kept under a temporary directory. Groups:
      run stops at a file that already holds something, naming both ways
      on, at a path it cannot write and at --turns-resume on a file that
      is no run of its own, which all stay as they were. Two runs that
-     write to one file lose no row of each other.
+     write to one file lose no row of each other. A question and an answer
+     may hold a U+2028 and a field half an emoji, and a row that a crash
+     cut is asked again without taking the next one with it.
 
 Needs the BGE encoder (downloaded to the HF cache on first use). CPU is
 the default device; the run takes about a minute.
@@ -267,6 +273,10 @@ def check_parsing():
                      "run-" + "x" * 80], names
     for cid in names:
         assert cli.valid_session_id(cid), cid
+    with tempfile.TemporaryDirectory() as root:
+        marked = Path(root) / "turns.jsonl"      # as Windows programs save it
+        marked.write_text('{"id": "a", "question": "One?"}\n', "utf-8-sig")
+        assert [t.text for t in cli.load_turns(marked)] == ["One?"]
     print("A. parsing: the mode and its default are on the parser, and an "
           "item id becomes a safe, unique session name")
 
@@ -435,6 +445,12 @@ def check_long_runs(tmp, tok, mdl, device):
         out3.write_text("".join(json.dumps(r) + "\n" for r in rows[:2]))
         _, _, err, runner = launch(root, tok, mdl, *again)
         assert len(runner.prompts) == 2 and "asked without them" in err, err
+        # an item without an id is named by the number the header gives it
+        state = make_state(root, tok, mdl, device, fail_on=2)
+        with redirect_stdout(io.StringIO()) as buf:
+            cli.run_turns(state, cli.load_turns(write_items(root, ["One?", "Two?"], "t4.json")))
+        assert "=== turn 2/2 [2] ===" in buf.getvalue(), buf.getvalue()
+        assert "[turn 2 failed: the server went quiet]" in buf.getvalue(), buf.getvalue()
         # the stall timeout reaches a served client and is declined elsewhere
         state = make_state(root, tok, mdl, device)
         state.runner.read_timeout = None
@@ -454,7 +470,8 @@ def check_long_runs(tmp, tok, mdl, device):
     finally:
         cli.SESSIONS_DIR = sessions
     print("D. long runs: every turn reports time and ETA, a failing turn "
-          "keeps its row with the error and the run goes on, resume skips "
+          "keeps its row with the error, is named by the number in its "
+          "header and the run goes on, resume skips "
           "answered items and retries the failed one and never a document, "
           "and goes on in the session the rows name, "
           "the stall timeout reaches a served client and is declined "
@@ -519,6 +536,12 @@ def check_richer_rows(tmp, tok, mdl, device):
         for told in (line.format(0, n[1]), line.format(n[1], 2 * n[1])):
             assert told in said.getvalue(), (told, said.getvalue())
         assert (kv / "manifest.json").read_text() == old and len(read_rows(kv / "events.jsonl")) == 3
+        # a crash cut the last line: that turn is lost, the next one is not
+        (kv / "events.jsonl").write_bytes((kv / "events.jsonl").read_bytes()[:-20])
+        with redirect_stdout(io.StringIO()):
+            cli.chat_turn(make_state(root, tok, mdl, device), "Which gasket suits a cold mast?")
+        assert make_state(root, tok, mdl, device).kvtrace.turn == 3, (
+            "a turn was lost with the torn line before it")
         # a document row reports no reply stats from an earlier turn
         doc = root / "notes.txt"
         doc.write_text(DOC_TEXT, encoding="utf-8")
@@ -535,8 +558,9 @@ def check_richer_rows(tmp, tok, mdl, device):
     print("E. richer rows: seconds, prompt tokens and engine stats per turn "
           "and never a previous turn's, reasoning under think with the "
           "answer and memory holding only what was said, its tokens "
-          "counted beside the ledger's usage keys and in /stats, and an "
-          "item's other fields under item")
+          "counted beside the ledger's usage keys and in /stats, a torn line "
+          "of the ledger costs its own turn only, and an item's other fields "
+          "under item")
 
 
 def check_scoring(tmp, tok, mdl, device):
@@ -647,6 +671,13 @@ def check_scoring(tmp, tok, mdl, device):
         assert len(rows) == 3 and rows[2]["id"] == "b" and rows[2]["correct"] is True, rows
         assert score["scored"] == 2 and score["correct"] == 2, score
         assert "[scored 2/2 correct, mean F1 1.000]" in err.getvalue(), err.getvalue()
+        # without an output file the count is the same
+        state = make_state(root, tok, mdl, device, replies=["Alpha.", "Gamma."])
+        err = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(err):
+            score = cli.run_turns(state, cli.load_turns(script, gold_field="ref"))
+        assert (score["scored"], score["correct"]) == (2, 1), score
+        assert "[scored 1/2 correct" in err.getvalue(), err.getvalue()
         # a run without references ends without a count
         state = make_state(root, tok, mdl, device)
         err = io.StringIO()
@@ -661,7 +692,8 @@ def check_scoring(tmp, tok, mdl, device):
           "reference under a common or an explicit field "
           "grades the row and never repeats under item, a failed turn is "
           "counted apart until its retry, and the run ends with its count "
-          "overall and per category on the error stream")
+          "overall and per category on the error stream, with or without an "
+          "output file")
 
 
 def check_templating(tmp, tok, mdl, device):
@@ -699,9 +731,16 @@ def check_templating(tmp, tok, mdl, device):
     try:
         cli.load_turns(write_items(root, items[:1], "t3.json"), template="{riddle}")
     except ValueError as exc:
-        assert "riddle" in str(exc), exc
+        assert "riddle" in str(exc) and str(exc).startswith("turn 1: "), exc
     else:
         raise AssertionError("a template naming a missing field loaded")
+    for odd in ("{puzzle:.2f}", "{puzzle[text]}"):
+        try:
+            cli.load_turns(write_items(root, items[:1], "t4.json"), template=odd)
+        except ValueError as exc:
+            assert str(exc).startswith("turn 1: the template does not fit"), exc
+        else:
+            raise AssertionError(f"template {odd!r} took a text")
     assert cli.build_parser().parse_args([]).turns_template is None
     assert cli.main(["--turns", str(root / "turns.json"), "--turns-template",
                      template, "--turns-field", "puzzle"]) == 1
@@ -1224,6 +1263,14 @@ def check_documents(tmp, tok, mdl, device):
     assert code == 1 and "[turns without an answer: 1 of 2]" in err, err
     code, _, err, _, _ = go(items, resume=True)
     assert code == 0 and "without an answer" not in err, err
+    # one that fails at a typed chat costs its own text alone
+    seen = []
+    with mock.patch.object(cli, "repl", seen.append), mock.patch.object(
+            cli, "add_to_trie", side_effect=RuntimeError("no room")):
+        code, said, _, _ = launch(root / "s", tok, mdl, "--doc", notes)
+        assert code == 0 and seen and "RuntimeError: no room" in said, said
+        code, said, err, runner, _ = go(items, "--doc", notes)
+    assert code == 1 and not runner.prompts and "RuntimeError: no room" in said, said
     print("N. documents and the exit status: --doc reaches every independent "
           "item and is encoded once, a document that is not attached says "
           "why in its row, keeps an independent item from being asked and "
@@ -1240,9 +1287,9 @@ def check_output_file(tmp, tok, mdl, device):
     questions.write_text('{"id": "q", "question": "One?", "answer": "1"}\n',
                          encoding="utf-8")
 
-    def go(out, *flags):
+    def go(out, *flags, **runner):
         return launch(root / "s", tok, mdl, "--turns", questions,
-                      "--turns-out", out, *flags)
+                      "--turns-out", out, *flags, **runner)
 
     out = root / "new" / "folder" / "out.jsonl"
     code, _, err, _ = go(out)
@@ -1262,10 +1309,25 @@ def check_output_file(tmp, tok, mdl, device):
     with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
         cli.run_turns(one, turns, str(shared))
     assert [r["turn"] for r in read_rows(shared)] == [0, 0, 1, 1], "a run lost the other's rows"
+
+    questions.write_text("".join(
+        f'{{"id": "{x}", "question": "Which\u2028{x} \\ud83d?", "gold": "one", "half": "\\ud83d"}}\n'
+        for x in "abc"), encoding="utf-8")
+    out, one = root / "torn.jsonl", {"replies": ["One\u2028of them."]}
+    _, said, err, runner = go(out, **one)
+    assert len(runner.prompts) == 3 and "scored 3/3 correct" in err, err
+    assert "failed" not in said, said
+    first = out.read_text(encoding="utf-8").split("\n")[0]
+    out.write_text(f"{first}\n{first[:40]}", encoding="utf-8")
+    _, _, err, runner = go(out, "--turns-resume", **one)
+    assert len(runner.prompts) == 2 and "scored 3/3 correct" in err, err
+    rows = cli.output_rows(out)
+    assert [(r["id"], r["item"]["half"]) for r in rows] == [(x, "\ud83d") for x in "abc"]
     print("O. the output file: its folder is made, a file that holds "
           "something, a path that cannot be written and a file that is no "
-          "run's stop the launch before the model loads, unchanged, and two "
-          "runs into one file keep each other's rows")
+          "run's stop the launch before the model loads, unchanged, two runs "
+          "into one file keep each other's rows, a line separator inside a "
+          "text ends no row, and a torn row is asked again and costs no other")
 
 
 def main():

@@ -35,6 +35,16 @@ FORMAT_VERSION = 1
 KIND_READ, KIND_WRITE, KIND_OUTPUT = 0, 1, 2
 
 
+def torn_line(path):
+    """Whether a crash left the last line of a JSONL file without its end,
+    so that a record added behind it would be lost with it."""
+    if not os.path.exists(path) or not os.path.getsize(path):
+        return False
+    with open(path, "rb") as fh:
+        fh.seek(-1, os.SEEK_END)
+        return fh.read(1) != b"\n"
+
+
 class KVTrace:
     """Append-only per-turn KV read/write ledger under one session dir."""
 
@@ -196,8 +206,9 @@ class KVTrace:
                 self.tokens = np.vstack(
                     [self.tokens, np.array(rows, dtype=np.int32)])
             self._save_tokens()
+            start = "\n" if torn_line(self._p("events.jsonl")) else ""
             with open(self._p("events.jsonl"), "a", encoding="utf-8") as fh:
-                fh.write(json.dumps(event) + "\n")
+                fh.write(start + json.dumps(event) + "\n")
         except Exception:
             # nothing references these rows - roll the matrix back so the
             # turn id is not silently reused over orphan rows (disk rollback

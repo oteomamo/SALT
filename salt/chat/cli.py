@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """saltChat: interactive multi-turn chat backed by SALT's persistent trie.
 
-The session pins three things for its whole lifetime: the BGE encoder and the
-chat LLM on GPU, and one ``SessionTrie`` in process RAM (autosaved to
+The session keeps three things for its whole lifetime: the BGE encoder, the
+chat LLM, and one ``SessionTrie`` in process RAM (autosaved to
 ``salt/chat/sessions/<conversation-id>/``). The last ``--tail`` exchanges ride
 along verbatim, and every turn the trie compresses what they no longer hold
 (and any ``/doc`` ingested files) into a query-biased memory block under the
@@ -60,7 +60,7 @@ from salt.agents.worker import (BUSY, ChatHandle, DEAD, PersonaHandle,
 from salt.chat.folder import (BGE_MODEL, SESSIONS_DIR, fresh_conversation_id,
                               parse_memory_cap, valid_session_id)
 from salt.chat.ingest import IngestWorker, failure_note, left_behind
-from salt.chat.kvtrace import KVTrace
+from salt.chat.kvtrace import KVTrace, torn_line
 from salt.chat.pdfio import (FILE_SUFFIXES, ExtractionError, keep_rule,
                              read_document, split_document_sentences)
 from salt.chat.registry import (RegistryError, broken_entries, list_models,
@@ -161,7 +161,8 @@ attach@<file>      attach IN FULL: the whole text rides in every prompt,
 /help              show this help
 /model             list registered models (* = active)
 /model <name>      switch chat model (unloads current, loads new; session kept)
-/add <hf_id> [alias]  download + register a model by HuggingFace id
+/add <hf_id or folder> [alias]  register a model of HuggingFace, which is
+                   downloaded, or one from a folder
 /roster [probe]    list the worker models --roster names and the roles
                    --personas loaded (probe contacts each worker and
                    reports what it is serving)
@@ -3179,6 +3180,14 @@ def warn_prompt_budget(state):
           f"instead of attach@ for large files, or a longer-context model.")
 
 
+def report_full_attachments(state):
+    """Name the files a resumed session puts in every prompt again."""
+    if state.full_attachments:
+        print(f"Restored {len(state.full_attachments)} full-context "
+              f"attachment(s): {', '.join(state.full_attachments)}")
+        warn_prompt_budget(state)
+
+
 def switch_model(state, name):
     try:
         cfg = with_reply_limit(resolve_model(name), state.max_new_tokens)
@@ -3251,9 +3260,10 @@ def scope_command(state, rest):
     if arg.lower() in scope_module.MODES:
         state.scope_mode, state.scope_names = arg.lower(), None
         return f"scope: {state.scope_mode}"
-    parts = ([arg] if arg in attached else
-             arg.split(",") if "," in arg else arg.split())
-    names = {p.strip() for p in parts if p.strip()}
+    whole = arg if arg in attached else unquoted(arg)
+    parts = arg.split(",") if "," in arg else arg.split()
+    names = ({whole} if whole in attached else
+             {unquoted(p.strip()) for p in parts if p.strip()})
     unknown = sorted(names - set(attached))
     if unknown:
         listing = ", ".join(repr(a) for a in attached) or "nothing"
@@ -3373,7 +3383,7 @@ def handle_command(line, state):
         except ValueError:      # a quote in the name itself
             pass
         if not rest:
-            print("Usage: /add <hf_id> [alias]")
+            print("Usage: /add <hf_id or folder> [alias]")
         else:
             try:
                 cfg = register_model(
@@ -3435,7 +3445,7 @@ def handle_command(line, state):
     elif cmd == "/stats":
         print_stats(state)
     elif cmd == "/new":
-        cid = rest[0] if rest else fresh_conversation_id()
+        cid = " ".join(rest) or fresh_conversation_id()
         if not valid_session_id(cid):
             print("A session id is at most 255 letters, digits, '.', '_' "
                   "and '-', and starts with a letter or a digit.")
@@ -3449,6 +3459,7 @@ def handle_command(line, state):
         warn_load_repair(trie, state.bge_tok, state.bge_model,
                          state.bge_device)
         take_in(trie, state.bge_tok, state.bge_model, state.bge_device)
+        report_full_attachments(state)
     elif cmd == "/clear":
         cid = state.trie.conversation_id
         target = state.trie.cache_dir.resolve()
@@ -4103,7 +4114,8 @@ def _parse_turns_file(raw):
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:
-        return [json.loads(l) for l in raw.splitlines() if l.strip()]
+        # not splitlines(): a text may hold a U+2028, which ends no line here
+        return [json.loads(l) for l in raw.split("\n") if l.strip()]
     return data if isinstance(data, list) else [data]
 
 
@@ -4223,6 +4235,9 @@ def render_turn(template, item, i):
     except (KeyError, IndexError, AttributeError) as exc:
         raise ValueError(f"turn {i}: the template needs {exc} and the item "
                          f"lacks it")
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"turn {i}: the template does not fit the item: "
+                         f"{exc}")
 
 
 def _turn_named(item, key, i):
@@ -4246,13 +4261,13 @@ def load_turns(path, field=None, gold_field=None, template=None):
     whole session scriptable rather than only its conversation. With a
     template, a chat line's message is composed from the item's fields.
     """
-    items = _parse_turns_file(Path(path).read_text(encoding="utf-8"))
+    items = _parse_turns_file(Path(path).read_text(encoding="utf-8-sig"))
     composed = None
     if template is not None:
         template = template.replace("\\n", "\n").replace("\\t", "\t")
         composed = template_fields(template)
     turns = []
-    for i, item in enumerate(items):
+    for i, item in enumerate(items, 1):
         turn_id = item.get("id") if isinstance(item, dict) else None
         spec = _turn_offload(item, i)
         agent = _turn_named(item, "agent", i)
@@ -4270,6 +4285,8 @@ def load_turns(path, field=None, gold_field=None, template=None):
             text, kind = render_turn(template, item, i), "chat"
         else:
             text, kind = _turn_text(item, field, i), "chat"
+        if kind != "doc":   # no tokenizer takes half an emoji
+            text = text.encode("utf-8", "replace").decode()
         ts = _turn_ts(item, i)
         if ts is not None and kind != "chat":
             raise ValueError(f"turn {i}: timestamp belongs on a plain "
@@ -4321,7 +4338,7 @@ def output_rows(out_path):
     p = Path(out_path)
     if not p.is_file():
         return rows
-    for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+    for line in p.read_text(encoding="utf-8", errors="replace").split("\n"):
         try:
             row = json.loads(line)
         except ValueError:
@@ -4412,15 +4429,18 @@ def unanswered(state, answer, result=None):
 
 
 def attach_docs(state, docs):
-    """Attach the files a scripted run was started with, and return those
-    that are not in memory afterwards."""
+    """Attach the files of --doc, and return those that are not in memory
+    afterwards. One that fails costs its own text alone."""
     lost = list(docs)
-    try:
-        lost = [doc for doc in docs if ingest_doc(state, doc)]
-    except KeyboardInterrupt:
-        print("\n[interrupted]")
-    if lost:
-        print(f"[stopping the run: {', '.join(lost)} not attached]")
+    for doc in docs:
+        try:
+            if ingest_doc(state, doc) is None:
+                lost.remove(doc)
+        except KeyboardInterrupt:
+            print("\n[interrupted]")
+            break
+        except Exception as exc:
+            print(f"[error] {doc}: {type(exc).__name__}: {exc}")
     return lost
 
 
@@ -4481,7 +4501,12 @@ def run_turns(state, turns, out_path=None, mode="conversation",
         print("note: this session holds none of the answers that are skipped, "
               "so the items left are asked without them. --conversation-id "
               "names the session they were given in.", file=sys.stderr)
-    out = open(out_path, "a", encoding="utf-8") if out_path else None
+    torn = out_path and torn_line(out_path)
+    # half an emoji, which some datasets hold, is written as its escape
+    out = (open(out_path, "a", encoding="utf-8", errors="backslashreplace")
+           if out_path else None)
+    if torn:
+        out.write("\n")
     base = state.trie.conversation_id
     fresh_needed, seed, missing = True, None, None
     started, ran, scored = time.monotonic(), 0, []
@@ -4496,8 +4521,10 @@ def run_turns(state, turns, out_path=None, mode="conversation",
         print(f"\n[session {seed}]")
     try:
         lost = attach_docs(state, docs)
+        if lost:
+            print(f"[stopping the run: {', '.join(lost)} not attached]")
         for i, item in enumerate(() if lost else turns):
-            label = item.id if item.id is not None else i
+            label = item.id if item.id is not None else i + 1
             if i in skip:
                 print(f"\n=== turn {i + 1}/{len(turns)} [{label}] skipped, "
                       f"answered in an earlier run ===")
@@ -4563,7 +4590,7 @@ def run_turns(state, turns, out_path=None, mode="conversation",
             # of the run reads exactly as it did before and stays comparable
             print(f"[turn {i + 1}/{len(turns)} took {clock(took)}, elapsed "
                   f"{clock(elapsed)}, ETA {clock(eta)}]", file=sys.stderr)
-            if out is not None:
+            if out is not None or item.gold is not None:
                 row = {"id": item.id, "turn": i, "question": item.text,
                        "answer": answer, "seconds": round(took, 3),
                        "prompt_tokens": getattr(state.runner,
@@ -4597,13 +4624,14 @@ def run_turns(state, turns, out_path=None, mode="conversation",
                     row["status"] = result.status if result else "error"
                     row["worker"] = (result.target if result
                                      else item.offload.get("target"))
+            if out is not None:
                 out.write(json.dumps(row, ensure_ascii=False) + "\n")
                 out.flush()
             if stop:
                 print("\n[interrupted - stopping the run]")
                 break
         if resume and out is not None:
-            scored = output_rows(out_path)
+            scored = output_rows(out_path) or scored
         score = scoring.summary(scored, repeated)
         score["failed"] = items - got + len(lost)
         for line in (scoring.summary_line(score), shortfall_line(
@@ -5396,6 +5424,8 @@ def auto_roster(args):
 
 
 def main(argv=None):
+    if hasattr(sys.stdout, "reconfigure"):   # a sign it lacks ends no turn
+        sys.stdout.reconfigure(errors="replace")
     args = build_parser().parse_args(argv)
 
     if parse_memory_cap(args.memory_cap) is None:
@@ -5411,9 +5441,18 @@ def main(argv=None):
         print("--turns-resume needs --turns-out, the file it continues",
               file=sys.stderr)
         return 1
-    if args.scope_margin < 0 or args.scope_peak_margin < 0:
+    if not all(math.isfinite(m) and m >= 0
+               for m in (args.scope_margin, args.scope_peak_margin)):
         print("--scope-margin and --scope-peak-margin must be zero or "
               "more", file=sys.stderr)
+        return 1
+    if args.tail < 0:
+        print("--tail must be 0 or more", file=sys.stderr)
+        return 1
+    if args.offload_timeout is not None and not (
+            math.isfinite(args.offload_timeout) and args.offload_timeout > 0):
+        print("--offload-timeout must be a positive number of seconds",
+              file=sys.stderr)
         return 1
     if not (math.isfinite(args.summary_themes)
             and 0 <= args.summary_themes < 1):
@@ -5451,6 +5490,8 @@ def main(argv=None):
             return 1
         print(f"Registered {cfg['hf_id']} as {cfg['alias']!r} -> {cfg['path']}")
         return 0
+    if args.alias or args.dtype or args.force:
+        print("note: --alias, --dtype and --force only matter with --add.")
     if args.remove is not None:
         try:
             alias, folder = remove_model(args.remove)
@@ -5736,10 +5777,7 @@ def main(argv=None):
         return 1
     state = ChatState(args, bge_tok, bge_model, runner, trie, roster,
                       personas)
-    if state.full_attachments:
-        print(f"Restored {len(state.full_attachments)} full-context "
-              f"attachment(s): {', '.join(state.full_attachments)}")
-        warn_prompt_budget(state)
+    report_full_attachments(state)
 
     leave_on_signals()
     if args.workers_autostart and state.roster is not None:
@@ -5748,10 +5786,6 @@ def main(argv=None):
         print("--workers-autostart starts the workers of a --roster FILE, "
               "and this session has none.")
 
-    if turns is None:
-        for doc in args.doc:
-            ingest_doc(state, doc)
-
     code = 0
     try:
         if turns is not None:
@@ -5759,6 +5793,7 @@ def main(argv=None):
                               args.turns_timeout, args.turns_resume, args.doc)
             code = 1 if score["failed"] else 0
         else:
+            attach_docs(state, args.doc)
             repl(state)
     finally:
         # leaving already: the hangup that follows the end of input must

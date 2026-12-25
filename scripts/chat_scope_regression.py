@@ -54,10 +54,12 @@ query and the seam that lets a caller encode the query once. Groups:
      census and a new session starts it over; with scope off there is
      no census.
   I. SCOPE COMMAND - /scope names the files a turn searches and wins
-     over the rule, an unknown name lists what is attached and changes
-     nothing, /scope auto and /scope off return to the rule and to
-     everything, the census counts named turns on their own, and a new
-     session starts from the launch setting.
+     over the rule, a name may hold spaces and a comma or stand in
+     quotes, an unknown name lists what is attached and changes nothing,
+     /scope auto and /scope off return to the rule and to everything, the
+     census counts named turns on their own, and a new session starts
+     from the launch setting. /new takes one name, and names the files it
+     gives in full again.
   J. SHORT FILES - a file with fewer rows than a branch needs is
      searched with the conversation whatever the rule keeps, so the
      question it answers finds it beside a longer file; the record,
@@ -686,18 +688,34 @@ def check_scope_command(tmp, tok, mdl, device):
     with redirect_stdout(io.StringIO()):
         cli.handle_command(f"/scope {DOC_NAME}, {DOC2_NAME}", st)
     assert st.scope_names == {DOC_NAME, DOC2_NAME}, st.scope_names
+    spaced = "My notes, May 2024.txt"
+    st.trie.add_turn("The harbour library opened in the spring of 1987.", "user",
+                     tokenizer=tok, model=mdl, device=device, source=spaced,
+                     save=False)
+    for typed, names in ((spaced, {spaced}), (f"'{spaced}'", {spaced}),
+                         (f"'{DOC_NAME}', {DOC2_NAME}", {DOC_NAME, DOC2_NAME})):
+        with redirect_stdout(io.StringIO()):
+            cli.handle_command("/scope auto", st)
+            cli.handle_command(f"/scope {typed}", st)
+        assert st.scope_names == names, (typed, st.scope_names)
     sessions, cli.SESSIONS_DIR = cli.SESSIONS_DIR, tmp / "i_sessions"
     try:
-        with redirect_stdout(io.StringIO()):
+        with redirect_stdout(io.StringIO()) as buf:
             cli.handle_command("/new i_fresh", st)
+            assert (st.scope_mode, st.scope_names) == ("auto", None), (
+                "a new session did not start from the launch setting")
+            st.save_full_attachment("whole.txt", DOC_TEXT)
+            for line in ("/new i_other", "/new i_fresh", "/new two words"):
+                cli.handle_command(line, st)
     finally:
         cli.SESSIONS_DIR = sessions
-    assert (st.scope_mode, st.scope_names) == ("auto", None), (
-        "a new session did not start from the launch setting")
+    assert st.trie.conversation_id == "i_fresh", st.trie.conversation_id
+    assert buf.getvalue().count("full-context attachment(s): whole.txt") == 1, buf.getvalue()
     print("I. /scope: names win over the rule and keep the other file out "
           "of the prompt, an unknown name changes nothing, auto and off "
-          "return, named turns count on their own, and a new session "
-          "starts from the launch setting")
+          "return, a name may hold spaces and a comma, named turns count on "
+          "their own, a new session starts from the launch setting, and /new "
+          "names the files that session gives in full")
 
 
 def check_short_file(tmp, tok, mdl, device):

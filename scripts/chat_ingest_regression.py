@@ -991,6 +991,10 @@ def main():
     assert memory_word_cap(stub) is None, "off must disable the cap"
     fixed = prompt_fixed_tokens(stub)
     assert fixed and fixed > 5, "fixed cost missed the prompt components"
+    stub.full_attachments = {"a.txt": "alpha beta gamma"}
+    assert prompt_fixed_tokens(stub) == fixed + 1, (
+        "a file replaced under its own name kept its old size")
+    stub.full_attachments = {"a.txt": "alpha beta"}
     stub.memory_cap = "window"
     wide = memory_word_cap(stub, "the user line")
     assert wide and wide > MEMORY_CAP_FLOOR_WORDS, wide
@@ -1015,7 +1019,7 @@ def main():
     assert memory_word_cap(stub) == int(320 / 1.6)
     print("memory cap: off/auto/window/int parse and convert, auto fits "
           "the window under the ceiling, window fits alone, floor holds "
-          "when the window is tight")
+          "when the window is tight, a file attached again is counted anew")
 
     print(f"Loading BGE encoder {BGE_MODEL} on {args.device} ...")
     tok, mdl = load_bge(BGE_MODEL, args.device)

@@ -28,7 +28,7 @@ Usage (installed as the `salt` console command, also runnable as
         [--device cpu] [--token-budget-pct 0.20] [--synthetic | --code] \
         [--selector legacy]
 
-Single-document mode: `--doc paper.pdf` (or .txt/.md) replaces --data,
+Single-document mode: `--doc paper.pdf` (or .txt/.md/.html) replaces --data,
 routing the file through the chat-grade PDF pipeline (salt.chat.pdfio:
 float re-joins, caption-grouped tables/algorithms, protected headings and
 equations, every sentence kept) before the same trie selection; `--query`
@@ -57,7 +57,7 @@ def build_parser():
     p.add_argument("--data", type=str,
                    help="dataset JSONL (LongBench-style records)")
     p.add_argument("--doc", type=str, metavar="PATH",
-                   help="single document (.pdf/.txt/.md and friends) instead "
+                   help="single document (.pdf/.txt/.md/.html) instead "
                         "of --data: ingested through the chat-grade PDF "
                         "pipeline, then compressed by the same selector")
     p.add_argument("--query", type=str, default="",
