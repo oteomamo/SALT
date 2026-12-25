@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.170
+## 3.0.0 - 3.0.171
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -568,6 +568,11 @@ the details, and the 2.11 section below lists each step.
 - **3.0.170** A scripted run of separate items waits until each session
   is stored before it starts the next one, so a saved session never
   lacks its reply.
+- **3.0.171** Ctrl-C now ends a scripted run. An item it cut, or whose
+  reply ended inside its reasoning, came back empty or went to a worker
+  that failed, says why in its row, is counted apart from the wrong
+  answers and runs again with `--turns-resume`. A row also says when its
+  reply was cut short.
 
 ## 2.11.0 - 2.11.123
 

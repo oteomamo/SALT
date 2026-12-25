@@ -10574,6 +10574,13 @@ def check_template_opened(tmp, tok, mdl):
                 else:
                     assert state.tail[-1]["content"] == content, said
                     assert "inside its reasoning" not in said, said
+                rows = tmp / f"opened_{name}.jsonl"
+                with redirect_stdout(io.StringIO()):
+                    cli.run_turns(state, [cli.ScriptedTurn(
+                        None, "size the bank", {"target": name}, "offload")],
+                        str(rows))
+                row = json.loads(rows.read_text(encoding="utf-8"))
+                assert row["answer"] == (content or ""), row
 
             state.runner.tokenizer = templated(ALWAYS_TEMPLATE)
             said = agent_line(state, f"/agent {ask}")

@@ -73,7 +73,8 @@ CPU only, no model weights. Asserts:
      --trust-remote-code, which lets it run and reaches every loader.
  18. What a failed load had put on the card is gone before the previous
      model is loaded again, and unloading a model also drops the error of
-     its last turn, whose traceback holds it.
+     its last turn, whose traceback holds it, and waits for a reply that a
+     second Ctrl-C left behind.
  19. When the in-process vLLM engine does not start because the model's
      window is too long for the card, the last line names a
      --max-model-len that fits. A card that was full already is named
@@ -1618,8 +1619,28 @@ def check_let_go():
     assert held[-1]()
     runner.unload()
     assert not held[-1](), "the failed turn kept its model"
+
+    runner = stub_runner(PreTrainedTokenizerFast(
+        tokenizer_object=byte_level_bpe(), eos_token="<|im_end|>"), None)
+    generate, ended = runner.model.generate, []
+
+    def slow(**kwargs):
+        out = generate(**kwargs)
+        time.sleep(0.3)
+        ended.append(1)
+        return out
+
+    runner.model.generate = slow
+    with mock.patch.object(threading.Thread, "join",
+                           side_effect=KeyboardInterrupt), \
+            contextlib.suppress(KeyboardInterrupt):
+        list(runner.stream_chat(PROBE[:2]))
+    assert not ended
+    runner.unload()
+    assert ended, "the end did not wait for a reply that was still written"
     print("18. letting go: a model that failed to load is off the card before "
-          "the previous one returns, and so is one whose last turn failed")
+          "the previous one returns, and so is one whose last turn failed, "
+          "and the end waits for a reply that a second Ctrl-C left behind")
 
 
 def check_window_named(root):

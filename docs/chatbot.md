@@ -204,9 +204,10 @@ afterward. A row carries the id, the turn number, the question and the
 answer, the seconds the turn took, the prompt tokens the model saw and,
 on a served backend, the engine's prefix-cache counts. When a thinking
 model reasoned first, its reasoning lands under `think` and the answer
-holds only what it said, which is also all that memory keeps. An item's
-other fields, a dataset's category or split for instance, ride along
-under `item`.
+holds only what it said, which is also all that memory keeps. A reply
+that was cut short is marked: `reply_end` is `length` when it stopped at
+its token limit and `interrupted` after a Ctrl-C. An item's other fields,
+a dataset's category or split for instance, ride along under `item`.
 
 `--turns-mode` says how the items relate. The default, `conversation`,
 feeds them into one session so the memory builds across them. For a file
@@ -223,10 +224,17 @@ estimate of what is left, so a captured transcript of the run stays
 clean. `--turns-timeout SECONDS` gives up on a turn whose server has sent
 nothing for that long and goes on to the next item, with the row noting
 the error, which needs `--backend vllm-serve` since an in-process backend
-cannot be interrupted mid-generation. `--turns-resume` keeps an existing
-`--turns-out` file and skips every item it already holds an answer for, so
-a run that was stopped continues where it left off, and an item that
-failed runs again.
+cannot be given up on mid-generation. Ctrl-C ends the run with the turn it
+interrupts, whose row keeps what was written.
+
+`--turns-resume` keeps an existing `--turns-out` file and skips every item
+it already holds an answer for, so a run that was stopped continues where
+it left off. An item without an answer runs again, and its row says why
+under `error`: the turn failed or was interrupted, the reply came back
+empty or ended inside its reasoning, or the worker it went to did not
+answer. Raise `--max-new-tokens` before resuming a run whose replies ended
+in their reasoning. Items are matched by id, and those that share an id by
+their place in the file as well.
 
 A run scores itself when its items carry a reference answer. An item's
 `gold`, `answer`, `solution` or `expected` field is the reference, or
@@ -239,7 +247,9 @@ appears whole inside the answer. The comparison ignores case,
 punctuation, markup and articles, and a list of references accepts any
 of them. When the run ends, a line on the error stream gives the count
 correct overall and per `category` when the items name one, counting
-the latest row of every item, so a retried item counts once.
+the latest row of every item, so a retried item counts once. An item
+without an answer is not judged, so its `correct` is null and the line
+counts it apart from the wrong ones.
 
 A raw dataset runs without a preprocessing pass. `--turns-template`
 composes each message from an item's fields, so

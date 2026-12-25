@@ -11,6 +11,8 @@ from collections import Counter
 
 GOLD_KEYS = ("gold", "answer", "solution", "expected")
 MATCHES = ("exact", "final", "contains")
+# what a row says in place of a verdict when its item got no answer
+NOT_JUDGED = {"correct": None, "match": None, "f1": None}
 
 _ARTICLES = re.compile(r"\b(a|an|the)\b")
 _MARKUP = re.compile(r"[*_`#>]+")
@@ -94,18 +96,35 @@ def verdict(answer, gold):
     return {"correct": match is not None, "match": match, "f1": round(f1, 4)}
 
 
-def summary(rows):
-    """Counts over the rows that carry a verdict, the latest row of each
-    item counting once: scored, correct, mean f1, and correct against
-    scored per category where the item names one."""
-    latest = {}
-    for r in rows:
-        if "correct" not in r:
-            continue
-        key = (("id", r["id"]) if r.get("id") is not None
-               else ("turn", r.get("turn")))
-        latest[key] = r
-    scored = list(latest.values())
+def answered(row):
+    """Whether a row holds an answer: some text, and nothing that says the
+    turn failed or was stopped."""
+    return (bool(str(row.get("answer") or "").strip())
+            and not row.get("error") and row.get("status", "ok") == "ok")
+
+
+def repeated_ids(turns):
+    """The ids that more than one item of a run carries."""
+    ids = Counter(str(t.id) for t in turns if t.id is not None)
+    return {name for name, n in ids.items() if n > 1}
+
+
+def item_key(row, repeated=()):
+    """What tells an item of a run from the others: its id, the id and its
+    place in the file where items share one, or the place alone."""
+    if row.get("id") is None:
+        return "turn", row.get("turn")
+    name = str(row["id"])
+    return ("id", name, row.get("turn")) if name in repeated else ("id", name)
+
+
+def summary(rows, repeated=()):
+    """Counts over the rows of items with a reference, the latest row of
+    each item counting once: scored, correct, mean f1, correct against
+    scored per category where the item names one, and apart from those
+    the items that got no answer."""
+    latest = {item_key(r, repeated): r for r in rows if "gold" in r}
+    scored = [r for r in latest.values() if answered(r)]
     cats = {}
     for r in scored:
         cat = (r.get("item") or {}).get("category")
@@ -118,17 +137,20 @@ def summary(rows):
             "correct": sum(bool(r["correct"]) for r in scored),
             "f1": (round(sum(float(r.get("f1") or 0.0) for r in scored) / n, 4)
                    if n else 0.0),
-            "categories": cats}
+            "unanswered": len(latest) - n, "categories": cats}
 
 
 def summary_line(score):
-    """The one line a scored run ends with, or None when nothing was
-    scored."""
-    if not score["scored"]:
+    """The one line a scored run ends with, or None when no item carried a
+    reference."""
+    if not (score["scored"] or score["unanswered"]):
         return None
     parts = [f"scored {score['correct']}/{score['scored']} correct, "
-             f"mean F1 {score['f1']:.3f}"]
+             f"mean F1 {score['f1']:.3f}" if score["scored"]
+             else "scored nothing"]
     if score["categories"]:
         parts.append("by category " + ", ".join(
             f"{k} {c}/{n}" for k, (c, n) in sorted(score["categories"].items())))
+    if score["unanswered"]:
+        parts.append(f"{score['unanswered']} without an answer")
     return "[" + ", ".join(parts) + "]"

@@ -4317,17 +4317,38 @@ def output_rows(out_path):
     return rows
 
 
-def answered_turns(out_path):
+def answered_turns(out_path, repeated=()):
     """The items an earlier run already answered, read from its output
-    file: by id where the item has one, by position otherwise, and only
-    rows that carry an answer, so an item that failed runs again."""
-    done = set()
-    for row in output_rows(out_path):
-        if row.get("answer") is None or row.get("kind") == "doc":
-            continue
-        done.add(("id", row["id"]) if row.get("id") is not None
-                 else ("turn", row.get("turn")))
-    return done
+    file, so an item that failed, was interrupted or got no answer runs
+    again."""
+    return {scoring.item_key(row, repeated) for row in output_rows(out_path)
+            if scoring.answered(row)}
+
+
+def scripted_offload(state, item):
+    """Hand one line to its worker and note the reply the way a chat turn
+    does: the text as it came, and how it ended."""
+    result = run_offload(state, item.text, item.offload.get("target"),
+                         item.offload.get("ingest"))
+    runner = state.worker(result.target).runner
+    state.last_reply_raw = result.text
+    # delegate() answers an interrupt with a status rather than an
+    # exception, so the run has to read it as the stop it was
+    state.last_end = ("interrupted" if result.status == "aborted" else
+                      getattr(runner, "finish_reason", None) if result.ok
+                      else None)
+    return result
+
+
+def unanswered(state, answer, result=None):
+    """Why a turn that ran left no answer, None when it left one."""
+    if result is not None and not result.ok:
+        return result.error or result.status
+    if (answer or "").strip():
+        return None
+    if thinking.opens_thinking(state.last_reply_raw or ""):
+        return "the reply ended inside its reasoning"
+    return "the reply was empty"
 
 
 def clock(seconds):
@@ -4337,6 +4358,15 @@ def clock(seconds):
     if seconds < 3600:
         return f"{seconds // 60}m {seconds % 60:02d}s"
     return f"{seconds // 3600}h {seconds % 3600 // 60:02d}m"
+
+
+def turn_interrupted(state, before):
+    """Whether Ctrl-C cut the turn just taken: its reply, or a piece that
+    its round had handed out. ``before`` is the round of an earlier turn."""
+    round_ = state.last_round
+    return state.last_end == "interrupted" or (
+        round_ is not None and round_ is not before
+        and any(r.status == "aborted" for r in round_.results))
 
 
 def run_turns(state, turns, out_path=None, mode="conversation",
@@ -4362,7 +4392,8 @@ def run_turns(state, turns, out_path=None, mode="conversation",
                   "sent nothing for that long, which needs --backend "
                   "vllm-serve; this backend generates in process and the "
                   "timeout does not apply.")
-    done = answered_turns(out_path) if (resume and out_path) else set()
+    repeated = scoring.repeated_ids(turns)
+    done = answered_turns(out_path, repeated) if resume and out_path else set()
     out = (open(out_path, "a" if resume else "w", encoding="utf-8")
            if out_path else None)
     base = state.trie.conversation_id
@@ -4371,7 +4402,7 @@ def run_turns(state, turns, out_path=None, mode="conversation",
     try:
         for i, item in enumerate(turns):
             label = item.id if item.id is not None else i
-            key = ("id", item.id) if item.id is not None else ("turn", i)
+            key = scoring.item_key({"id": item.id, "turn": i}, repeated)
             if item.kind != "doc" and key in done:
                 print(f"\n=== turn {i + 1}/{len(turns)} [{label}] skipped, "
                       f"answered in an earlier run ===")
@@ -4379,36 +4410,29 @@ def run_turns(state, turns, out_path=None, mode="conversation",
                     fresh_needed = True
                 continue
             t0 = time.monotonic()
-            state.last_reply_raw = None
+            state.last_reply_raw = state.last_end = None
             for attr in ("last_prompt_tokens", "last_engine_stats"):
                 if hasattr(state.runner, attr):
                     setattr(state.runner, attr, None)
-            settle(state)
-            if mode == "independent" and fresh_needed:
-                cid = item_session_id(base, label, taken)
-                state.new_trie(cid)
-                print(f"\n[session {cid}]")
-                fresh_needed = False
-            if mode == "independent" and item.kind != "doc":
-                fresh_needed = True
-            print(f"\n=== turn {i + 1}/{len(turns)} [{label}] ===")
-            print(f"{TURN_PROMPTS[item.kind]} {item.text}")
             answer, result, stop, error = None, None, False, None
             before = state.last_round
             try:
+                settle(state)
+                if mode == "independent" and fresh_needed:
+                    cid = item_session_id(base, label, taken)
+                    state.new_trie(cid)
+                    before = state.last_round
+                    print(f"\n[session {cid}]")
+                    fresh_needed = False
+                print(f"\n=== turn {i + 1}/{len(turns)} [{label}] ===")
+                print(f"{TURN_PROMPTS[item.kind]} {item.text}")
                 if item.kind == "doc":
                     ingest_doc(state, item.text)
                 elif item.kind == "agent":
                     answer = run_agent_turn(state, item.text)
                 elif item.offload:
-                    result = run_offload(state, item.text,
-                                         item.offload.get("target"),
-                                         item.offload.get("ingest"))
-                    answer = result.text
-                    # delegate() answers an interrupt with a status rather
-                    # than an exception, so the run has to read it as the
-                    # stop it was and still record the delegation below
-                    stop = result.status == "aborted"
+                    result = scripted_offload(state, item)
+                    answer = protocol.reply_text(state.last_reply_raw)
                 elif state.agent_mode:
                     if item.ts is not None:
                         raise ValueError("timestamp requires a plain chat "
@@ -4421,6 +4445,11 @@ def run_turns(state, turns, out_path=None, mode="conversation",
             except Exception as exc:
                 error = f"{type(exc).__name__}: {exc}"
                 print(f"[turn {label} failed: {exc}]")
+            if stop or turn_interrupted(state, before):
+                stop, error = True, "interrupted"
+            elif error is None and item.kind != "doc":
+                error = unanswered(state, answer, result)
+            fresh_needed = fresh_needed or item.kind != "doc"
             ran += 1
             took, elapsed = time.monotonic() - t0, time.monotonic() - started
             eta = elapsed / ran * (len(turns) - i - 1)
@@ -4442,8 +4471,11 @@ def run_turns(state, turns, out_path=None, mode="conversation",
                     row["item"] = item.fields
                 if item.gold is not None:
                     row["gold"] = item.gold
-                    row.update(scoring.verdict(answer, item.gold))
+                    row.update(scoring.verdict(answer, item.gold)
+                               if error is None else scoring.NOT_JUDGED)
                     scored.append(row)
+                if state.last_end in ("length", "interrupted"):
+                    row["reply_end"] = state.last_end
                 if error is not None:
                     row["error"] = error
                 if mode == "independent":
@@ -4468,7 +4500,7 @@ def run_turns(state, turns, out_path=None, mode="conversation",
         if out is not None:
             out.flush()
             scored = output_rows(out_path)
-        score = scoring.summary(scored)
+        score = scoring.summary(scored, repeated)
         line = scoring.summary_line(score)
         if line:
             print(line, file=sys.stderr)
@@ -5129,8 +5161,9 @@ def build_parser():
                         "prompt_tokens, engine}, plus {think} when the "
                         "model reasoned first, {item} for the item's other "
                         "fields, {gold, correct, match, f1} when the item "
-                        "carries a reference answer, {error} on a failed "
-                        "turn, {kind, status, "
+                        "carries a reference answer, {reply_end} when the "
+                        "reply was cut short, {error} on a turn that got "
+                        "no answer, {kind, status, "
                         "worker} on a delegated one and {conversation} "
                         "under --turns-mode independent")
     p.add_argument("--turns-mode", default="conversation",

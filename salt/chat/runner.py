@@ -232,6 +232,7 @@ class _StopFlag(StoppingCriteria):
 
 class ChatRunner:
     kind = "hf"
+    _idle = None
 
     def __init__(self, cfg, device="cuda", gpus=None,
                  gpu_memory_utilization=0.80, trust_remote_code=False):
@@ -344,6 +345,7 @@ class ChatRunner:
             self.finish_reason = "stop"
 
     def _generate(self, gen_kwargs, streamer, stops):
+        self._idle = idle = threading.Event()
         try:
             with torch.no_grad():
                 out = self.model.generate(**gen_kwargs)
@@ -353,9 +355,13 @@ class ChatRunner:
         except Exception as exc:
             self._gen_error = exc
             streamer.end()
+        finally:
+            idle.set()
 
     def unload(self):
         """Free the GPU before loading a different model."""
+        if self._idle:      # a second Ctrl-C does not wait for the reply
+            self._idle.wait()
         self.model = None
         self.tokenizer = None
         self._gen_error = None      # its traceback holds the model as well

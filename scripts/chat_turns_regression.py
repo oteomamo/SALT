@@ -35,9 +35,9 @@ sessions kept under a temporary directory. Groups:
      and the row names the one that did, a list of references accepts
      any, an item with a reference gains gold and a verdict while one
      without gains nothing, the reference never repeats under `item`,
-     an explicit field wins over a common key, a failed turn scores
-     wrong and its retry replaces it in the count, and the run ends with
-     the count overall and per category on the error stream.
+     an explicit field wins over a common key, a failed turn is not
+     judged but counted apart until its retry replaces it, and the run
+     ends with the count overall and per category on the error stream.
   G. TEMPLATING - a template's fields are read in order of first use
      and one that does not parse or names no field is refused, a chat
      item's message is composed from its fields with \\n as a line
@@ -65,6 +65,16 @@ sessions kept under a temporary directory. Groups:
      changes its session only once the last one is written, every session
      on disk holds its question and its reply, and one that could not be
      stored is reported.
+  L. CTRL-C - it ends the run with the turn it cuts, whether a reply was
+     being written, a planned turn waited for its helpers or the run was
+     between two turns, that turn's row keeps what was written and says
+     it was interrupted, and --turns-resume asks it again.
+  M. ITEMS WITHOUT AN ANSWER - a row says when its reply was cut, one cut
+     at the token limit stays an answer, one that ended inside its
+     reasoning, came back empty or was handed to a worker that failed
+     carries the reason and no verdict, resume asks exactly those again,
+     items that share an id stay apart by their place, and a file an
+     earlier version wrote resumes the same way.
 
 Needs the BGE encoder (downloaded to the HF cache on first use). CPU is
 the default device; the run takes about a minute.
@@ -135,6 +145,7 @@ class _FakeRunner:
         self.prompts = []
         self.fail_on = fail_on
         self.replies = replies
+        self.interrupt_on = None
         self.finish_reason, self.reply_limit = None, 512
 
     def input_budget(self, max_new_tokens=None):
@@ -144,10 +155,16 @@ class _FakeRunner:
         self.prompts.append(json.loads(json.dumps(messages)))
         if self.fail_on == len(self.prompts):
             raise RuntimeError("the server went quiet")
+        if self.interrupt_on == len(self.prompts):
+            yield "The first half"
+            raise KeyboardInterrupt
         self.last_prompt_tokens = 7 * len(self.prompts)
         self.last_engine_stats = {"engine_backend": "fake"}
         if self.replies:
-            yield self.replies[(len(self.prompts) - 1) % len(self.replies)]
+            reply = self.replies[(len(self.prompts) - 1) % len(self.replies)]
+            if isinstance(reply, tuple):
+                reply, self.finish_reason = reply
+            yield reply
             return
         yield f"noted point {len(self.prompts)}."
 
@@ -297,7 +314,9 @@ def check_long_runs(tmp, tok, mdl, device):
         assert len(rows) == 4 and len(state.runner.prompts) == 1, (rows, state.runner.prompts)
         assert rows[3]["id"] == "sourdough/loaf 2" and rows[3]["answer"], rows[3]
         assert buf.getvalue().count("skipped, answered in an earlier run") == 2
-        assert cli.answered_turns(str(out)) == {("id", "zeppelin"), ("id", "sourdough/loaf 2")}
+        assert cli.answered_turns(str(out), {"zeppelin"}) == {
+            ("id", "zeppelin", 0), ("id", "zeppelin", 2),
+            ("id", "sourdough/loaf 2")}
         # without --turns-resume the file starts over
         state = make_state(root, tok, mdl, device)
         with redirect_stdout(io.StringIO()):
@@ -449,10 +468,11 @@ def check_scoring(tmp, tok, mdl, device):
         assert 0 < rows[2]["f1"] < 1 and rows[2]["gold"] == "two bar", rows[2]
         mean = round(sum(r["f1"] for r in rows[:3]) / 3, 4)
         assert score == {"scored": 3, "correct": 2, "f1": mean,
+                         "unanswered": 0,
                          "categories": {"128": [2, 2], "256": [0, 1]}}, score
         assert (f"[scored 2/3 correct, mean F1 {mean:.3f}, by category "
                 f"128 2/2, 256 0/1]") in err.getvalue(), err.getvalue()
-        # an explicit field wins, a failed turn scores wrong, its retry
+        # an explicit field wins, a failed turn is counted apart, its retry
         # replaces it in the count
         items = [{"id": "a", "puzzle": "First?", "ref": "alpha"},
                  {"id": "b", "puzzle": "Second?", "ref": "beta", "answer": "decoy"}]
@@ -460,13 +480,16 @@ def check_scoring(tmp, tok, mdl, device):
         out2 = root / "out2.jsonl"
         state = make_state(root, tok, mdl, device, replies=["Alpha.", "Beta."],
                            fail_on=2)
-        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+        err = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(err):
             score = cli.run_turns(state, cli.load_turns(script, gold_field="ref"),
                                   str(out2))
         rows = [json.loads(l) for l in out2.read_text(encoding="utf-8").splitlines()]
-        assert [r["correct"] for r in rows] == [True, False] and "error" in rows[1], rows
+        assert [r["correct"] for r in rows] == [True, None] and "error" in rows[1], rows
         assert rows[1]["item"] == {"answer": "decoy"} and rows[1]["gold"] == "beta", rows[1]
-        assert score["scored"] == 2 and score["correct"] == 1 and not score["categories"], score
+        assert (score["scored"], score["correct"], score["unanswered"]) == (1, 1, 1), score
+        assert "1/1 correct, mean F1 1.000, 1 without an answer]" in err.getvalue(), (
+            err.getvalue())
         state = make_state(root, tok, mdl, device, replies=["Beta."])
         err = io.StringIO()
         with redirect_stdout(io.StringIO()), redirect_stderr(err):
@@ -486,8 +509,8 @@ def check_scoring(tmp, tok, mdl, device):
         cli.SESSIONS_DIR = sessions
     print("F. scoring: the three rules fire in order and the row names the "
           "one that did, a reference under a common or an explicit field "
-          "grades the row and never repeats under item, a failed turn "
-          "scores wrong until its retry, and the run ends with its count "
+          "grades the row and never repeats under item, a failed turn is "
+          "counted apart until its retry, and the run ends with its count "
           "overall and per category on the error stream")
 
 
@@ -830,6 +853,156 @@ def check_background_writer(tmp, tok, mdl, device):
           "question and its reply, and one that was not stored is reported")
 
 
+def check_interrupt(tmp, tok, mdl, device):
+    from salt.chat import cli
+    root = tmp / "stopped"
+    root.mkdir()
+    sessions, cli.SESSIONS_DIR = cli.SESSIONS_DIR, root
+    settle, plan = cli.settle, cli.run_agent_turn
+    items = [{"id": f"i{n}", "puzzle": f"Name lighthouse number {n}."}
+             for n in range(1, 5)]
+    try:
+        def go(name, interrupt_on=None, resume=False, items=items):
+            state = make_state(root, tok, mdl, device)
+            state.runner.interrupt_on = interrupt_on
+            out, said = root / f"{name}.jsonl", io.StringIO()
+            with redirect_stdout(said), redirect_stderr(io.StringIO()):
+                cli.run_turns(state, cli.load_turns(write_items(root, items)),
+                              str(out), resume=resume)
+            return state, read_rows(out), said.getvalue()
+
+        stop = "[interrupted - stopping the run]"
+        state, rows, said = go("reply", interrupt_on=2)
+        assert len(state.runner.prompts) == 2 and said.count(stop) == 1, said
+        assert [(r["id"], r["answer"], r.get("error")) for r in rows] == [
+            ("i1", "noted point 1.", None),
+            ("i2", "The first half", "interrupted")], rows
+        state, rows, said = go("reply", resume=True)
+        assert len(state.runner.prompts) == 3 and stop not in said, said
+        assert said.count("skipped") == 1 and len(rows) == 5, rows
+        assert rows[2]["id"] == "i2" and "error" not in rows[2], rows[2]
+
+        # between two turns, while the last one is still being stored
+        waits = []
+
+        def waiting(state):
+            waits.append(1)
+            if len(waits) == 3:
+                raise KeyboardInterrupt
+            return settle(state)
+
+        cli.settle = waiting
+        state, rows, said = go("between")
+        cli.settle = settle
+        assert len(state.runner.prompts) == 1 and stop in said, said
+        assert [(r["id"], r["answer"], r.get("error")) for r in rows] == [
+            ("i1", "noted point 1.", None), ("i2", None, "interrupted")], rows
+
+        # helpers of a planned turn stopped, and its reply written anyway
+        def planned(state, task):
+            state.last_round = SimpleNamespace(results=[
+                SimpleNamespace(status="ok"), SimpleNamespace(status="aborted")])
+            return "What the first helper said."
+
+        cli.run_agent_turn = planned
+        state, rows, said = go("planned", items=[
+            {"id": "g", "agent": "plan the bank"}, *items])
+        assert not state.runner.prompts and stop in said, said
+        assert [(r["id"], r["error"]) for r in rows] == [("g", "interrupted")], rows
+    finally:
+        cli.settle, cli.run_agent_turn = settle, plan
+        cli.SESSIONS_DIR = sessions
+    print("L. Ctrl-C: it ends the run with the turn it cuts, in a reply, in "
+          "a planned turn and between two turns, the row keeps what was "
+          "written and says it was interrupted, and resume asks it again")
+
+
+def check_unanswered(tmp, tok, mdl, device):
+    from salt.agents.delegate import DelegationResult
+    from salt.chat import cli
+    root = tmp / "unanswered"
+    root.mkdir()
+    sessions, cli.SESSIONS_DIR = cli.SESSIONS_DIR, root
+    offload = cli.run_offload
+    out = root / "out.jsonl"
+
+    def go(items, replies, resume=False):
+        state = make_state(root, tok, mdl, device, replies=replies)
+        state.workers["w"] = SimpleNamespace(
+            runner=SimpleNamespace(finish_reason="length"))
+        err = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(err):
+            score = cli.run_turns(state, cli.load_turns(write_items(root, items)),
+                                  str(out), resume=resume)
+        return len(state.runner.prompts), read_rows(out), score, err.getvalue()
+
+    def say(rows, *keys):
+        return [tuple(r.get(k) for k in keys) for r in rows]
+
+    try:
+        items = [{"id": n, "puzzle": f"Name lighthouse {n}.", "gold": "Fastnet"}
+                 for n in ("whole", "long", "thinking", "silent")]
+        inside = "the reply ended inside its reasoning"
+        asked, rows, score, err = go(items, [
+            ("Fastnet.", "stop"), ("Bell Rock, and then", "length"),
+            ("<think>Fastnet, or perhaps", "length"), ("", "stop")])
+        assert say(rows, "answer", "correct", "reply_end", "error") == [
+            ("Fastnet.", True, None, None),
+            ("Bell Rock, and then", False, "length", None),
+            ("", None, "length", inside),
+            ("", None, None, "the reply was empty")], rows
+        assert rows[2]["think"] == "Fastnet, or perhaps", rows[2]
+        assert (score["scored"], score["correct"], score["unanswered"]) == (2, 1, 2), score
+        assert "scored 1/2 correct" in err and "2 without an answer]" in err, err
+        asked, rows, score, err = go(items, [("Fastnet.", "stop")], resume=True)
+        assert asked == 2 and say(rows[4:], "id", "correct") == [
+            ("thinking", True), ("silent", True)], rows
+        assert (score["scored"], score["correct"], score["unanswered"]) == (4, 3, 0), score
+
+        # a worker that failed, one that was cut and one that only thought
+        came = iter([("dead", "", "connection refused"),
+                     ("ok", "<think>why</think>Fastnet, in", ""),
+                     ("ok", "<think>Fastnet, I", "")])
+        cli.run_offload = lambda state, task, target, ingest: DelegationResult(
+            1, "w", task, *next(came))
+        tasks = [{"id": f"t{n}", "offload": "Name one.", "gold": "Fastnet"}
+                 for n in range(3)]
+        _, rows, score, err = go(tasks, None)
+        assert say(rows, "answer", "status", "correct", "reply_end", "error") == [
+            ("", "dead", None, None, "connection refused"),
+            ("Fastnet, in", "ok", True, "length", None),
+            ("", "ok", None, "length", inside)], rows
+        assert rows[1]["think"] == "why" and score["unanswered"] == 2, rows[1]
+
+        # two items with one id, and rows as an earlier version left them
+        items = [{"id": "x", "puzzle": "First?", "gold": "one"},
+                 {"id": "x", "puzzle": "Second?", "gold": "two"},
+                 {"puzzle": "Third?", "gold": "three"},
+                 {"id": "w", "offload": "Fourth?"}]
+        earlier = [{"id": "x", "turn": 0, "answer": "one", "gold": "one",
+                    "correct": True, "match": "exact", "f1": 1.0},
+                   {"id": "x", "turn": 1, "answer": "", "gold": "two",
+                    "correct": False, "match": None, "f1": 0.0},
+                   {"id": None, "turn": 2, "answer": "three", "gold": "three",
+                    "correct": True, "match": "exact", "f1": 1.0},
+                   {"id": "w", "turn": 3, "answer": "", "status": "timeout"}]
+        out.write_text("".join(json.dumps(r) + "\n" for r in earlier),
+                       encoding="utf-8")
+        came = iter([("ok", "A fourth answer.", "")])
+        asked, rows, score, err = go(items, [("Two.", "stop")], resume=True)
+        assert asked == 1 and say(rows[4:], "id", "turn", "answer") == [
+            ("x", 1, "Two."), ("w", 3, "A fourth answer.")], rows
+        assert (score["scored"], score["correct"], score["unanswered"]) == (3, 3, 0), score
+    finally:
+        cli.run_offload = offload
+        cli.SESSIONS_DIR = sessions
+    print("M. items without an answer: a row says when its reply was cut, "
+          "one that ended inside its reasoning, came back empty or went to "
+          "a worker that failed says why and is counted apart from a wrong "
+          "one, resume asks exactly those again, items that share an id "
+          "stay apart, and rows of an earlier version resume the same way")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--device", default="cpu")
@@ -850,6 +1023,8 @@ def main():
         check_reply_end(tmp, tok, mdl, args.device)
         check_control_codes(tmp, tok, mdl, args.device)
         check_background_writer(tmp, tok, mdl, args.device)
+        check_interrupt(tmp, tok, mdl, args.device)
+        check_unanswered(tmp, tok, mdl, args.device)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("PASS")
