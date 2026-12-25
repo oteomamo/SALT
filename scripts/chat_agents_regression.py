@@ -3529,9 +3529,9 @@ def check_think_handling(tmp, tok, mdl):
 # the same commit
 TEMPLATE_HASHES = {
     "orchestrator_schema.md":
-        "1d28d68a1972d203b0755f88dab2a99b31f2ee92d3d9442c3f17fc11174292b7",
+        "05f4a31312f288dcf2830d3ecdd37e1055ea0424d71f7d9203796fb5fab546ab",
     "orchestrator_plain.md":
-        "afa78ff1194dad4224ef82d7acd9138307ecf3721cf277fc077a2742dca93b03",
+        "3d9aac40b8262385de8306676eb5432fa226390929f0c62a944da7b3cb2e5000",
 }
 
 
@@ -3562,7 +3562,7 @@ def check_templates():
             encoding="utf-8"), (
             f"{path.name} is not package data, so an installed wheel would "
             f"fall back to the built-in wording")
-        for field in ("{targets}",):
+        for field in ("{targets}", "{limit}"):
             assert field in raw, f"{path.name} names no {field}"
     assert "{answer_example}" in P.TEMPLATES["plain"].read_text(
         encoding="utf-8"), "the plain template shows no example"
@@ -3597,8 +3597,12 @@ def check_templates():
     # a missing template costs the wording, never the round
     real, P.TEMPLATES["plain"] = P.TEMPLATES["plain"], Path("/nonexistent.md")
     try:
-        fallen = P.orchestrator_instructions(GUIDED_PLAIN, ["w"])
+        fallen = P.orchestrator_instructions(GUIDED_PLAIN, ["w"], 3)
         assert "JSON object" in fallen and "- w" in fallen, fallen
+        assert "no more than 3 pieces" in fallen, fallen
+        wide = P.orchestrator_instructions(GUIDED_PLAIN, ["w"], 20)
+        assert "no more than 8 pieces" in wide, (
+            "the planner was offered more pieces than one plan can hold")
     finally:
         P.TEMPLATES["plain"] = real
     print(f"39. orchestrator instructions: two templates chosen by what "
@@ -6401,7 +6405,7 @@ def check_second_round(tmp, tok, mdl):
             # the follow-up saw what the first round produced
             asked = state.runner.prompts[1][-1]["content"]
             assert f"{O.QUOTE}{said}" in asked.splitlines(), asked
-            assert O.FOLLOW_UP_ASK in asked, asked
+            assert O.FOLLOW_UP_ASK.format(left=3) in asked, asked
             written = state.runner.prompts[2][-1]["content"]
             assert "2 pieces, all answered." in written, written[:60]
             record = state.last_round
@@ -6447,28 +6451,34 @@ def check_second_round(tmp, tok, mdl):
             with redirect_stdout(io.StringIO()):
                 cli.close_ingest(state)
 
-        # the turn's caps hold ACROSS rounds: two pieces allowed, two
-        # asked for first, so the second round gets nothing
+        # the turn's caps hold ACROSS rounds: with two pieces allowed, a
+        # second round gets what the first one left, and a first one that
+        # left nothing is not asked about another
         wide = json.dumps(
             {"version": P.SCHEMA, "action": "delegate",
              "subtasks": [{"id": "1", "task": "a", "target": "w"},
                           {"id": "2", "task": "b", "target": "w"}]})
-        state = canned_state(tmp, "round_capped", tok, mdl,
-                             [wide, plan_two, final], roster,
-                             flags=["--agent-rounds", "2",
-                                    "--agent-max-delegations", "2"])
-        try:
-            before = s.httpd.posts
-            agent_line(state, f"/agent {ask}")
-            assert s.httpd.posts == before + 2, (
-                f"the second round bought itself a fresh budget: "
-                f"{s.httpd.posts - before} calls")
-            out = [r.status for r in state.last_round.results]
-            assert out == ["ok", "ok", "stopped"], out
-            assert state.last_round.rounds == 2, state.last_round
-        finally:
-            with redirect_stdout(io.StringIO()):
-                cli.close_ingest(state)
+        for name, plans, statuses in (
+                ("capped", [plan_one, wide], ["ok", "ok", "stopped"]),
+                ("spent", [wide], ["ok", "ok"])):
+            state = canned_state(tmp, f"round_{name}", tok, mdl,
+                                 [*plans, final], roster,
+                                 flags=["--agent-rounds", "2",
+                                        "--agent-max-delegations", "2"])
+            try:
+                before = s.httpd.posts
+                agent_line(state, f"/agent {ask}")
+                assert s.httpd.posts == before + 2, (
+                    f"the second round bought itself a fresh budget: "
+                    f"{s.httpd.posts - before} calls")
+                out = [r.status for r in state.last_round.results]
+                assert out == statuses, out
+                assert state.last_round.rounds == len(plans), state.last_round
+                assert len(state.runner.prompts) == len(plans) + 1, (
+                    "a turn with nothing left was asked for more pieces")
+            finally:
+                with redirect_stdout(io.StringIO()):
+                    cli.close_ingest(state)
     print("57. a second round: an orchestrator that has seen what came "
           "back may ask for one more thing and never a third, a depth no "
           "turn can run is refused at launch, what it says when nothing "
@@ -10610,7 +10620,7 @@ def check_round_context(tmp, tok, mdl):
             agent_line(state, f"/agent {ask}")
             calls = state.runner.prompts
             assert len(calls) == 4, [c[-1]["content"][-90:] for c in calls]
-            asked = (f"{O.ASK_HEADER}{ask}", O.FOLLOW_UP_ASK,
+            asked = (f"{O.ASK_HEADER}{ask}", O.FOLLOW_UP_ASK.format(left=3),
                      f"{O.ASK_HEADER}{ask}", "material above it.")
             for name, call, end in zip(
                     ("plan", "follow-up", "write-up", "checker"), calls,
@@ -11309,6 +11319,114 @@ def check_lone_piece(tmp, tok, mdl):
           "that is left")
 
 
+def check_round_settings(tmp, tok, mdl):
+    """A planned round keeps to what the session and its route allow."""
+    from salt.agents import orchestrator as O
+    from salt.agents import personas as PS
+    from salt.agents import route as RT
+
+    ask = "size the battery for a winter evening"
+
+    class Says(RT.RoutePolicy):
+        def decide(self, signals):
+            seen.append(signals)
+            return {"plan": True, "targets": ["coder", "nobody"]}
+
+    with Stub(cards=CARDS, pieces=("half a",), stall=25) as hush, \
+            Stub(cards=CARDS, pieces=("nine kWh",)) as good:
+        with Stub(cards=CARDS) as gone:
+            state = canned_state(
+                tmp, "round_settings", tok, mdl, [],
+                three_worker_roster((("x", good.url), ("w", hush.url),
+                                     ("gone", gone.url)), tmp),
+                flags=("--offload-budget-pct", "0.9", "--agent"))
+            with redirect_stdout(io.StringIO()):
+                for name in ("w", "gone", "x"):
+                    state.worker(name).ready()
+        state.worker("w").ready().read_timeout = 0.3
+
+        def planned(target, limit=4, allowed=None, spent=None):
+            """What one planned turn left in the history and of its limit."""
+            state.agent_max_delegations = limit
+            state.runner.canned = CannedReplies([json.dumps(
+                {"action": "delegate", "subtasks": [
+                    {"id": "1", "task": ask, "target": target}]})])
+            state.runner.prompts.clear()
+            n = state.delegation_stats["n"]
+            limits = cli.agent_limits(state)
+            round_ = cli.AgentRound(ask, limits, allowed=allowed)
+            with redirect_stdout(io.StringIO()):
+                cli.chat_turn(state, ask, reply_fn=round_)
+            head = " ".join(state.runner.prompts[0][0]["content"].split())
+            assert f"for no more than {limit}." in head, head[-400:]
+            rows = L.read(state.trie.cache_dir).records[n:]
+            assert state.delegation_stats["n"] == n + len(rows), (
+                "/stats and the history disagree")
+            left = O.remaining(limits, round_.results, time.time())
+            assert left.max_delegations_per_turn == limit - (
+                len(rows) if spent is None else spent), left
+            return [(r["target"], r["status"]) for r in rows]
+
+        try:
+            # a piece run again is two delegations to the turn's limit, to
+            # the history and to /stats, but one that reached nobody costs
+            # nothing of the limit
+            assert planned("w") == [("w", "timeout"), ("x", "ok")]
+            assert planned("w", limit=1) == [("w", "timeout")]
+            assert planned("gone", limit=1, spent=1) == [("gone", "dead"),
+                                                         ("x", "ok")]
+
+            # the helpers a route named are the ones a plan may name and
+            # the ones a second try may go to
+            assert planned("w", allowed=("w",)) == [("w", "timeout")]
+            assert planned("x", allowed=("w",)) == []
+
+            # a planned piece is handed as much of the conversation as the
+            # same task handed over by hand
+            agent_line(state, f"/offload @x {ask}")
+            assert planned("x") == [("x", "ok")]
+            by_hand, piece = (r["context_stats"]["n_selected"] for r in
+                              L.read(state.trie.cache_dir).records[-2:])
+            assert piece >= by_hand > 3, (by_hand, piece)
+
+            # one whose memory cannot be selected fails by itself
+            real = O.build_context
+            O.build_context = lambda state, req: (
+                1 / 0 if req.task == "broken" else real(state, req))
+            try:
+                out = O.execute(state, plan_of(("broken", "x"), (ask, "x")))
+            finally:
+                O.build_context = real
+            assert [r.status for r in out] == ["error", "ok"], out
+            assert "ZeroDivisionError" in out[0].error, out[0]
+
+            # personas are helpers to a route as they are to a plan
+            state.roster, seen = None, []
+            state.personas = PS.bind(PS.load_personas([str(PS.sample_dir())]))
+            state.route_policy = Says()
+            state.runner.canned = CannedReplies([json.dumps(
+                {"action": "delegate", "subtasks": [
+                    {"id": "1", "task": ask, "target": "coder"}]})])
+            with redirect_stdout(io.StringIO()):
+                cli.agent_line(state, ask)
+            decision, why = state.last_route
+            assert decision.plan and decision.targets == ("coder",), why
+            assert [(r.target, r.status) for r in state.last_round.results
+                    ] == [("coder", "ok")], state.last_round.results
+            n = sum(p.is_target for p in state.personas.values())
+            assert [seen[0][k] for k in ("n_workers", "n_workers_ready",
+                                         "worker_kinds")] == [n] * 3, seen[0]
+        finally:
+            with redirect_stdout(io.StringIO()):
+                cli.close_ingest(state)
+    print("103. a round within its settings: a piece run again is counted "
+          "and filed unless it cost nothing, a plan and a second try keep "
+          "to the helpers a route named, planned pieces take "
+          "--offload-budget-pct, one without its memory fails by itself, "
+          "the planner is told how many pieces it may ask for, and a "
+          "session whose only helpers are personas can be routed")
+
+
 def local_tokenizer():
     """The encoder's tokenizer files on disk, so a stub worker opens its
     tokenizer the way a registered model does, without the network."""
@@ -11435,6 +11553,7 @@ def main():
         check_other_marks(tmp, tok, mdl)
         check_verdict_shown(tmp, tok, mdl)
         check_lone_piece(tmp, tok, mdl)
+        check_round_settings(tmp, tok, mdl)
         check_add_config(tmp)
         print("PASS")
     finally:

@@ -36,7 +36,7 @@ SCHEMA = "salt-route-signals/1"
 # downstream of anything this decides
 ASK_KEYS = ("ask_words", "ask_questions", "ask_sentences", "ask_lines",
             "ask_list_items", "ask_names_worker")
-# who is available to help, read off the roster the session already holds
+# who is available to help: the roster's workers and the target personas
 ROSTER_KEYS = ("n_workers", "n_workers_ready", "n_workers_busy",
                "worker_kinds")
 # what the last round did. Everything here is a consequence of a routing
@@ -86,12 +86,12 @@ def ask_signals(ask):
             "ask_names_worker": _AT_NAME in text}
 
 
-def _kind(entry):
-    """What a worker is FOR, as the planner is shown it. The notes are
+def _kind(note):
+    """What a helper is FOR, as the planner is shown it. The notes are
     the whole lever: an orchestrator concentrates on one helper unless
-    the roster describes disjoint jobs, so a roster of clones never fans
-    out however the ask is phrased."""
-    return " ".join((entry.notes or entry.alias or entry.name).lower().split())
+    they describe disjoint jobs, so a roster of clones never fans out
+    however the ask is phrased."""
+    return " ".join(note.lower().split())
 
 
 def roster_signals(state):
@@ -101,18 +101,18 @@ def roster_signals(state):
     a signal would make building the signals cost a connection, and a
     policy that has not decided anything yet has not earned one.
     """
+    from salt.agents.orchestrator import targets_for
     from salt.agents.worker import BUSY
-    roster = getattr(state, "roster", None)
-    workers = list(getattr(roster, "workers", ()) or ())
+    helpers = targets_for(state)
     ready, busy, kinds = 0, 0, set()
-    for entry in workers:
-        handle = state.worker(entry.name)
+    for name, note in helpers:
+        handle = state.worker(name)
         if handle.opened() is not None:
             ready += 1
-            kinds.add(_kind(entry))
+            kinds.add(_kind(note))
         if handle.state == BUSY:
             busy += 1
-    return {"n_workers": len(workers),
+    return {"n_workers": len(helpers),
             "n_workers_ready": ready,
             "n_workers_busy": busy,
             "worker_kinds": len(kinds)}
@@ -202,15 +202,15 @@ class Ceiling:
 
 
 def ceiling(state):
-    """The session's own flags and roster as a ceiling."""
-    roster = getattr(state, "roster", None)
-    workers = tuple(e.name for e in getattr(roster, "workers", ()) or ())
-    ready = tuple(name for name in workers
+    """The session's own flags and helpers as a ceiling."""
+    from salt.agents.orchestrator import targets_for
+    helpers = tuple(name for name, _ in targets_for(state))
+    ready = tuple(name for name in helpers
                   if state.worker(name).opened() is not None)
     return Ceiling(max_pieces=getattr(state, "agent_max_delegations", 4),
                    max_wall_s=getattr(state, "agent_max_wall", 600.0),
                    rounds=getattr(state, "agent_rounds", 1),
-                   targets=workers, ready=ready)
+                   targets=helpers, ready=ready)
 
 
 def check(proposal):
@@ -263,8 +263,8 @@ def guard(decision, ceiling_, why=None):
     """A checked decision made safe to act on, and the reasons it moved.
 
     Clamps DOWN and never up. Refuses to plan when nobody is ready or
-    when the pieces have been clamped to none, drops a target the roster
-    does not carry, and never raises: a route policy having a bad turn
+    when the pieces have been clamped to none, drops a target the session
+    does not have, and never raises: a route policy having a bad turn
     costs the turn nothing, exactly as a round having one does.
     """
     notes = [] if why is None else why

@@ -18,7 +18,7 @@ else.
 - A helper is given this conversation's memory selected for its own
   task, and nothing else. It cannot see your plan or the other pieces,
   so each task has to stand alone.
-- Ask for as few pieces as the question needs. Two good ones beat six
-  that overlap.
+- Ask for as few pieces as the question needs, and for no more than
+  {limit}. Two good ones beat six that overlap.
 - "query" changes what memory a piece is selected for, when the task
   itself is a poor thing to search a conversation with.

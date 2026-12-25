@@ -120,6 +120,8 @@ class DelegationResult:
     context: DelegationContext = None
     t_start: float = 0.0
     t_end: float = 0.0
+    # the try this one replaced, when the piece was run a second time
+    first: object = None
 
     @property
     def ok(self):

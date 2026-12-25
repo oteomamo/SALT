@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.159
+## 3.0.0 - 3.0.160
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -521,6 +521,12 @@ the details, and the 2.11 section below lists each step.
   under the reply, with `--agent` as well as after `/agent`, and
   `/stats` counts the verdicts. Models that can switch their reasoning
   off are asked to while they check, so they get as far as a verdict.
+- **3.0.160** A planned turn now keeps to the session's settings: a
+  piece that is run again on another worker counts in
+  `--agent-max-delegations` and is in the history,
+  `--offload-budget-pct` applies to planned pieces, and the planning
+  model is told how many pieces it may ask for. Turns of a session whose
+  only helpers are personas can be routed to planning.
 
 ## 2.11.0 - 2.11.123
 

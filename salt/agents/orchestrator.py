@@ -424,7 +424,7 @@ def targets_for(state, allowed=None):
 
 
 def planning_messages(capability, ask, memory_block="", targets=(),
-                      recent=(), attached=""):
+                      recent=(), attached="", limit=protocol.MAX_SUBTASKS):
     """What a planning call is: the standing instructions with the files
     given in full, the latest messages, then this session's memory with
     the question under it.
@@ -438,13 +438,13 @@ def planning_messages(capability, ask, memory_block="", targets=(),
         body = f"{memory_block}\n\n{body}"
     return [{"role": "system",
              "content": protocol.orchestrator_instructions(
-                 capability, targets) + attached},
+                 capability, targets, limit) + attached},
             *recent,
             {"role": "user", "content": body}]
 
 
 def plan(state, ask, memory_block="", endpoint=None, allowed=None,
-         recent=(), attached=""):
+         recent=(), attached="", limit=protocol.MAX_SUBTASKS):
     """What this turn should do, decided once.
 
     Returns the protocol's outcome rather than the bare directive: a
@@ -459,7 +459,7 @@ def plan(state, ask, memory_block="", endpoint=None, allowed=None,
             "the turn with")
     messages = planning_messages(endpoint.capability, ask, memory_block,
                                  targets_for(state, allowed), recent,
-                                 attached)
+                                 attached, limit)
     return protocol.ask_directive(endpoint.send, messages,
                                   guided=endpoint.guided)
 
@@ -482,6 +482,20 @@ def delegated_tokens(result):
     return int((result.usage or {}).get("output_tokens") or 0)
 
 
+def attempts(results):
+    """Every call these pieces took, in order: one for a piece that ran,
+    two for one that was run again on another worker."""
+    return [call for r in results for call in (r.first, r)
+            if call is not None and call.ran]
+
+
+def charged(results):
+    """How many of these calls count in the turn's limit: all but the
+    ones that reached nobody, which cost nothing."""
+    return sum(call.status != "dead" or bool(call.text)
+               for call in attempts(results))
+
+
 def stop_reason(limits, results, spent, started):
     """Why this round should stop before the next subtask, or None.
 
@@ -489,10 +503,9 @@ def stop_reason(limits, results, spent, started):
     reached costs nothing further, and the subtask that would have
     crossed it is reported as stopped rather than half done.
     """
-    ran = [r for r in results if r.ran]
-    if any(r.status == "aborted" for r in ran):
+    if any(r.status == "aborted" for r in results):
         return "the round was interrupted"
-    if len(ran) >= limits.max_delegations_per_turn:
+    if charged(results) >= limits.max_delegations_per_turn:
         return (f"this turn's limit of {limits.max_delegations_per_turn} "
                 f"delegations is used up")
     if spent >= limits.max_total_delegated_tokens:
@@ -516,9 +529,11 @@ def request_timeout(state, entry):
 
 def subtask_request(state, subtask, entry, switches=None):
     """One subtask as a delegation this session can send."""
+    budget = (getattr(state, "offload_budget_pct", None)
+              if subtask.budget_pct is None else subtask.budget_pct)
     return DelegationRequest(task=subtask.task, target=subtask.target,
                              context_query=subtask.query,
-                             budget_pct=subtask.budget_pct,
+                             budget_pct=budget,
                              max_tokens=subtask.max_tokens,
                              ingest=bool(getattr(state, "offload_ingest",
                                                  False)),
@@ -527,13 +542,17 @@ def subtask_request(state, subtask, entry, switches=None):
                              think=session_think(state, thinking.PIECE))
 
 
-def worker_entry(state, name):
+def worker_entry(state, name, allowed=None):
     """The roster entry a subtask names, refused by name when the plan
-    invented one or reached for the model doing the planning."""
+    invented one, reached for the model doing the planning, or for a
+    helper this turn's route left out."""
     entry = state.worker(name).entry
     if entry.role != "worker":
         raise RosterError(f"{name!r} is this roster's {entry.role}, not a "
                           f"worker a task can be handed to.")
+    if allowed is not None and name not in allowed:
+        raise RosterError(f"{name!r} is not one of the helpers this turn "
+                          f"may use.")
     return entry
 
 
@@ -579,14 +598,14 @@ def spread(state, subtasks):
 RETRY_STATUSES = ("timeout", "dead")
 
 
-def retarget_candidate(state, failed_target):
+def retarget_candidate(state, failed_target, allowed=None):
     """A different set of weights to re-run a quiet piece on, or None:
-    the first target that answers for different underlying weights and
-    whose handle opens right now. A persona riding the same dead
-    worker is the same dead worker under another name, which is what
-    the underlying test is for."""
+    the first target this turn may name that answers for different
+    underlying weights and whose handle opens right now. A persona riding
+    the same dead worker is the same dead worker under another name, which
+    is what the underlying test is for."""
     was = underlying(state, failed_target)
-    for name, _ in targets_for(state):
+    for name, _ in targets_for(state, allowed):
         if name == failed_target or underlying(state, name) == was:
             continue
         try:
@@ -599,7 +618,7 @@ def retarget_candidate(state, failed_target):
 
 
 def retarget(state, subtask, failed, limits, results, spent, started,
-             switches=None):
+             switches=None, allowed=None):
     """One more try for a piece whose worker went quiet or died, on
     different weights, under what is left of the turn's allowance.
 
@@ -607,15 +626,15 @@ def retarget(state, subtask, failed, limits, results, spent, started,
     counted, and a piece that failed on two sets of weights is a piece
     the write-up should name as missing rather than keep waiting on.
     The re-run's answer stands in the plan's slot with the first
-    attempt's fate written on it, so a reader of the round still sees
-    the journey. Returns the replacement result, or None when nothing
-    was retried.
+    attempt behind it and its fate written on it, so a reader of the
+    round still sees the journey. Returns the replacement result, or None
+    when nothing was retried.
     """
     if failed is None or failed.status not in RETRY_STATUSES:
         return None
     if stop_reason(limits, results, spent, started):
         return None
-    name = retarget_candidate(state, failed.target)
+    name = retarget_candidate(state, failed.target, allowed)
     if name is None:
         return None
     try:
@@ -629,11 +648,11 @@ def retarget(state, subtask, failed, limits, results, spent, started,
             f"{OUTCOMES.get(failed.status, failed.status)}")
     if failed.error:
         note += f": {failed.error}"
-    return replace(second, error=second.error or note)
+    return replace(second, error=second.error or note, first=failed)
 
 
 def execute(state, directive, limits=None, on_result=None, parallel=None,
-            switches=None):
+            switches=None, allowed=None):
     """Run a directive's subtasks and report on every one of them.
 
     What comes back is a result per subtask in plan order, always the
@@ -655,11 +674,14 @@ def execute(state, directive, limits=None, on_result=None, parallel=None,
     if parallel is None:
         parallel = spread(state, subtasks)
     if parallel:
-        return execute_together(state, subtasks, limits, on_result, switches)
-    return execute_in_turn(state, subtasks, limits, on_result, switches)
+        return execute_together(state, subtasks, limits, on_result, switches,
+                                allowed)
+    return execute_in_turn(state, subtasks, limits, on_result, switches,
+                           allowed)
 
 
-def execute_in_turn(state, subtasks, limits, on_result=None, switches=None):
+def execute_in_turn(state, subtasks, limits, on_result=None, switches=None,
+                    allowed=None):
     """One at a time: every subtask's context is selected, sent and
     answered before the next one is looked at, and the time limit ends
     the one that is running."""
@@ -671,7 +693,7 @@ def execute_in_turn(state, subtasks, limits, on_result=None, switches=None):
             result = not_run(subtask, STOPPED, reason)
         else:
             try:
-                entry = worker_entry(state, subtask.target)
+                entry = worker_entry(state, subtask.target, allowed)
             except RosterError as exc:
                 result = not_run(subtask, REFUSED, str(exc))
             else:
@@ -679,8 +701,9 @@ def execute_in_turn(state, subtasks, limits, on_result=None, switches=None):
                                                           entry, switches),
                                    stop)
                 spent += delegated_tokens(result)
-                second = retarget(state, subtask, result, limits, results,
-                                  spent, started, switches)
+                second = retarget(state, subtask, result, limits,
+                                  results + [result], spent, started,
+                                  switches, allowed)
                 if second is not None:
                     result = second
                     spent += delegated_tokens(second)
@@ -765,15 +788,19 @@ def hand_over(state, request, stop):
     way several are, so the clock ends a call that has gone silent too.
     The session's own chat model answers on this thread, where the clock
     is looked at between two bits of its reply."""
+    try:
+        context = build_context(state, request)
+    except Exception as exc:
+        return not_run(request, "error", f"{type(exc).__name__}: {exc}")
     if rides_chat(state, request.target):
-        return delegate(state, request, stop=stop)
-    context = build_context(state, request)
+        return delegate(state, request, context=context, stop=stop)
     state.delegation_seq += 1
     job = (0, request, context, state.delegation_seq)
     return hand_out(state, [job], stop, None)[0]
 
 
-def execute_together(state, subtasks, limits, on_result=None, switches=None):
+def execute_together(state, subtasks, limits, on_result=None, switches=None,
+                     allowed=None):
     """Every piece at once, and the round waits for all of them.
 
     The division of labour is the whole design. This thread owns the
@@ -814,7 +841,7 @@ def execute_together(state, subtasks, limits, on_result=None, switches=None):
                 f"delegations is used up")
             continue
         try:
-            entry = worker_entry(state, subtask.target)
+            entry = worker_entry(state, subtask.target, allowed)
         except RosterError as exc:
             results[index] = not_run(subtask, REFUSED, str(exc))
             continue
@@ -849,7 +876,7 @@ def execute_together(state, subtasks, limits, on_result=None, switches=None):
             for index, subtask in enumerate(subtasks):
                 second = retarget(state, subtask, results[index], limits,
                                   [r for r in results if r is not None],
-                                  spent, started, switches)
+                                  spent, started, switches, allowed)
                 if second is not None:
                     results[index] = second
                     spent += delegated_tokens(second)
@@ -1106,26 +1133,29 @@ class ModelPolicy(SwitchPolicy):
 FOLLOW_UP_ASK = (
     "Those are the pieces you asked for, and what came back. If "
     "something you need is still missing, name the pieces that would "
-    "fill it and the helper each one goes to. If nothing is, answer, and "
-    "the round will write itself up from what it already has.")
+    "fill it, no more than {left}, and the helper each one goes to. If "
+    "nothing is, answer, and the round will write itself up from what it "
+    "already has.")
 
 
 def follow_up_messages(ask, results, capability, targets=(), recent=(),
-                       attached=""):
+                       attached="", limit=protocol.MAX_SUBTASKS):
     """The one question a second round is: here is what came back, is
     anything still missing. The same instructions the plan was asked
-    under, so the model is answering in the shape it already knows."""
+    under, so the model is answering in the shape it already knows, and
+    how many pieces are left of the turn's limit."""
+    left = min(limit - charged(results), protocol.MAX_SUBTASKS)
     return [{"role": "system",
              "content": protocol.orchestrator_instructions(
-                 capability, targets) + attached},
+                 capability, targets, limit) + attached},
             *recent,
             {"role": "user",
              "content": (f"{results_block(results)}\n\n{ASK_HEADER}{ask}\n\n"
-                         f"{FOLLOW_UP_ASK}")}]
+                         f"{FOLLOW_UP_ASK.format(left=left)}")}]
 
 
 def follow_up(state, ask, results, endpoint=None, allowed=None,
-              recent=(), attached=""):
+              recent=(), attached="", limit=protocol.MAX_SUBTASKS):
     """Ask the orchestrator, once, whether the round needs anything else.
 
     Once is the whole design. A model that can ask for more can ask
@@ -1146,7 +1176,8 @@ def follow_up(state, ask, results, endpoint=None, allowed=None,
     return protocol.ask_directive(
         endpoint.send,
         follow_up_messages(ask, results, endpoint.capability,
-                           targets_for(state, allowed), recent, attached),
+                           targets_for(state, allowed), recent, attached,
+                           limit),
         guided=endpoint.guided)
 
 
@@ -1158,12 +1189,11 @@ def remaining(limits, results, started):
     runs one level deep whatever the turn was allowed, because the depth
     that let it happen has already been spent on it.
     """
-    ran = [r for r in results if r.ran]
-    spent = sum(delegated_tokens(r) for r in ran)
+    spent = sum(delegated_tokens(r) for r in attempts(results))
     return replace(
         limits,
         max_delegations_per_turn=max(
-            0, limits.max_delegations_per_turn - len(ran)),
+            0, limits.max_delegations_per_turn - charged(results)),
         max_wall_s=max(0.0, limits.max_wall_s - (time.time() - started)),
         max_total_delegated_tokens=max(
             0, limits.max_total_delegated_tokens - spent),

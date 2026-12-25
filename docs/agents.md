@@ -364,11 +364,13 @@ connect at all counts as dead here from the first one, before the two
 failures that condemn the worker, because nothing arrived and so nothing
 is duplicated by asking somebody else. Two personas on one
 worker never count as different, since they are one queue under two
-names. The re-run's answer stands in the piece's place with the first
-attempt's fate written on it, it is paid for out of the same turn
-allowance, and a turn with nothing left retries nothing. A piece that
-failed on two sets of weights is reported as missing, which the
-write-up then says in as many words.
+names, and a turn whose route named its helpers asks only those. The
+re-run's answer stands in the piece's place with the first attempt's
+fate written on it. Both tries are in `delegations.jsonl`, and both count
+in the turn's limit, except one that reached nobody, which cost nothing.
+A turn with nothing left retries nothing. A piece that failed on two sets
+of weights is reported as missing, which the write-up then says in as
+many words.
 
 ## Handing over a task
 
@@ -449,9 +451,10 @@ answer the wrong question with confidence.
 
 Two more knobs bound the same exchange from the other side.
 `--offload-budget-pct` sets the memory budget a delegation selects
-under, so a worker can be handed more or less of the conversation than a
-chat turn gets, and `--offload-timeout` says how long to wait on a
-worker that goes quiet. A roster entry that names a timeout of its own
+under, whether you handed the task over or a planned turn did, so a
+worker can be given more or less of the conversation than a chat turn
+gets, and `--offload-timeout` says how long to wait on a worker that goes
+quiet. A roster entry that names a timeout of its own
 keeps it, because how long a model takes is a fact about that model
 rather than about the session asking.
 
@@ -621,14 +624,15 @@ refusing to start.
 
 The rules are written in the same language the switch rules are, over a
 wider set of signals: the conversation, the ask itself, who is ready to
-help, and what the last round did. A rule can turn planning off, cap how
+help, and what the last round did. A target persona counts as a helper
+like a worker of the roster does. A rule can turn planning off, cap how
 many pieces the plan may hand out, shorten the wall clock, or name the
 helpers its plan may use.
 
 A decision can only spend less than the flags already allow. Whatever a
 rule proposes is clamped against `--agent-max-delegations`,
-`--agent-max-wall` and `--agent-rounds`, a helper the roster does not
-carry is dropped, and a plan left with nobody to plan with becomes a
+`--agent-max-wall` and `--agent-rounds`, a helper this session does not
+have is dropped, and a plan left with nobody to plan with becomes a
 plain turn. The reason for every clamp is kept and printed.
 
 The strongest rule to write is not about the size of the ask. It is
@@ -709,8 +713,9 @@ on top of that.
 once for one more thing before the turn is written up. Pieces it names
 then run under what is left of the turn's own limits rather than a fresh
 set, so a second round cannot buy itself a new budget by being a second
-round. There is no third. A model that says nothing is missing ends the
-turn there, and what it said is not mistaken for the answer.
+round, and a turn that has none of its pieces left is not asked. There is
+no third. A model that says nothing is missing ends the turn there, and
+what it said is not mistaken for the answer.
 
 ### Where a round reasons
 
@@ -740,14 +745,15 @@ never an answer however long it is allowed to run.
 ### What one round may cost
 
 `--agent-max-delegations` sets how many pieces one turn may hand out,
-four by default. `--agent-max-wall` sets how long it may spend doing it,
-ten minutes by default. When a limit is reached, what has already been
-answered is kept and the pieces that have not begun report themselves as
-not attempted. The time limit also ends every piece that is still going,
-whether it runs by itself or beside others, even when its worker has not
-said a word yet. It keeps what arrived and comes back as a timeout, and
-the worker is left usable. A piece on the chat model itself ends with
-the next word it writes.
+four by default. The model that plans is told the number, and a second
+try of a piece counts as well. `--agent-max-wall` sets how long the turn
+may spend doing it, ten minutes by default. When a limit is reached, what
+has already been answered is kept and the pieces that have not begun
+report themselves as not attempted. The time limit also ends every piece
+that is still going, whether it runs by itself or beside others, even
+when its worker has not said a word yet. It keeps what arrived and comes
+back as a timeout, and the worker is left usable. A piece on the chat
+model itself ends with the next word it writes.
 
 `--offload-ingest-cap` bounds what one helper's answer may add to memory
 when `--offload-ingest` is on, 2000 characters by default and 0 for all

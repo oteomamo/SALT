@@ -439,8 +439,9 @@ TEMPLATES = {"schema": Path(__file__).resolve().parent /
                       "orchestrator_plain.md"}
 FALLBACK_TEMPLATE = ("Decide how the question under ASK: gets answered. "
                      "Reply with one JSON object and nothing else, either "
-                     "{answer_example} or {delegate_example}. The helpers "
-                     "you may use are:\n{targets}")
+                     "{answer_example} or {delegate_example}. Ask for no "
+                     "more than {limit} pieces. The helpers you may use "
+                     "are:\n{targets}")
 
 
 def template_for(capability):
@@ -462,8 +463,9 @@ def target_lines(targets):
     return "\n".join(rows) or "- (none: this session reaches no helpers)"
 
 
-def orchestrator_instructions(capability, targets=()):
-    """The system prompt an orchestrating model is given.
+def orchestrator_instructions(capability, targets=(), limit=MAX_SUBTASKS):
+    """The system prompt an orchestrating model is given, with the number
+    of pieces the turn may hand out in it.
 
     Read per call, like the worker prompt, so the wording can be tuned
     live, and tolerant of a missing file: a round must not die over one.
@@ -477,6 +479,7 @@ def orchestrator_instructions(capability, targets=()):
     except (OSError, ValueError, KeyError):
         body = FALLBACK_TEMPLATE
     return body.format(targets=target_lines(targets),
+                       limit=min(limit, MAX_SUBTASKS),
                        answer_example=example_answer(),
                        delegate_example=example_directive(names or ("worker",)))
 

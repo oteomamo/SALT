@@ -1462,10 +1462,9 @@ def file_round(state, results):
     """Keep and file what a round's helpers said, one delegation at a
     time. Only the pieces that reached a worker: a subtask nobody was
     asked is not a delegation, and a ledger that carried it would say
-    this session did something it did not do."""
-    for result in results:
-        if not result.ran:
-            continue
+    this session did something it did not do. A piece that was run again
+    is two of them."""
+    for result in orchestrator.attempts(results):
         remembered = keep_answer(state, result, state.offload_ingest)
         record_delegation(state, result, remembered)
 
@@ -1712,13 +1711,17 @@ class AgentRound:
             # for more pieces now would delegate new work AFTER the
             # interrupt, which is the one thing an interrupt must stop
             return
+        limit = self.limits.max_delegations_per_turn
+        if orchestrator.charged(self.results) >= limit:
+            return
         recent, attached, _ = self.context(
             state, endpoint, orchestrator.follow_up_messages(
                 self.task, self.results, endpoint.capability,
                 orchestrator.targets_for(state, self.allowed)))
         more = orchestrator.follow_up(state, self.task, self.results,
                                       endpoint, allowed=self.allowed,
-                                      recent=recent, attached=attached)
+                                      recent=recent, attached=attached,
+                                      limit=limit)
         self.note_cost(state, endpoint)
         self.extra_failures = more.failures
         if not more.directive.delegates:
@@ -1728,7 +1731,8 @@ class AgentRound:
         extra = orchestrator.execute(
             state, more.directive,
             orchestrator.remaining(self.limits, self.results, started),
-            self.note, switches=turn_switch_values(state))
+            self.note, switches=turn_switch_values(state),
+            allowed=self.allowed)
         file_round(state, extra)
         self.results = list(self.results) + list(extra)
         self.rounds = 2
@@ -1763,7 +1767,8 @@ class AgentRound:
             memory_block)
         outcome = orchestrator.plan(state, self.task, block,
                                     endpoint=endpoint, allowed=self.allowed,
-                                    recent=recent, attached=attached)
+                                    recent=recent, attached=attached,
+                                    limit=self.limits.max_delegations_per_turn)
         self.note_cost(state, endpoint)
         directive = outcome.directive
         pieces = []
@@ -1781,7 +1786,7 @@ class AgentRound:
             self.say(f"  {n} piece{'' if n == 1 else 's'} to hand out")
             self.results = orchestrator.execute(
                 state, directive, self.limits, self.note,
-                switches=turn_switch_values(state))
+                switches=turn_switch_values(state), allowed=self.allowed)
             file_round(state, self.results)
             self.take_another(state, endpoint, started)
             if any(r.status == "aborted" for r in self.results):
