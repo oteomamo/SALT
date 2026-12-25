@@ -396,6 +396,7 @@ class ChatState:
         self.memory_cap = parse_memory_cap(args.memory_cap)
         self.memory_floor = args.memory_floor
         self.memory_hold = args.memory_hold
+        self.query_mass = args.query_mass
         self.branch_stats = args.branch_stats
         self.scope_mode = self.scope_launch_mode = args.scope
         self.scope_names = None
@@ -718,6 +719,22 @@ def parse_memory_floor(val):
     if n <= 0:
         raise ValueError(f"not a number of words above 0: {val!r}")
     return n
+
+
+def parse_query_mass(val):
+    """How much the question weighs against all the themes together, None
+    for 'off', the even split."""
+    v = str(val).strip().lower()
+    if v == "off":
+        return None
+    try:
+        weight = float(v)
+    except ValueError:
+        weight = 0
+    if not 0 < weight < math.inf:
+        raise argparse.ArgumentTypeError(
+            f"takes 'off' or a weight above 0, not {val!r}")
+    return weight
 
 
 def conversation_sections(trie, idxs, turn_labels=True, now=None):
@@ -2431,6 +2448,7 @@ def build_stats(state):
                    "input_budget": limit},
         "switches": {"memory_floor": state.memory_floor,
                      "memory_hold": state.memory_hold,
+                     "query_mass": state.query_mass,
                      "coverage_half_life": state.coverage_half_life,
                      "coverage_decay_docs": state.coverage_decay_docs,
                      "tail_exclude": state.tail_exclude,
@@ -2575,6 +2593,9 @@ def print_stats(state, payload=None):
                     f"sources, {s.get('theme_keywords_conv')} "
                     f"conversation theme keywords")
         print(f"theme scope: per-source (--per-source-themes){note}")
+    if sw["query_mass"]:
+        print(f"query mass: the question weighs {sw['query_mass']:g} times "
+              "as much as all the themes together")
     if sw["query_identifiers"]:
         n = s.get("query_identifiers")
         print("query identifiers: on"
@@ -3672,6 +3693,8 @@ def branch_query(state, line, switches):
     query = line.strip()
     if not query:
         return None, None
+    if switches["query_mass"]:
+        query = state.trie.plain_query(query)
     vec = embed_query(query, state.bge_tok, state.bge_model,
                       state.bge_device)
     asked = search_part(query)
@@ -5080,6 +5103,16 @@ def build_parser():
                         "the conversation's own keywords below the theme "
                         "cutoff (default: off; /stats shows how many "
                         "conversation themes the split recovers)")
+    p.add_argument("--query-mass", type=parse_query_mass, default=None,
+                   metavar="N|off",
+                   help="how much the question weighs against all the "
+                        "themes of the memory together when a block is "
+                        "chosen. The usual even split leaves much of the "
+                        "block to the themes, at 16 it goes to what the "
+                        "question is about. A name that stands in more "
+                        "than a tenth of the lines, as a speaker's does "
+                        "in a group chat, is then left out of the search "
+                        "(default: off, an even split)")
     p.add_argument("--query-identifiers", action="store_true",
                    help="let the question's identifier-shaped tokens - "
                         "dates, versions, numbers, code-like names - "

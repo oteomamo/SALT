@@ -24,10 +24,9 @@ from salt.chat.asked import _SMALL_TALK
 from salt.chat.cli import map_speaker
 from salt.chat.folder import BGE_MODEL, list_sessions
 from salt.engine.chat_text import restates
-from salt.engine.session_trie import SessionTrie
+from salt.engine.session_trie import SessionTrie, without_common_names
 from salt.engine.trie_core import (QUERY_STOPWORDS, clean_text_words,
-                                   embed_query, extract_proper_nouns_in_query,
-                                   get_bge_sentence_embeddings,
+                                   embed_query, get_bge_sentence_embeddings,
                                    is_content_word, soft_stem)
 from salt.mcp.errors import (ToolError, need_text, need_tokens,
                              refuse_write)
@@ -68,10 +67,6 @@ ALIKE = 0.74
 SAME = 0.86
 TITLE_WORDS = 12
 GAP = "[...]"
-# a name that stands in more than this share of so many lines, as the name of
-# somebody who speaks there may, does not tell one line from another
-NAME_SHARE = 0.1
-NAME_LINES = 200
 # how long salt_forget waits for another server that is storing the message
 # which asks for it, in seconds
 STORED_IN_S = 10
@@ -318,16 +313,11 @@ def says_all(books, terms):
 
 
 def without_names(books, question):
-    """A question without the names that stand nearly everywhere: the lines
-    closest to a speaker's name are the greetings."""
-    n, out = sum(len(b.rows) for b in books), question
-    for name in extract_proper_nouns_in_query(question):
-        word = soft_stem(name)
-        if n >= NAME_LINES and sum(word in b.words[i] for b in books
-                                   for i in b.rows) > NAME_SHARE * n:
-            out = re.sub(rf"\b{re.escape(name)}(?:['\u2019]s)?\b", " ", out,
-                         flags=re.IGNORECASE)
-    return " ".join(out.split()) if terms_of(out) else question
+    """A question without the names that stand nearly everywhere, or as it is
+    when they are all it asks about."""
+    out = without_common_names(question,
+                               [b.words[i] for b in books for i in b.rows])
+    return out if terms_of(out) else question
 
 
 def ranked(books, question, vector, span=None):

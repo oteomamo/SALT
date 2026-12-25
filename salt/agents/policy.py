@@ -41,6 +41,7 @@ SELECTION = {"coverage_half_life": "coverage_half_life",
              "coverage_max_keys": "coverage_max_keys",
              "memory_floor": "memory_floor",
              "memory_hold": "memory_hold",
+             "query_mass": "query_mass",
              "tail_exclude": None}
 KWARGS = tuple(SELECTION)
 # the rest of the inventory acts when a sentence is written down rather
@@ -95,6 +96,7 @@ VALUES = {
         "null or a whole number of keys"),
     "memory_floor": _WORDS,
     "memory_hold": _WORDS,
+    "query_mass": (_off_or(lambda v: v > 0), "null or a weight above 0"),
     "tail_exclude": _YES_NO,
 }
 if set(VALUES) != set(SELECTION):

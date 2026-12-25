@@ -56,8 +56,8 @@ the data ends with status 77, and `verify.sh` names it as skipped.
 - `chat_floor_regression.py` covers how much a selection reads: the
   floor a young session is raised to, what a session reports about how
   much its rows bear on a query, the hold a selection is cut to when
-  they bear on nothing, the ceiling over both, and the two flags and
-  switches that set them.
+  they bear on nothing, the ceiling over both, the two flags and
+  switches that set them, and how much the question weighs.
 - `chat_models_regression.py` covers chat model loading: the one
   tokenizer loader every backend uses, checked on small tokenizers it
   builds itself and on every registered model. It also checks the stop

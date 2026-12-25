@@ -70,6 +70,7 @@ class DelegationState:
         self.memory_cap = args.memory_cap
         self.memory_floor = args.memory_floor
         self.memory_hold = args.memory_hold
+        self.query_mass = args.query_mass
         self.tokens_per_word = 1.0
         self.budget = (self.trie.config.get("budget_pct_default")
                        if self.trie is not None else args.budget_pct)

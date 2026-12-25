@@ -47,6 +47,7 @@ import io
 import json
 import os
 import pickle
+import re
 import time
 from contextlib import contextmanager, suppress
 from pathlib import Path
@@ -124,6 +125,11 @@ EVIDENCE_KEYS = ("rows", "terms", "top3", "match")
 EVIDENCE_TOP3 = 0.54
 EVIDENCE_MATCH = 0.5
 HOLD_MIN_WORDS = 5000
+
+# a name in more than this share of the lines says nothing about where an
+# answer is, once there are this many lines
+NAME_SHARE = 0.1
+NAME_LINES = 200
 
 # what one row of the corpus is, list by list
 ROW_LISTS = ("texts", "roles", "turns", "sources", "origins", "timestamps",
@@ -219,6 +225,20 @@ def extract_query_identifiers(query_text):
         if len(c) >= 2 and not c.isalpha() and any(ch.isalnum() for ch in c):
             out.add(c)
     return out
+
+
+def without_common_names(question, lines):
+    """A question without the names that stand nearly everywhere: the lines
+    closest to a speaker's name are the greetings. `lines` holds the words
+    of every line."""
+    if len(lines) < NAME_LINES:
+        return question
+    for name in extract_proper_nouns_in_query(question):
+        word = soft_stem(name)
+        if sum(word in words for words in lines) > NAME_SHARE * len(lines):
+            question = re.sub(rf"\b{re.escape(name)}(?:['\u2019]s)?\b ?", "",
+                              question, flags=re.IGNORECASE)
+    return question.strip()
 
 
 def split_lines(text, tokenizer):
@@ -1280,6 +1300,14 @@ class SessionTrie:
         assert tuple(out) == EVIDENCE_KEYS
         return out
 
+    def plain_query(self, query):
+        """The query without the names that stand nearly everywhere in this
+        session, or as it is when they are all it asks about."""
+        plain = without_common_names(query, [
+            self._lex_tokens(t) for t, on in zip(self.texts, self.alive)
+            if on])
+        return plain if extract_query_keywords(plain) else query
+
     def compress(self, query="", budget_pct=None, *, tokenizer, model,
                  device="cpu", delimiter=" ",
                  coverage_half_life=None, coverage_decay_docs=False,
@@ -1291,7 +1319,8 @@ class SessionTrie:
                  episode_gap=None, assistant_weight=None,
                  row_coverage=False, query_embedding=None,
                  scope_sources=None, theme_percentile=None, lam=None,
-                 memory_floor=None, memory_hold=None, hold_ok=True):
+                 memory_floor=None, memory_hold=None, hold_ok=True,
+                 query_mass=None):
         """Compress the accumulated corpus for `query`, reusing the persisted
         trie + cross-turn coverage.
 
@@ -1302,6 +1331,12 @@ class SessionTrie:
         branch). Neither touches the persisted config. None keeps the
         session's values exactly. Every result reports the values used
         as `theme_percentile_used` and `lam_used`.
+
+        `query_mass` (opt-in) is how much the query weighs against all the
+        themes together, for this call. The names that stand nearly
+        everywhere are left out of such a query, see plain_query(). None
+        keeps the session's own value, an even split, and the query as it
+        is. Stats report `query_mass_used`.
 
         Returns {context, stats, selected_sent_idx, n_total_sentences, n_turns}.
         When `query` is empty, selection is document-coverage only (no query
@@ -1698,6 +1733,8 @@ class SessionTrie:
                 word_budget, word_budget_raised = reach, True
 
         query = (query or "").strip()
+        if query and query_mass is not None:
+            query = self.plain_query(query)
         q_kws = q_pns = q_emb = None
         n_query_identifiers = 0
         if query:
@@ -1749,7 +1786,8 @@ class SessionTrie:
         # keep their counts — the topic being pivoted away from must stay
         # suppressed, or it wins the freed budget right back.
         seed_passed = seed
-        query_mass_ratio = self.config["query_mass_ratio"]
+        query_mass_ratio = (self.config["query_mass_ratio"]
+                            if query_mass is None else float(query_mass))
         damped = bool(shifted and shift_damping)
         n_damped_keys = 0
         if row_mode:
@@ -1888,6 +1926,7 @@ class SessionTrie:
         stats["scope_excluded"] = n_scope_excluded
         stats["theme_percentile_used"] = theme_percentile
         stats["lam_used"] = lam
+        stats["query_mass_used"] = query_mass_ratio
         stats["query_identifiers"] = n_query_identifiers
         stats["episodes"] = n_episodes
         stats["down_weighted_rows"] = n_down_weighted

@@ -58,8 +58,15 @@ floor raises the first and the hold cuts the second. Groups:
      is not; /stats and the census show a decided hold; a piece of a
      turn selects under the numbers its turn decided and is held or not
      by its own task line.
+  H. QUERY MASS - compress with no weight and with query_mass=None select
+     the same; a question that weighs more gets a block with more about
+     it in as many words; a name that stands in more than a tenth of 200
+     lines or more is left out of such a question, a rarer one and one
+     that is all it asks about are not. `--query-mass` refuses a weight
+     that is not above zero, reaches a turn's selection, vector and
+     /stats, and a decision sets it for one turn.
 
-Groups A to C and E to G need the BGE encoder (downloaded to the HF cache
+Groups A to C and E to H need the BGE encoder (downloaded to the HF cache
 on first use). CPU is the default device; the run takes about a minute.
 
 Usage:
@@ -651,6 +658,94 @@ def check_switches(tmp, tok, mdl, device):
           "held or not by its own task line")
 
 
+def check_query_mass(tmp, tok, mdl, device, budget):
+    from salt.agents import policy
+    from salt.chat import cli
+
+    trie = build_session("mass", tmp, tok, mdl, device)
+    kw = dict(budget_pct=0.4, tokenizer=tok, model=mdl, device=device,
+              defer_commit=True)
+    plain = trie.compress(QUERY, **kw)
+    same = trie.compress(QUERY, query_mass=None, **kw)
+    assert comparable(plain["stats"]) == comparable(same["stats"])
+    assert plain["selected_sent_idx"] == same["selected_sent_idx"]
+    assert plain["stats"]["query_mass_used"] == 1.0, plain["stats"]
+
+    def on_topic(result):
+        idx = result["selected_sent_idx"]
+        return sum(trie.n_words[i] for i in idx
+                   if trie.turns[i] // 2 not in (2, 3)) / sum(
+            trie.n_words[i] for i in idx)
+
+    heavy = trie.compress(QUERY, query_mass=16, **kw)
+    assert heavy["stats"]["query_mass_used"] == 16.0, heavy["stats"]
+    assert on_topic(heavy) > on_topic(plain), (on_topic(heavy),
+                                               on_topic(plain))
+    assert heavy["stats"]["words_used"] <= heavy["stats"]["word_budget"]
+
+    few = session_trie.NAME_LINES - 1
+    common, rare = {"dana", "hi"}, {"dana", "omar", "hi"}
+    lines = [common] * 30 + [rare] * 10 + [{"panels"}] * (few - 40)
+    leave = session_trie.without_common_names
+    asked = "What did Dana\u2019s brother Omar say about the panels?"
+    assert leave(asked, lines) == asked
+    lines.append({"panels"})
+    assert leave(asked, lines) == "What did brother Omar say about the panels?"
+    assert leave("Dana wrote:\nIs it dry?", lines) == "wrote:\nIs it dry?", (
+        "a question on a line of its own ran into the line before it")
+    real, trie._lex_tokens = trie._lex_tokens, lambda text: common
+    try:
+        session_trie.NAME_LINES = 1
+        assert trie.plain_query("Who is Dana?") == "Who is Dana?"
+        assert trie.plain_query("Is Dana an engineer?") == "Is an engineer?"
+    finally:
+        session_trie.NAME_LINES = few + 1
+        trie._lex_tokens = real
+
+    read = cli.build_parser().parse_args
+    for said, weight in (("off", None), ("16", 16.0), ("0.5", 0.5)):
+        assert read(["--query-mass", said]).query_mass == weight, said
+    for bad in ("0", "-2", "nan", "inf", "much"):
+        with redirect_stderr(io.StringIO()) as err:
+            try:
+                read([f"--query-mass={bad}"])
+            except SystemExit:
+                pass
+            else:
+                raise AssertionError(f"--query-mass {bad} was accepted")
+        assert "--query-mass: takes 'off' or a weight" in err.getvalue(), (
+            err.getvalue())
+    for name, good, bad in (("query_mass", (None, 0.5, 16), (0, -1, True)),):
+        assert all(policy.value_error(name, v) is None for v in good)
+        assert all(policy.value_error(name, v) for v in bad)
+
+    off = chat_session(tmp / "off", tok, mdl, device, [])
+    assert off.last_stats["query_mass_used"] == 1.0, off.last_stats
+    assert not any(ln.startswith("query mass") for ln in stats_text(off))
+    on = chat_session(tmp / "on", tok, mdl, device, ["--query-mass", "16"],
+                      last=())
+    seen, compress = [], on.trie.compress
+    on.trie.compress = lambda **kw: seen.append(kw) or compress(**kw)
+    on.trie.plain_query = lambda query: "the inverter of the array"
+    with redirect_stdout(io.StringIO()):
+        cli.chat_turn(on, QUERY)
+    assert on.last_stats["query_mass_used"] == 16.0, on.last_stats
+    vector = cli.embed_query("the inverter of the array", tok, mdl, device)
+    assert abs(float(seen[-1]["query_embedding"] @ vector) - 1) < 1e-5
+    assert any(ln.startswith("query mass: the question weighs 16 times")
+               for ln in stats_text(on)), stats_text(on)
+    off.switch_policy = policy.SwitchPolicy()
+    for then, used in (({"query_mass": 16}, 16.0), ({}, 1.0)):
+        off.switch_policy.decide = lambda snap: then
+        with redirect_stdout(io.StringIO()):
+            cli.chat_turn(off, QUERY)
+        assert off.last_stats["query_mass_used"] == used, off.last_stats
+    print("H. query mass: no weight changes nothing, a heavier question gets "
+          "a block with more about it, a name that stands nearly everywhere "
+          "is left out of it, the flag reaches the selection, the vector "
+          "and /stats, and a decision sets it for one turn")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--device", default="cpu")
@@ -667,6 +762,7 @@ def main():
         check_held(tmp / "e", tok, mdl, args.device, args.budget)
         check_hold_flag(tmp / "f", tok, mdl, args.device)
         check_switches(tmp / "g", tok, mdl, args.device)
+        check_query_mass(tmp / "h", tok, mdl, args.device, args.budget)
     print("PASS")
 
 

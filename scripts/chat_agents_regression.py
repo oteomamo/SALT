@@ -5017,7 +5017,7 @@ COMPRESS_KWARGS = {"query", "budget_pct", "tokenizer", "model", "device",
                    "stable_keys", "coverage_gc", "coverage_max_keys",
                    "query_embedding", "scope_sources", "theme_percentile",
                    "lam", "memory_floor", "memory_hold", "hold_ok",
-                   "defer_commit", "exclude_sent_idx"}
+                   "query_mass", "defer_commit", "exclude_sent_idx"}
 
 
 def turn_switches_of(state):
