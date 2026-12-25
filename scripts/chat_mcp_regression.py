@@ -61,6 +61,10 @@ client does, and covers the surface a client depends on:
      server, cold, resuming the same conversation and answering the
      same question from it. The delegation leg is refused here, since
      reaching a helper needs a roster and group 11 covers it.
+ 19. Killed: what a server had answered for and not stored when it was
+     killed is stored once by the next programs, whatever moment that one
+     is killed at, and left alone by a read-only server and by one whose
+     encoder does not load.
 
 Skips with exit 0 when the mcp extra is not installed, so a plain
 install stays green. CPU only, no GPU and no model.
@@ -1245,6 +1249,137 @@ def check_shutdown_signal():
           "at once")
 
 
+# one that takes messages on and stores none, and one that stores what the
+# first left and is killed between its third save and the end of the file
+KILLED_CHILD = """
+import json
+import os
+import signal
+import sys
+from salt.chat.ingest import PendingFile
+from salt.mcp.pool import SessionPool
+from salt.mcp.server import (Engine, add_turns, create_session,
+                             session_stats_payload)
+
+root, cid, exchange = sys.argv[1:]
+engine = Engine("cpu").ready()
+pool = SessionPool(root)
+pool.engine = engine
+saves = []
+
+
+def saved(self):
+    saves.append(self)
+    if len(saves) == 3:
+        os.kill(os.getpid(), signal.SIGKILL)
+
+
+PendingFile.saved = saved
+if json.loads(exchange):
+    create_session(pool, cid)
+    engine.lock.acquire()
+    add_turns(engine, pool, cid, json.loads(exchange))
+    os.kill(os.getpid(), signal.SIGKILL)
+session_stats_payload(pool, cid)
+"""
+
+
+def check_killed(root):
+    from salt.chat.cli import take_in
+    from salt.engine.session_trie import SessionTrie
+    from salt.mcp.pool import SessionPool
+    from salt.mcp.server import Engine, add_turns, session_stats_payload
+    cid, folder = "mcp-killed", Path(root) / "mcp-killed"
+    env = dict(os.environ)
+    env.pop("MKL_THREADING_LAYER", None)
+
+    def killed(exchange):
+        out = subprocess.run(
+            [sys.executable, "-c", KILLED_CHILD, str(root), cid,
+             json.dumps(exchange)],
+            capture_output=True, text=True, cwd=REPO, env=env)
+        assert out.returncode == -9, (out.returncode, out.stderr[-600:])
+        began.append(time.time())
+        return sorted(folder.glob("pending-*.jsonl"))
+
+    def opened(engine, **kw):
+        pool = SessionPool(root, **kw)
+        pool.engine = engine
+        return pool
+
+    class NoEncoder(Engine):
+        def ready(self):
+            raise OSError("no such weights")
+
+    began, said = [], [f"Berth {n} is let to the {who} until {month}."
+                       for n, (who, month) in enumerate((
+                           ("ferry", "March"), ("pilot boat", "April"),
+                           ("museum", "June"), ("dredger", "July"),
+                           ("rowing club", "August"), ("tug", "October")))]
+    left = killed([{"role": ("user", "assistant")[n % 2], "text": text}
+                   for n, text in enumerate(said)])
+    assert len(left) == 1 and len(left[0].read_text().splitlines()) == 6, left
+    assert left[0].read_text().count('"renew": false') == 6, left
+    before = digest(folder)
+    engine = Engine("cpu").ready()
+    for pool, note in ((opened(engine, read_only=True), None),
+                       (opened(NoEncoder("cpu")), "no such weights")):
+        told = session_stats_payload(pool, cid)
+        assert told["n_turns"] == 0 and bool(told["warnings"]) == bool(note)
+        assert not note or note in told["warnings"][0], told
+        pool.close_all()
+        assert digest(folder) == before, "it wrote to the conversation"
+
+    assert killed([]), "the messages that were still waiting are gone"
+    chat = SessionTrie(cid, cache_dir=root, model_name=BGE_MODEL)
+    assert chat.texts == said[:3], chat.texts
+    # two servers and saltChat, and the first one is still at work
+    pools = [opened(engine), opened(engine)]
+    encoder = dict(tokenizer=engine.tokenizer, model=engine.model,
+                   device=engine.device)
+    with engine.lock:
+        for pool in pools:
+            pool.get(cid)
+        take_in(chat, **encoder)
+        add_turns(engine, pools[1], cid, [{"role": "user", "text":
+                  "Berth 6 is empty."}])
+    for pool in pools * 2:
+        told = session_stats_payload(pool, cid)
+    chat.refresh()
+    assert sorted(chat.texts) == said + ["Berth 6 is empty."], chat.texts
+    assert told["n_turns"] == chat.n_turns == 7, (told, chat.n_turns)
+    times = dict(zip(chat.texts, chat.timestamps))
+    assert max(times[text] for text in said) < began[0], times
+    assert not list(folder.glob("pending-*")), "a file nobody needs is left"
+
+    # one that cannot be written down is still taken on, and one that was
+    # cut off as it was written had not been answered for
+    session = pools[0].get(cid)
+    session.waiting.folder = folder / "nowhere"
+    told = add_turns(engine, pools[0], cid, [{"role": "user", "text":
+                     "Berth 7 has no power."}], sync=True)
+    assert told["new_sentences"] == 1 and len(told["warnings"]) == 1, told
+    for pool in pools:
+        pool.close_all()
+    chat.refresh()
+    line = json.dumps({"ts": 1.5, "role": "user", "text": "Berth 8 leaks."})
+    (folder / "pending-1.jsonl").write_text(f"{line}\n[1]\n{line[:-9]}")
+    take_in(chat, **encoder)
+    assert chat.texts[-2:] == ["Berth 7 has no power.", "Berth 8 leaks."]
+    assert not (folder / "pending-1.jsonl").exists()
+    # what was said once more, and what a client sent again with all else
+    for renew, living in ((False, 0), (True, len(chat.texts))):
+        (folder / "pending-2.jsonl").write_text(json.dumps(
+            {"ts": 2.5, "role": "user", "text": said[0], "renew": renew}))
+        take_in(chat, **encoder)
+        assert [i for i, t in enumerate(chat.texts)
+                if t == said[0] and chat.alive[i]] == [living], chat.texts
+    print("19. killed: six messages a server had answered for were stored "
+          "once by the programs after it, one of them killed as well, under "
+          "the time they were said, and a read-only server and one without "
+          "an encoder left them where they were")
+
+
 TALK = [("user", "The house has 9 kW of solar panels and a 5 kW inverter."),
         ("assistant", "In December the panels produce almost nothing, so "
                       "the battery carries the evening on its own."),
@@ -1611,6 +1746,7 @@ def main():
         asyncio.run(drive_doc_root(sessions))
         check_hub_logging()
         check_shutdown_signal()
+        check_killed(sessions)
         check_ceiling(sessions)
     finally:
         shutil.rmtree(sessions, ignore_errors=True)

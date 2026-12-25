@@ -245,9 +245,7 @@ def remember_answer(state, result, target):
                 max_sentences=state.max_sentences, save=False)
 
     session.ingest.submit(store, label="worker-message ingest", payload=text)
-    session.ingest.submit(
-        lambda: session.trie.save() if session.trie.dirty else None,
-        label="session save")
+    session.ingest.submit(session.save, label="session save")
     return True
 
 

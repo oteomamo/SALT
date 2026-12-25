@@ -17,7 +17,7 @@ import sys
 import time
 from pathlib import Path
 
-from salt.chat.ingest import failure_note
+from salt.chat.ingest import PendingFile, failure_note, left_behind
 
 # how many conversations stay open at once. Each one costs its trie and
 # its embeddings in memory, so this is a memory bound, not a policy
@@ -34,6 +34,7 @@ class OpenSession:
     def __init__(self, trie, ingest, warnings=(), read_only=False):
         self.trie = trie
         self.ingest = ingest
+        self.waiting = PendingFile(trie.cache_dir)
         # what the client should be told about this conversation that is
         # not a refusal: a repair its files needed, for as long as it is
         # open, and a message that could not be stored, once
@@ -65,6 +66,60 @@ class OpenSession:
         self.refresh()
         return failures
 
+    def submit(self, engine, rows, renew):
+        """Queue messages, each a (time, role, text), and the save after
+        them. With `renew` a repeat moves to where it was said last. Until
+        then they are in a file as well, so a server that is stopped loses
+        none it has answered for. The list returned fills with the number
+        of new sentences of each one."""
+        from salt.engine.chat_text import keep_chat_unit
+        stored = []
+
+        def store(ts, role, text):
+            try:
+                with engine.lock:
+                    info = self.trie.add_turn(
+                        text, role=role, tokenizer=engine.tokenizer,
+                        model=engine.model, device=engine.device, save=False,
+                        keep=keep_chat_unit if role == "user" else None,
+                        filed_at=ts, renew=renew)
+                stored.append(info["added"])
+            finally:
+                self.waiting.done += 1
+
+        try:
+            self.waiting.add(rows, renew)
+        except OSError as exc:
+            self.failed.append(
+                f"what was just added is held in memory alone until it is "
+                f"saved, because no file could be written for it ({exc})")
+        for row in rows:
+            self.ingest.submit(lambda row=row: store(*row),
+                               label=f"{row[1]}-message ingest",
+                               payload=row[2])
+        self.ingest.submit(self.save, label="session save")
+        return stored
+
+    def save(self):
+        if self.trie.dirty:
+            self.trie.save()
+        self.waiting.saved()
+
+    def take_in(self, engine):
+        """Store what a stopped server had answered for and not saved. It
+        stays in its file when the encoder does not load."""
+        try:
+            with left_behind(self.trie) as rows:
+                if rows:
+                    engine.ready()
+                for *row, renew in rows:
+                    self.submit(engine, [row], renew)
+        except Exception as exc:
+            self.failed.append(
+                f"messages that a stopped server had taken on wait in this "
+                f"conversation's folder and could not be stored now "
+                f"({type(exc).__name__}: {exc})")
+
     def told(self):
         """The warnings of one reply."""
         notes, self.failed = self.warnings + self.failed, []
@@ -84,8 +139,11 @@ class OpenSession:
         try:
             return self.failed + list(map(failure_note, self.ingest.close()))
         finally:
-            if self.trie.dirty and not self.read_only:
-                self.trie.save()
+            try:
+                if not self.read_only:
+                    self.save()
+            finally:
+                self.waiting.close()
 
 
 def repair_note(trie):
@@ -119,6 +177,7 @@ class SessionPool:
         self.budget_pct = budget_pct
         self.synchronous = synchronous
         self.read_only = read_only
+        self.engine = None  # set by the server, whose encoder it is
         self.open = {}
         self.untold = {}    # by conversation, what a closed session kept
         self.evictions = 0
@@ -168,6 +227,9 @@ class SessionPool:
             self._evict_down()
         elif not session.ingest.pending:
             session.refresh()
+        if self.engine is not None and not (self.read_only
+                                            or session.ingest.pending):
+            session.take_in(self.engine)
         session.touched = time.monotonic()
         return session
 

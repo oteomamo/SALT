@@ -4,15 +4,26 @@ run on one FIFO thread so the prompt returns immediately. drain() is the
 barrier before any main-thread trie access. The worker never prints:
 failures are journaled with their message text and reported at the next
 drain(). synchronous=True runs each job inline, re-raising at the submit
-site."""
+site.
+
+PendingFile and left_behind() are for a program that answers before its
+queue is done: what it had taken on outlives it."""
 
 import atexit
 import json
+import os
 import queue
 import threading
 import time
 import traceback
+from contextlib import contextmanager, suppress
 from datetime import datetime
+from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:                     # not on this platform
+    fcntl = None
 
 
 def failure_note(failure):
@@ -169,3 +180,96 @@ class IngestWorker:
             return True
         except Exception:
             return False
+
+
+def _hold(fh):
+    """Lock a pending file. False when another program has it, or had it
+    and deleted it since it was opened here."""
+    if fcntl is not None:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        except OSError:
+            pass                        # a file system without locks
+    return os.path.exists(fh.name)
+
+
+class PendingFile:
+    """The messages a program has taken on for a conversation and not
+    saved yet, one to a line, in a file of the conversation's folder. It
+    is locked while its writer runs and stays when that one is stopped."""
+
+    def __init__(self, folder):
+        self.folder = Path(folder)
+        self.written = self.done = 0    # messages, counted by both sides
+        self._fh = None
+        self._lock = threading.Lock()
+
+    def add(self, rows, renew):
+        """Write down messages, each a (time, role, text), and whether a
+        repeat among them moves to where it was said last."""
+        with self._lock:
+            self.written += len(rows)
+            while self._fh is None or not _hold(self._fh):
+                self._fh = open(
+                    self.folder / f"pending-{time.time_ns()}.jsonl", "x",
+                    encoding="utf-8")
+            for ts, role, text in rows:
+                self._fh.write(json.dumps({"ts": ts, "role": role,
+                                           "text": text, "renew": renew})
+                               + "\n")
+            self._fh.flush()
+
+    def saved(self):
+        """Delete the file unless messages in it still wait."""
+        with self._lock:
+            if self._fh is not None and self.done == self.written:
+                with suppress(OSError):
+                    os.unlink(self._fh.name)
+                self._close()
+
+    def close(self):
+        """Leave what is still in the file to whoever comes next."""
+        with self._lock:
+            self._close()
+
+    def _close(self):
+        if self._fh is not None:
+            with suppress(OSError):
+                self._fh.close()
+            self._fh = None
+
+
+@contextmanager
+def left_behind(trie):
+    """The messages stopped programs had taken on for this conversation
+    and not saved, each a (time, role, text, renew), in the order they were
+    said. Their files are deleted after the block, unless it fails. A file
+    whose writer still runs is left alone."""
+    files, rows = [], {}
+    try:
+        for path in sorted(trie.cache_dir.glob("pending-*.jsonl")):
+            with suppress(OSError):
+                fh = open(path, "r+", encoding="utf-8", errors="replace")
+                files.append(fh)
+                if not _hold(fh):
+                    files.pop().close()
+        for fh in files:
+            for line in fh:
+                with suppress(ValueError, KeyError, TypeError):
+                    row = json.loads(line)
+                    rows[float(row["ts"])] = (row["role"], row["text"],
+                                              row.get("renew", True))
+        if rows:
+            # stopped after a save and before its file was deleted, a
+            # program leaves messages that are stored under their time
+            trie.refresh()
+        yield [(ts, *rows[ts]) for ts in sorted(rows.keys()
+                                                - set(trie.timestamps))]
+        for fh in files:
+            with suppress(OSError):
+                os.unlink(fh.name)
+    finally:
+        for fh in files:
+            fh.close()

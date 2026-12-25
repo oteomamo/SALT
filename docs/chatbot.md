@@ -672,6 +672,10 @@ session folder.
 A damaged `state.pkl` is the one thing that cannot be put right. saltChat
 then ends with a line that names the file and leaves the folder as it is.
 
+A `salt-mcp` server that is stopped can leave messages it had answered
+for and not stored yet in the session folder. saltChat stores them when
+it opens the session and says how many there were.
+
 ## Who can read a conversation
 
 A conversation holds what was said and the text of the files attached to

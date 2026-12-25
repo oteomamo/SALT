@@ -239,11 +239,18 @@ are computed again from the text, and the reply says what was repaired.
 Only a damaged `state.pkl`, the file with the text, is refused, with a
 reason that names it.
 
-However the server ends, it ends the same way. A client hanging up, a
-Ctrl-C or a kill all drain every open conversation and write the ones
-that changed before the process stops. A Ctrl-C or kill that arrives
-while that write is running waits for it, and a second one stops the
-server at once.
+`session_add_turn` answers before its messages are stored, and a server
+that is stopped after the answer does not lose them. When a client hangs
+up, and at a Ctrl-C or an ordinary kill, the server first stores what is
+queued and writes every open conversation that changed. A Ctrl-C or kill
+that arrives while that write is running waits for it, and a second one
+stops the server at once. Many clients do not wait so long and end the
+server for good after a few seconds. What was not stored by then is
+still in a small file in the conversation's folder, `pending-` and a
+number, and the next program to open the conversation, a server or
+saltChat, stores it. Every message is stored once, also when several
+programs open the conversation at the same moment. A read-only server
+leaves the file where it is, and its answers do not know what is in it.
 
 ## Documents in a conversation
 

@@ -294,7 +294,9 @@ pay once. Conversations open on demand and stay warm behind a cap, and
 the one used longest ago is closed when the cap is reached: closing
 finishes what it was still encoding, writes it if it changed, then lets
 go. Every way of ending, a client hanging up, a Ctrl-C, a kill, runs
-that same close.
+that same close. Where it is cut short, what the server had answered for
+is still in a small file beside the conversation, and the next program
+to open that conversation stores it from there.
 
 Reading is a turn. The memory block a tool call returns is the block a
 chat turn would be given, labeled the same way, and the selection is

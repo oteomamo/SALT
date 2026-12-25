@@ -54,7 +54,7 @@ from salt.agents.personas import (CHAT_WORKER, PersonaError, bind,
 from salt.agents.worker import (BUSY, ChatHandle, DEAD, PersonaHandle,
                                 WorkerError, WorkerHandle, capability_line,
                                 check_records, schema_smoke)
-from salt.chat.ingest import IngestWorker, failure_note
+from salt.chat.ingest import IngestWorker, failure_note, left_behind
 from salt.chat.kvtrace import KVTrace
 from salt.chat.pdfio import (PLAIN_SUFFIXES, ExtractionError,
                              is_protected_unit, read_document,
@@ -2502,6 +2502,26 @@ def warn_load_repair(trie, tokenizer, model, device):
     trie.restore_vectors(tokenizer, model, device)
 
 
+def take_in(trie, tokenizer, model, device):
+    """Store what salt-mcp had taken on for this conversation when it was
+    stopped, and leave it where it is when that fails."""
+    try:
+        with left_behind(trie) as rows:
+            for ts, role, text, renew in rows:
+                trie.add_turn(text, role=role, tokenizer=tokenizer,
+                              model=model, device=device, filed_at=ts,
+                              keep=keep_chat_unit if role == "user" else None,
+                              renew=renew)
+    except Exception as exc:
+        print(f"note: messages another program had taken on for this "
+              f"conversation wait in its folder and could not be stored now "
+              f"({type(exc).__name__}: {exc}).")
+        return
+    if rows:
+        print(f"note: stored {len(rows)} message(s) another program had "
+              f"taken on for this conversation and not saved.")
+
+
 def add_to_trie(state, text, role, source=None, origin=None, sentences=None,
                 keep=None, save=True, context=None, filed_at=None):
     dedup_cos = state.dedup_cos
@@ -3121,6 +3141,7 @@ def handle_command(line, state):
         print(f"{'Resumed' if trie.is_loaded else 'Started'} session {cid!r}.")
         warn_load_repair(trie, state.bge_tok, state.bge_model,
                          state.bge_device)
+        take_in(trie, state.bge_tok, state.bge_model, state.bge_device)
     elif cmd == "/clear":
         cid = state.trie.conversation_id
         target = state.trie.cache_dir.resolve()
@@ -5131,6 +5152,7 @@ def main(argv=None):
         warn_load_repair(trie, bge_tok, bge_model, bge_device)
     else:
         print(f"New session {conversation_id!r}.")
+    take_in(trie, bge_tok, bge_model, bge_device)
 
     try:
         runner = make_runner(cfg, device=args.device, backend=args.backend,

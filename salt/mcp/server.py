@@ -34,6 +34,7 @@ import os
 import signal
 import sys
 import threading
+import time
 from typing import Any
 
 from salt.mcp.errors import (DEFAULT_MAX_CHARS, ToolError, guarded,
@@ -251,6 +252,7 @@ def session_payload(pool, conversation_id, created=False):
     """
     session = pool.get(conversation_id)
     trie = session.trie
+    session.drain()     # what a stopped server left may still be queued
     if created:
         trie.save()
     out = {"conversation_id": trie.conversation_id,
@@ -346,7 +348,6 @@ def add_turns(engine, pool, conversation_id, exchange, sync=False,
     to where it was said last, a longer list may be a history sent once
     more and leaves it in place.
     """
-    from salt.engine.chat_text import keep_chat_unit
     if pool.read_only:
         refuse_write("session_add_turn", "add to a conversation's memory")
     rows = []
@@ -360,32 +361,18 @@ def add_turns(engine, pool, conversation_id, exchange, sync=False,
             raise ToolError("invalid_argument",
                             f"turn {i}: role must be one of "
                             f"{list(TURN_ROLES)}, got {role!r}")
-        rows.append((role, need_text(f"turn {i}", item.get("text", ""),
-                                     max_chars)))
+        # a time of its own for each, a moment apart
+        rows.append((time.time() + i / 1e6, role,
+                     need_text(f"turn {i}", item.get("text", ""),
+                               max_chars)))
     if not rows:
         raise ToolError("invalid_argument",
                         "session_add_turn needs a text or an exchange")
 
     engine = engine.ready()
     session = pool.get(known(pool, conversation_id))
-    stored = []
-
-    def store(role, text):
-        with engine.lock:
-            info = session.trie.add_turn(
-                text, role=role, tokenizer=engine.tokenizer,
-                model=engine.model, device=engine.device, save=False,
-                keep=keep_chat_unit if role == "user" else None,
-                renew=len(rows) <= 2)
-        stored.append(info["added"])
-
-    for role, text in rows:
-        session.ingest.submit(
-            lambda role=role, text=text: store(role, text),
-            label=f"{role}-message ingest", payload=text)
-    session.ingest.submit(
-        lambda: session.trie.save() if session.trie.dirty else None,
-        label="session save")
+    # more than one exchange is a client that sends its history again
+    stored = session.submit(engine, rows, renew=len(rows) <= 2)
     failures = session.drain() if sync else []
     out = {"conversation_id": session.conversation_id,
            "added": len(rows),
@@ -395,7 +382,7 @@ def add_turns(engine, pool, conversation_id, exchange, sync=False,
            "pending": session.ingest.pending,
            "failures": len(failures),
            "sync": bool(sync)}
-    if failures:
+    if session.failed:
         out["warnings"] = session.told()
     return out
 
@@ -688,6 +675,7 @@ def build_server(engine, pool=None, roster=None,
     if pool is None:
         # a server with no conversations offers the tools that need none
         return stamped(server, TOOL_NAMES[:5])
+    pool.engine = engine
 
     @server.tool(name="session_create",
                  description="Start a conversation whose memory this "
