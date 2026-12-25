@@ -493,10 +493,9 @@ def check_hold_flag(tmp, tok, mdl, device):
     assert rec["held"] is False and rec["top3"] is None, (
         "a session under the size the hold needs was judged", rec)
     assert young.runner.prompts == off.runner.prompts
-    # every turn but the first has memory to select from, and three of
-    # the fixture's lines speak in the first person
-    assert young.hold_stats == {"asked": len(EXCHANGES), "judged": 0,
-                                "held": 0, "claimed": 3}, young.hold_stats
+    # up to the fifth turn the recent messages hold every row
+    assert young.hold_stats == {"asked": 2, "judged": 0, "held": 0,
+                                "claimed": 0}, young.hold_stats
 
     real = session_trie.HOLD_MIN_WORDS
     try:
@@ -529,6 +528,7 @@ def check_hold_flag(tmp, tok, mdl, device):
         assert rec["top3"] < EVIDENCE_TOP3 and rec["match"] < EVIDENCE_MATCH, (
             "the first-person request finds evidence in the fixture", rec)
         assert rec["held"] is False and rec["claimed"] == hold.PERSONAL, rec
+        assert mine.hold_stats["claimed"] == 1, mine.hold_stats
         assert mine.last_stats["word_budget"] > 12, mine.last_stats
         assert not any(k.startswith("hold_")
                        for k in cli.build_stats(mine)["kv"]["last_event"])

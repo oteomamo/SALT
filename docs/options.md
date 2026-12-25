@@ -30,7 +30,7 @@ real session before it is trusted.
 | `--coverage-max-keys 500` | hard limit on remembered theme keys | you want a strict bound no matter what else is on |
 | `--max-sentences 400` | keeps the most recent conversation sentences in memory and masks older ones instead of deleting them | a long session keeps slowing down as its memory grows |
 | `--short-turns fuse` | stores a bare "yes" together with the question it answers | terse decisions should be findable by the question's own words |
-| `--memory-floor auto` | reads at least 400 words of memory, or all of it while the session holds less | a young session answers from a few lines of what it remembers |
+| `--memory-floor auto` | raises a short memory block to 400 words, or to all of memory while the session holds less | a young session answers from a few lines of what it remembers |
 | `--memory-hold auto` | reads at most 400 words on a turn the memory holds nothing for | a long session spends its whole memory block on requests that stand on their own |
 
 ## saltChat reference
@@ -99,7 +99,7 @@ Memory sizing:
 |---|---|---|
 | `--budget-pct P` | `0.20` | share of the remembered words the memory block may use |
 | `--memory-cap N\|auto\|window\|off` | `auto` | absolute ceiling on the block, fitted to the model's window and never above 4096 tokens |
-| `--memory-floor N\|auto\|off` | `off` | the least a turn reads of memory, in words: a young session is read through at least that many, or all of it when it holds less, `auto` is 400 |
+| `--memory-floor N\|auto\|off` | `off` | the least a memory block holds, in words: a short one is raised to that many, or to all of memory while the session holds less, `auto` is 400 |
 | `--memory-hold N\|auto\|off` | `off` | the most a turn reads when memory holds nothing for it, in words: a turn the remembered rows do not bear on reads a block of that size in place of the full one, on a memory of 5000 words or more and never on a turn about the memory itself, `auto` is 400 |
 | `--branch-stats` | off | show in `/stats` how each branch of the memory trie, every attached file and the conversation, relates to the last question |
 | `--scope off\|auto` | `auto` | `auto` searches only the attached files a question is about, plus the conversation and any file of one or two sentences, and sizes the block from the words in that scope, `off` searches every file |
@@ -116,7 +116,7 @@ Behavior already on by default:
 | Flag | Default | What it does |
 |---|---|---|
 | `--short-turns off\|keep\|fuse` | `keep` | keep short user messages in memory, `off` restores dropping them |
-| `--no-tail-exclude` | off | let the memory block repeat sentences still shown in the recent messages (`--tail-exclude` is the default and accepted as a no-op) |
+| `--no-tail-exclude` | off | let the memory block repeat sentences still shown in the recent messages, from the second message on (`--tail-exclude` is the default and accepted as a no-op) |
 | `--no-turn-labels` | off | drop the turn, the speaker and the time from the labels of memory excerpts |
 | `--sync-ingest` | off | index messages inline instead of on the background worker |
 

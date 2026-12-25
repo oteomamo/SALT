@@ -3,12 +3,12 @@
 
 The session pins three things for its whole lifetime: the BGE encoder and the
 chat LLM on GPU, and one ``SessionTrie`` in process RAM (autosaved to
-``salt/chat/sessions/<conversation-id>/``). Every turn, the trie compresses
-the accumulated conversation (and any ``/doc`` ingested files) into a
-query-biased memory block under the token budget; the last ``--tail``
-exchanges ride along verbatim. Both sides of each exchange then grow the
-trie, so older material keeps flowing through the compressed block instead of
-falling out of a context window.
+``salt/chat/sessions/<conversation-id>/``). The last ``--tail`` exchanges ride
+along verbatim, and every turn the trie compresses what they no longer hold
+(and any ``/doc`` ingested files) into a query-biased memory block under the
+token budget. Both sides of each exchange then grow the trie, so older
+material keeps flowing through the compressed block instead of falling out of
+a context window.
 
 Usage:
     saltChat --add Qwen/Qwen2.5-0.5B-Instruct
@@ -77,7 +77,7 @@ from salt.chat.serve import (check_gpus, default_gpu_mem_util,
 from salt.chat.asked import (TEXT_SHARE, asked_part, dated_part,
                              search_part)
 from salt.chat.shortturn import acknowledgement_only, fuse_with_question
-from salt.engine.chat_text import count_words, keep_chat_unit
+from salt.engine.chat_text import as_stored, count_words, keep_chat_unit
 from salt.engine.compressor import load_bge, spare_the_cpu
 from salt.engine.session_trie import (BRANCH_KEYS, HOLD_MIN_WORDS,
                                       VALID_ROLES, SessionTrie,
@@ -565,6 +565,7 @@ class ChatState:
         self.summary_stats = summary_module.census()
         self.summary_mode, self.summary_next = self.summary_launch_mode, False
         self.last_when = None
+        self.last_in_view = False
         self.when_stats = when_module.census()
         self.when_mode, self.when_pinned = self.when_launch_mode, None
         self.last_gate = None
@@ -869,18 +870,19 @@ def tail_resident_sent_idx(trie, tail):
     a whitespace-normalized piece cut from its message at word
     boundaries, so the exact run reappears space-delimited in the
     normalized message, while the padding keeps a short sentence from
-    matching inside a longer word ("yes" in "yesterday"). It
-    under-matches when ingest cleaning altered the text (the <url>
-    substitution), which fails safe to selecting as before. Messages
-    join on newline, which normalized text cannot contain, so a needle
-    never matches across two messages. When every living row is
-    tail-resident there is nothing else to select, so no exclusion is
-    returned."""
+    matching inside a longer word ("yes" in "yesterday"). Where ingest
+    altered the text this under-matches, which fails safe to selecting
+    as before. Messages join on newline, which normalized text cannot
+    contain, so a needle never matches across two messages."""
     if not tail:
         return set()
-    hay = "\n".join(
-        " " + " ".join((m.get("content") or "").lower().split()) + " "
-        for m in tail)
+    said = [m.get("content") or "" for m in tail]
+    # a bare "yes" is stored with the question it answers
+    said += [fuse_with_question(text, before)
+             for before, text in zip(said, said[1:])
+             if acknowledgement_only(text)]
+    hay = "\n".join(f" {' '.join(as_stored(text).lower().split())} "
+                    for text in said)
     idx = set()
     for i in range(trie.n_sentences):
         if not trie.alive[i] or trie.sources[i] is not None:
@@ -888,8 +890,6 @@ def tail_resident_sent_idx(trie, tail):
         needle = " ".join(trie.texts[i].lower().split())
         if needle and f" {needle} " in hay:
             idx.add(i)
-    if len(idx) >= trie.n_alive:
-        return set()
     return idx
 
 
@@ -899,6 +899,24 @@ def rows_left(trie, excl, sources):
     return any(trie.alive[i] and i not in excl
                and (sources is None or trie.sources[i] in sources)
                for i in range(trie.n_sentences))
+
+
+def recent_is_all(state, line, asked_at, runner=None):
+    """Whether the recent messages, once they hold every row, leave a
+    memory block nothing to add. They do not when they are longer than
+    the window of a model that reads them, since their start is cut off
+    then, and not when some of them are outside of a time the question
+    names, or from another day and that may matter to it, since only a
+    label in a block says when a row was said."""
+    room = [window_fit_tokens(state, line),
+            window_fit_tokens(state, line, runner)]
+    asked = dated_part(line)
+    held, _ = when_module.decide(state.when_mode, asked, state.trie,
+                                 anchor=asked_at, pinned=state.when_pinned)
+    if state.turn_labels and when_module.names_day(asked):
+        today = when_module.window(when_module.parse("today", asked_at))
+        held = held or when_module.rows_outside(state.trie, *today[:2])[0]
+    return not held and all(n is None or n > 0 for n in room)
 
 
 def attachment_inventory(trie, full_attachments):
@@ -1529,13 +1547,19 @@ def round_context(state, runner, reply_tokens, base, recent=(),
         room -= need
         kept = recent[-2:] + kept
         recent = recent[:-2]
+    day = "" if memory_sections(memory_block) else memory_block
+    if recent and state.last_in_view and memory_block == day:
+        # the turn has no block because these messages were to be read whole
+        memory_block = MEMORY_BLOCK.format(body="\n\n".join(filter(None, [
+            day, *(f"{CONVERSATION_LABEL}\n{m['role']}: "
+                   f"{' '.join(m['content'].split())}" for m in recent)])))
     # its rows may be dense in numbers, so what is left is counted again
     head = len(MEMORY_BLOCK.format(body="").split())
     while memory_block and (have := size(memory_block)) > room:
         words = len(memory_block.split())
         memory_block = fit_memory_block(memory_block, min(
             int(max(room, 0) * words / have), words - head - 1))
-    return kept, attached, memory_block
+    return kept, attached, memory_block or day
 
 
 def round_cost(endpoint, kept=()):
@@ -2227,6 +2251,7 @@ def build_stats(state):
         "summary_census": (state.summary_stats
                            if state.summary_mode != "off"
                            or state.summary_stats["summary"] else None),
+        "in_view": getattr(state, "last_in_view", False),
         "when": state.last_when,
         "when_census": (state.when_stats if state.when_mode != "off"
                         or state.when_stats["asked"] else None),
@@ -2310,7 +2335,9 @@ def print_stats(state, payload=None):
     if sw["tail_exclude"]:
         n = s.get("tail_sent")
         print("tail exclusion: on"
-              + (f" - {n} tail-resident sentences left out last turn"
+              + (" - the last turn had no memory block, the recent messages "
+                 "still hold every sentence" if d.get("in_view") else
+                 f" - {n} tail-resident sentences left out last turn"
                  if n is not None else ""))
     else:
         print("tail exclusion: off this launch (--no-tail-exclude)")
@@ -2850,13 +2877,14 @@ def prompt_fixed_tokens(state):
     return None if tail_n is None else fixed + tail_n
 
 
-def window_fit_tokens(state, user_line=""):
+def window_fit_tokens(state, user_line="", runner=None):
     """Tokens the window has left for the memory block after the fixed
     prompt, the user line and a reply reserve; None when no runner is
-    loaded or the fixed cost is unknowable."""
+    loaded or the fixed cost is unknowable. ``runner`` is the model that
+    answers when that is not the chat model."""
     if state.runner is None:
         return None
-    limit = state.runner.input_budget()
+    limit = (runner or state.runner).input_budget()
     fixed = prompt_fixed_tokens(state)
     if not limit or fixed is None:
         return None
@@ -3590,6 +3618,7 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
     state.last_branch_scores = state.last_scope = state.last_summary = None
     state.last_when = state.last_gate = state.last_hold = None
     state.last_end = None
+    state.last_in_view = False
     skipped = False
     if state.trie.n_sentences > 0:
         switches, state.last_overrides, state.last_audit = turn_switches(state)
@@ -3597,7 +3626,14 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
         # round's pieces read it; a delegation belonging to no turn
         # finds None here and selects under the session's own settings
         state.turn_switches = switches
-        if state.gate_mode != "off" and reply_fn is None:
+        excl = (tail_resident_sent_idx(state.trie, state.tail)
+                if switches["tail_exclude"] else None)
+        if excl and not rows_left(state.trie, excl, None):
+            excl = set()
+            if recent_is_all(state, line, asked_at, reply_runner):
+                skipped = state.last_in_view = True
+                state.summary_next = False
+        if state.gate_mode != "off" and reply_fn is None and not skipped:
             gate_notes(state)
             try:
                 skipped, state.last_gate = gate_module.decide(
@@ -3606,12 +3642,10 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
                 state.turn_switches = state.pending_route = None
                 raise
             gate_module.count(state.gate_stats, state.last_gate)
-            if skipped:
-                state.last_stats = None
-                state.last_overrides, state.last_audit = {}, ()
+        if skipped:
+            state.last_stats = None
+            state.last_overrides, state.last_audit = {}, ()
     if state.trie.n_sentences > 0 and not skipped:
-        excl = (tail_resident_sent_idx(state.trie, state.tail)
-                if switches["tail_exclude"] else None)
         rows, q_vec = branch_query(state, line, switches)
         asked = f"{asked_part(line)} {dated_part(line)}"
         scope_sources, scope_note = scope_module.decide(
@@ -3675,6 +3709,8 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
         if comp["stats"].get("drift_cos") is not None:
             drift_extra = {"drift_cos": comp["stats"]["drift_cos"],
                            "topic_shift": bool(comp["stats"].get("topic_shift"))}
+    if not memory_block and when_module.names_day(dated_part(line)):
+        memory_block = f"({block_opening(asked_at)})"
 
     inventory = attachment_inventory(state.trie, state.full_attachments)
     # unconditional: gating this on memory/attachments flips the system
@@ -4383,7 +4419,8 @@ def build_parser():
     p = argparse.ArgumentParser(
         prog="saltChat",
         description="Chat with a registered model; SALT's persistent trie "
-                    "compresses the conversation memory every turn.")
+                    "remembers the conversation and compresses its older "
+                    "part into the prompt.")
     p.add_argument("--model",
                    help="registered alias or HF id to chat with (default: "
                         "the single registered model, if there is one)")
@@ -4464,9 +4501,9 @@ def build_parser():
                         "percentage sizing (default: auto)")
     p.add_argument("--memory-floor", type=parse_memory_floor, default=None,
                    metavar="N|auto|off",
-                   help="the least a turn reads of memory, in words: the "
-                        "block is raised to that size, or to everything it "
-                        "may select from when that is less, so a young "
+                   help="the least a memory block holds, in words: it is "
+                        "raised to that size, or to everything it may "
+                        "select from when that is less, so a young "
                         "session is not read through a few lines. 'auto' "
                         f"is {MEMORY_FLOOR_WORDS} words, 'off' sizes the "
                         "block by the budget alone (default: off)")

@@ -17,7 +17,8 @@ the conversation rows a window holds out. Groups:
      start of the first to the end of the second, unless the line names
      another time beside them. A modal "may", a bare month that is a
      verb, a "since" that gives a reason, and an ordinary question name
-     nothing.
+     nothing. A question with a word of the calendar in it is told from
+     any other line.
   B. THE ROWS - on a hand-built session with timestamps (no encoder):
      a day window holds out the other days' conversation rows and
      never a file row or a row without a time; a day without a year
@@ -250,11 +251,21 @@ def check_parser():
                  "on the last night of our stay",
                  "what is 2023 minus 5", "nothing dated here", ""):
         assert W.parse(line, ANCHOR) is None, line
+    for line in ("What's the date?", "How many days until Christmas?",
+                 "is next FRIDAY a holiday", "a note with today's date",
+                 "When did I tell you that?", "and when's my flight",
+                 "How old is Tom?"):
+        assert W.names_day(line), line
+    for line in ("May I ask you something?", "Is this the update?",
+                 "Is the code 4471?", "How is the daylight?",
+                 "Tell me when it is done", "She is 4 years old.",
+                 "We pay 900 euros a month.", "born in March 1990", ""):
+        assert not W.names_day(line), line
     print("A. parser: days, months, years and relative spans resolve to the "
           "asserted windows against a fixed moment, two times with a word "
           "between them are one span, since and until leave one end open, a "
-          "day or month without a year waits for one, and modal or bare "
-          "words name nothing")
+          "day or month without a year waits for one, modal or bare words "
+          "name nothing, and questions about a day are found")
 
 
 def hand_built(tmp):

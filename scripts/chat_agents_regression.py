@@ -153,6 +153,8 @@ TRANSCRIPT = [
     "Summarize the sizing argument for the installer.",
 ]
 REPLIES = [f"noted point {i}." for i in range(len(TRANSCRIPT))]
+# few recent messages, so that TRANSCRIPT has rows beyond them to select
+FEW_RECENT = ("--tail", "1")
 
 
 class _FakeRunner:
@@ -249,7 +251,8 @@ def run_arm(tmp, cid, tok, mdl, roster):
     """Replay TRANSCRIPT through the real turn path. Returns the per-turn
     trace, the trie and the session's own ledger entries with the clock
     taken out, so two arms can be compared column by column."""
-    args = cli.build_parser().parse_args(["--device", "cpu", "--sync-ingest"])
+    args = cli.build_parser().parse_args(
+        ["--device", "cpu", "--sync-ingest", *FEW_RECENT])
     trie = SessionTrie(cid, cache_dir=tmp, model_name=BGE_MODEL,
                        budget_pct_default=args.budget_pct)
     runner = _FakeRunner(tok, REPLIES)
@@ -1262,7 +1265,8 @@ def replayed_state(tmp, cid, tok, mdl, turns=TRANSCRIPT, roster=None,
                    flags=(), sync=True):
     """A session with real memory in it, left open for inspection."""
     args = cli.build_parser().parse_args(
-        ["--device", "cpu", *(["--sync-ingest"] if sync else []), *flags])
+        ["--device", "cpu", *(["--sync-ingest"] if sync else []), *FEW_RECENT,
+         *flags])
     trie = SessionTrie(cid, cache_dir=tmp, model_name=BGE_MODEL,
                        budget_pct_default=args.budget_pct)
     state = cli.ChatState(args, tok, mdl, _FakeRunner(tok, REPLIES), trie,
@@ -5434,7 +5438,7 @@ def check_switch_determinism(tmp, tok, mdl):
          "then": {"shift_margin": 0.2}},
         {"id": "grown", "when": "n_sentences > 4",
          "then": {"per_source_themes": True, "shift_margin": 0.3}})
-    on = ["--switch-agent", "--switch-rules", str(path)]
+    on = ["--switch-agent", "--switch-rules", str(path), "--no-tail-exclude"]
 
     runs = [audited_run(tmp, cid, tok, mdl, on, TRANSCRIPT)
             for cid in ("trail_a", "trail_b")]
@@ -10614,6 +10618,17 @@ def check_round_context(tmp, tok, mdl):
                 assert carried(room)[2] == made[n], f"{n} parts had room"
                 assert carried(room - 1)[2] == made[n - 1], (
                     f"{n} parts were sent where {n - 1} fit")
+
+            # a turn with everything in view has no block, so a message with
+            # no room here becomes one
+            block, state.last_in_view = "", True
+            assert carried(3 * pair) == (pairs, "", "")
+            shown, _, given = carried(3 * pair - 1)
+            assert shown == pairs[2:] and "user: user 0 word" in given, given
+            block = "(Today is Friday.)"
+            assert carried(2 * pair)[2] == block, "the date went with them"
+            block = made[1]     # as the write-up hands it to the checker
+            assert carried(2 * pair)[2] == "", "a block with no room was sent"
             state.runner.max_input_len = 4096
         finally:
             with redirect_stdout(io.StringIO()):

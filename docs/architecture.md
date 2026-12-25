@@ -53,7 +53,8 @@ so it is the fastest way to find where a change belongs:
 │                  a §file branch per salt@ file + the conversation        │
 ├──────────────────────────────────────────────────────────────────────────┤
 │ 3 SELECT         once per turn, five questions in order                  │
-│   whether        a gate may skip memory                         opt-in   │
+│   whether        not while the tail holds everything said                │
+│                  a gate may skip memory                         opt-in   │
 │   where          branch scores pick the files, chat always in            │
 │   when           a date on the line puts its own days first              │
 │   how much       20% of that, under a 4k-token ceiling                   │
@@ -320,10 +321,10 @@ that same close. Where it is cut short, what the server had answered for
 is still in a small file beside the conversation, and the next program
 to open that conversation stores it from there.
 
-Reading is a turn. The memory block a tool call returns is the block a
-chat turn would be given, labeled the same way, and the selection is
-committed the same way, so what a conversation has already surfaced
-shapes what it surfaces next no matter which side asked. A server
+Reading is a turn. The memory block a tool call returns is labeled like
+the one a chat turn is given, and the selection is committed the same
+way, so what a conversation has already surfaced shapes what it
+surfaces next no matter which side asked. A server
 started `--read-only` drops that commit and refuses every write, which
 is what an automated client can safely be pointed at.
 
@@ -441,12 +442,25 @@ start counting as shown only once it leaves the recent window. The
 freed budget goes to older material instead, and `/stats` reports how
 many sentences were left out each turn.
 
-Two guards keep the skip safe. Matching asks for the whole sentence
-between word boundaries, so a short reply never matches inside a
-longer word, and a sentence altered at ingest simply stays selectable.
-And when everything alive is still on screen, early in a session, the
-skip stands down rather than hand the model an empty memory block.
-`--no-tail-exclude` restores the old overlapping selection.
+Matching asks for the whole sentence between word boundaries, so a short
+reply never matches inside a longer word. The messages are compared in
+the form their sentences were stored in, with a placeholder for every
+link, and a sentence altered at ingest in any other way simply stays
+selectable. `--no-tail-exclude` restores the old overlapping selection.
+
+Through the first nine messages everything said is still on screen, and
+such a turn has no memory block. The skip used to stand down there and
+hand the whole conversation over a second time, and a small model took
+the copy for the subject of the question. Of 48 simple questions about
+the world, each asked right after a long reply, Qwen3-0.6B answered 29
+right with the block and 43 without it. Qwen3-4B and
+Llama-3.1-8B-Instruct answered as well either way, and so did all three
+on 122 questions about the conversation itself. With files attached the
+block is drawn from the files alone. Two kinds of turn still get the
+conversation's own sentences: one whose recent messages are longer than
+the model's window, which cuts off their start, and one that asks about
+a day or a time while some of them are from another day, since a block is
+what says when a message was said.
 
 ## Where a turn searches
 

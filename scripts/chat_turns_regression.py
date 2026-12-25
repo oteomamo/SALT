@@ -214,7 +214,7 @@ def check_conversation(tmp, tok, mdl, device):
     third = prompt_text(state.runner.prompts[2])
     assert "hydrogen manifold gasket" in third, (
         "the third turn's prompt carries no memory of the first item")
-    assert "SALT memory" in third
+    assert "SALT memory" not in third, "a block repeats the latest messages"
     assert sorted(p.name for p in root.iterdir() if p.is_dir()) == [BASE], (
         sorted(p.name for p in root.iterdir()))
     print("B. conversation mode: one session, memory builds across the "

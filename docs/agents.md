@@ -831,10 +831,10 @@ point every time, so nothing a rule did last turn survives into this
 one, and nothing a rule decides is written into the session.
 
 Two of the switches are word counts instead of on or off.
-`memory_floor` is the least a turn reads and `memory_hold` the most it
-reads when memory holds nothing for it, the numbers `--memory-floor`
-and `--memory-hold` set for a whole session. A rule sets either for
-the turns its sentence is true of:
+`memory_floor` is the least a memory block holds and `memory_hold` the
+most a turn reads when memory holds nothing for it, the numbers
+`--memory-floor` and `--memory-hold` set for a whole session. A rule
+sets either for the turns its sentence is true of:
 
 ```json
 {"id": "floor-while-young",

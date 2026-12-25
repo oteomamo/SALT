@@ -381,8 +381,10 @@ def chat_session(root, tok, mdl, device, flags, docs=1):
     """One session under the given flags, driven through the real chat
     turn: `docs` documents attached, four questions, then the query."""
     from salt.chat import cli
+    # without a file every row is still among the recent messages
+    search = [] if docs else ["--no-tail-exclude"]
     args = cli.build_parser().parse_args(
-        ["--device", device, "--sync-ingest", *flags])
+        ["--device", device, "--sync-ingest", *search, *flags])
     trie = SessionTrie("scope_flag", cache_dir=root, model_name=BGE_MODEL,
                        budget_pct_default=args.budget_pct)
     for name, text in ((DOC_NAME, DOC_TEXT), (DOC2_NAME, DOC2_TEXT))[:docs]:

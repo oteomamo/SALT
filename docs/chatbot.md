@@ -2,11 +2,12 @@
 
 `saltChat` is an interactive chat REPL where SALT is the conversation memory:
 one persistent trie per conversation grows with every exchange (and any
-attached documents), and each turn it compresses the accumulated history into
-a query-biased context block under the token budget. The BGE encoder and the
-chat model stay resident on the GPU for the whole session. The trie lives in
-process memory and autosaves to disk, so any conversation can be resumed
-later by its id, recent exchanges included.
+attached documents). The model reads the recent messages word for word. Once
+they no longer hold the whole conversation, or a document is attached, each
+turn compresses the rest into a query-biased context block under the token
+budget. The BGE encoder and the chat model stay loaded for the whole
+session. The trie lives in process memory and autosaves to disk, so any
+conversation can be resumed later by its id, recent exchanges included.
 
 ## Starting a session
 
@@ -116,7 +117,7 @@ conversation for both. The [MCP server](mcp.md) page has the setup.
 | `salt@<file>` | attach a `.pdf`/`.html`/`.txt`/`.md`: whole text, own trie branch |
 | `attach@<file>` | attach in full: uncompressed text rides in every prompt |
 | `/model` | list registered models, `/model <name>` switches (session kept) |
-| `/add <hf_id> [alias]` | download and register another model |
+| `/add <hf_id or folder> [alias]` | register another model, downloaded or from a folder |
 | `/doc <path>` | ingest a file from any folder into the trie, its path may stand in quotes |
 | `/budget <pct>` | set the memory budget (`0.3` or `30`) |
 | `/scope` | which attached files a turn searches: `auto` lets the rule choose, `off` searches every file, `<file>[,<file>]` names them |
@@ -463,7 +464,8 @@ search.
 `/gate auto` and `/gate off` set the mode for the session. `/stats`
 shows the turn's decision with its probability and a census of the
 session's decisions, and the ledger carries the decision on every turn
-that asked.
+that asked. While the recent messages hold the whole conversation there
+is nothing to search, so the model is not asked.
 
 ## How much a turn reads
 
@@ -483,8 +485,9 @@ does badly.
 session, or of one short attached file, is a few lines, so the block is
 raised to 400 words, or to everything the turn may select from while
 that is less. It asks nothing of the question, and it stops mattering
-once 2000 words are remembered. A number in place of `auto` sets
-another floor.
+once 2000 words are remembered. A turn that has no block, because the
+recent messages hold the whole conversation, gets none from it. A number
+in place of `auto` sets another floor.
 
 `--memory-hold auto` is the most a turn reads when memory holds
 nothing for it. A request that stands on its own in a long session, a
@@ -562,18 +565,22 @@ The system prompt carries a reading guide
 plus an inventory of attached files, and the compressed memory arrives
 at the top of the newest user message, grouped by origin: `[from
 attached file 'paper.pdf' - 42 of 358 indexed sentences]` versus `[from
-the earlier conversation - turn 12, user, 2h ago]`. On a turn `--gate
-auto` skips, the newest user message carries the question alone. The
-guide describes these headers in words and never quotes one, because a
-small model that is shown a header writes one itself, with made-up
-contents under it.
+the earlier conversation - turn 12, user, 2h ago]`. The newest user
+message carries the question alone on a turn `--gate auto` skips, and
+while the [recent messages](#memory-knobs) hold the whole conversation
+and no file is attached. The guide describes these headers in words and
+never quotes one, because a small model that is shown a header writes one
+itself, with made-up contents under it.
 
 The first line of the memory says what day it is, `Today is Thursday 10
 September 2026.`, and names the time that was searched when a [time
-window](#when-a-turn-searches) held other days back. It is written there
-and nowhere else, because everything ahead of the newest message has to
-stay the same from turn to turn for the [prompt
-cache](#the-prompt-layout).
+window](#when-a-turn-searches) held other days back. On a turn without
+memory the line stands alone, in parentheses, and only in front of a
+question with a word of the calendar in it, such as `today`, `weeks` or
+`March`, or one that asks when something is or how old somebody is. The
+date is written there and nowhere else, because everything ahead of the
+newest message has to stay the same from turn to turn for the
+[prompt cache](#the-prompt-layout).
 
 Conversation excerpts carry their **provenance**: the turn, the
 speaker, and how long ago it was said, or the date when that was another
@@ -606,7 +613,7 @@ conversation map (all 4 turns):
 of the memory block, so the model can see a topic came up even on a
 turn none of its sentences were selected. The map is a signal, never a
 gate: it changes nothing about which sentences are picked. A turn
-`--gate auto` skips carries no block and so no map.
+without a memory block has no map.
 
 ## The prompt layout
 
@@ -642,9 +649,12 @@ page lists them all with when to reach for each. In concept:
 - **Recent messages.** The last exchanges ride in the prompt verbatim,
   and selection skips those same sentences while they are visible, so
   the budget buys older context instead of repeating what is on
-  screen. Their themes start counting as shown once they leave the
-  recent window. `--no-tail-exclude` restores the old overlapping
-  selection.
+  screen. While they hold the whole conversation, as through your first
+  nine messages, a turn has no memory block, or one drawn from the
+  attached files alone. Only a question about one of several days on
+  screen still gets one, since a block says when each message was said.
+  Their themes start counting as shown once they leave the recent
+  window. `--no-tail-exclude` restores the old overlapping selection.
 - **Key stability.** Remembered discounts are keyed to branches of a
   tree that is rebuilt every turn. `--stable-coverage-keys` freezes the
   session's keyword order so those keys keep matching as it grows.
@@ -706,8 +716,8 @@ page lists them all with when to reach for each. In concept:
   to the space the model's window actually has left and stops at 4096
   tokens, instead of a percentage that grows without bound.
 - **Floor.** A fifth of a young session is only a few lines. With
-  `--memory-floor auto` a turn reads at least 400 words of memory, or
-  all of it while the session holds less, and `/stats` says when the
+  `--memory-floor auto` a memory block has at least 400 words, or all
+  of memory while the session holds less, and `/stats` says when the
   last block was raised. See
   [How much a turn reads](#how-much-a-turn-reads).
 - **Hold.** A fifth of a long session is thousands of words, read

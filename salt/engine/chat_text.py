@@ -74,6 +74,13 @@ def resolve_chat_urls(units, words=False):
     return out
 
 
+def as_stored(text):
+    """A message with its links and code fences the way its rows have
+    them, to look a row up in it."""
+    lines = [l for l in text.splitlines() if not _FENCE_RE.match(l.strip())]
+    return _URL_PATTERN.sub(_url_placeholder, "\n".join(lines))
+
+
 def is_protected_chat_unit(text):
     t = text.strip()
     if not t:

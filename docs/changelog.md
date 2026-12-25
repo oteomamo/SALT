@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.152
+## 3.0.0 - 3.0.153
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -493,6 +493,12 @@ the details, and the 2.11 section below lists each step.
   are labeled with the date they were said instead of how many days ago.
   A scripted item whose timestamp is no date, such as one in
   milliseconds, is refused when the file is read.
+- **3.0.153** While the recent messages still hold the whole
+  conversation, through your first nine messages, a turn no longer
+  repeats them in a memory block. With files attached the block comes
+  from the files alone, and --no-tail-exclude brings the old block back.
+  A question that names a day, a week or a month is told today's date
+  all the same.
 
 ## 2.11.0 - 2.11.123
 

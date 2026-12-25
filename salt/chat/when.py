@@ -117,6 +117,19 @@ _NOT_ASKED = {*_MONTHS, *_WEEKDAYS, *_NUMBERS, *"""
     """.split()}
 # "what did I work on" names nothing, "when do I work" asks about work
 _WORKED = {"work", "worked", "working"}
+# words after which it can matter what day it is, but only to a question: to
+# "she is 4 years old" a small model replies with the date. "May" is mostly
+# a verb
+_CALENDAR = re.compile(
+    r"\b(?:today|tonight|tomorrow|yesterday|ago|until|(?:19|20)\d\d"
+    r"|(?:date|day|week|weekend|month|year)s?|"
+    + "|".join(n for n in (*calendar.day_name, *calendar.month_name[1:])
+               if n != "May") + r")\b", re.IGNORECASE)
+_ASKS = re.compile(r"\?|\b(?:what|which|how|date)\b"
+                   r"|^(?:is|are|do|does|did|will|can)\b", re.IGNORECASE)
+_ASKS_WHEN = re.compile(
+    r"\b(?:how old|when(?:['\u2019]s"
+    r"|\s+(?:is|are|was|were|do|does|did|will)))\b", re.IGNORECASE)
 
 
 def _num(text):
@@ -510,6 +523,12 @@ def decide(mode, line, trie, anchor=None, pinned=None, vector=None,
         return None, {"mode": mode, "label": "", "start": None, "end": None,
                       "rows_in": 0, "rows_out": 0, "rows_near": 0,
                       "note": f"{type(exc).__name__}: {exc}"}
+
+
+def names_day(line):
+    """Whether what day it is may matter to the answer to a line."""
+    return bool(_ASKS_WHEN.search(line)
+                or _ASKS.search(line) and _CALENDAR.search(line))
 
 
 def census():

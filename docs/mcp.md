@@ -404,10 +404,10 @@ is the newest word on it. In an `exchange` of more than two messages a
 repeat adds nothing instead, since a long list is often a history that was
 sent before.
 
-`session_memory` is the read. Give it a query and it returns the labeled
-memory block a chat turn would be given: today's date, then excerpts
-grouped by where they came from, each conversation excerpt marked with
-the turn, the speaker and when it was said. `budget_pct` sets how much
+`session_memory` is the read. Give it a query and it returns a labeled
+memory block like the one a chat turn is given: today's date, then
+excerpts grouped by where they came from, each conversation excerpt marked
+with the turn, the speaker and when it was said. `budget_pct` sets how much
 of the conversation the block may spend. Left out, it is the session's
 own budget and at least 400 words, so a short conversation comes back
 whole. A small fraction of it can be less than one sentence, so a read

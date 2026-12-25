@@ -29,7 +29,16 @@ exclusion seam end to end. Groups:
      commit-universe union).
   I. HELPER - tail_resident_sent_idx unit checks with no model: word
      boundaries ("yes" never matches inside "yesterday"), attachment and
-     masked-row immunity, the all-living guard, cross-message immunity.
+     masked-row immunity, cross-message immunity, and rows stored with
+     other words than were typed (a link, a code fence, a bare "yes").
+  J. ALL ON THE SCREEN - a chat turn leaves the memory block out while
+     the recent messages hold every row, under --memory-floor as well,
+     and has one again when a row left them, when they are longer than
+     the model's window, for a question about one of the days they were
+     said on, for a line that names some day while a row is from another
+     one, with a file, which it is then drawn from alone, and under
+     --no-tail-exclude. Without a block a line that names some day has
+     the day of the turn in front of it, and any other line nothing.
 
 Needs the BGE encoder (downloaded to the HF cache on first use). CPU is
 the default device; the run takes about a minute.
@@ -39,14 +48,19 @@ Usage:
 """
 
 import argparse
+import io
+import json
 import shutil
 import sys
 import tempfile
 import types
+from contextlib import redirect_stdout
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from salt.chat import cli
 from salt.chat.cli import tail_resident_sent_idx
 from salt.engine.compressor import load_bge
 from salt.engine.session_trie import FILE_TOKEN_PREFIX, SessionTrie
@@ -91,6 +105,9 @@ EXCHANGES = [
      "manifold bolts torque to twelve newton meters."),
 ]
 N_TAIL_EXCHANGES = 2
+
+DAY_ONE = datetime(2023, 5, 8, 10).timestamp()
+DAY_TWO = datetime(2023, 5, 25, 10).timestamp()
 
 PROBE = "Remind me what we decided about the solar panels and the inverter."
 DOC_PROBE = "What happens to the irrigation schedule after heavy rainfall?"
@@ -174,13 +191,19 @@ def helper_unit_checks():
     got = tail_resident_sent_idx(
         t, [{"role": "user", "content": "exact tail text here"}])
     assert got == set(), f"helper: immunity violated {got}"
-    # guard: every living row tail-resident means no exclusion
-    t = ns(n_sentences=2, alive=[True] * 2, sources=[None] * 2,
-           texts=["alpha beta gamma", "delta epsilon zeta"], n_alive=2)
+    # rows ingest wrote in other words than the message
+    t = ns(n_sentences=4, alive=[True] * 4, sources=[None] * 4,
+           texts=["The guide is at <url>. Install it with: pip install kiln",
+                  'yes [in reply to: "Shall I add it to the list?"]',
+                  'yes [in reply to: "Shall I drop it from the list?"]',
+                  "Shall I add it to the list?"], n_alive=4)
     got = tail_resident_sent_idx(
-        t, [{"role": "user", "content": "alpha beta gamma"},
-            {"role": "assistant", "content": "delta epsilon zeta"}])
-    assert got == set(), f"helper: guard did not fire {got}"
+        t, [{"role": "assistant",
+             "content": "The guide is at https://a.example/x?y=1. Install it "
+                        "with:\n```bash\npip install kiln\n```\nShall I add "
+                        "it to the list?"},
+            {"role": "user", "content": "yes"}])
+    assert got == {0, 1, 3}, f"helper: rows written differently {got}"
     # a needle never matches across two messages
     t = ns(n_sentences=2, alive=[True] * 2, sources=[None] * 2,
            texts=["gamma delta", "another sentence kept"], n_alive=2)
@@ -189,7 +212,110 @@ def helper_unit_checks():
             {"role": "assistant", "content": "delta epsilon"}])
     assert got == set(), f"helper: cross-message match {got}"
     assert tail_resident_sent_idx(t, []) == set(), "helper: empty tail"
-    print("helper: boundary, immunity, guard and span checks pass")
+    print("helper: boundary, immunity, span and rewritten row checks pass")
+
+
+class ScriptedRunner:
+    """A chat model that gives the next reply and keeps each prompt."""
+
+    kind = "fake"
+
+    def __init__(self, tokenizer, replies):
+        self.tokenizer, self.alias = tokenizer, "fake"
+        self.cfg = {"alias": "fake", "hf_id": "test/fake", "path": "-"}
+        self.replies, self.prompts, self.window = list(replies), [], 8192
+        self.last_prompt_tokens = self.last_engine_stats = None
+
+    def input_budget(self, max_new_tokens=None):
+        return self.window
+
+    def stream_chat(self, messages, **overrides):
+        self.prompts.append(json.loads(json.dumps(messages)))
+        yield self.replies.pop(0) if self.replies else "Noted."
+
+
+YOUNG = [
+    ("I want to plan a rooftop solar installation, see "
+     "https://solar.example/roof?id=7 for the roof.",
+     "A south facing roof suits solar panels well. Shall I size the array?"),
+    ("yes", "Around twenty panels at typical output. The array size also "
+            "decides what inverter capacity the installation needs."),
+    ("We settled on a string inverter near eight kilowatts.",
+     "A string inverter near eight kilowatts it is."),
+]
+
+
+def check_all_on_screen(tmp, tok, mdl, device):
+    def chat(name, *flags):
+        # a budget no row is left out for
+        args = cli.build_parser().parse_args(
+            ["--device", device, "--sync-ingest", "--budget-pct", "0.9",
+             *flags])
+        trie = SessionTrie(name, cache_dir=tmp, model_name=BGE_MODEL)
+        state = cli.ChatState(args, tok, mdl, ScriptedRunner(
+            tok, [reply for _, reply in YOUNG]), trie)
+        for i, (line, _) in enumerate(YOUNG):
+            ask(state, line, DAY_ONE if i < 2 else DAY_TWO)
+        return state
+
+    def ask(state, line, at=None):
+        """What the newest message holds in front of the line."""
+        with redirect_stdout(io.StringIO()):
+            cli.chat_turn(state, line, filed_at=at or DAY_TWO + 3600)
+        said = state.runner.prompts[-1][-1]["content"]
+        assert said.endswith(line), said
+        return said[:-len(line)]
+
+    def told(state):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            cli.print_stats(state)
+        return out.getvalue()
+
+    question = "How many solar panels will the roof need?"
+    st = chat("young", "--short-turns", "fuse")
+    rows = [st.trie.texts[i] for i in range(st.trie.n_sentences)]
+    assert any("<url>" in r for r in rows) and any(
+        "in reply to" in r for r in rows), rows
+    assert [p[-1]["content"] for p in st.runner.prompts] == [
+        line for line, _ in YOUNG], "a block repeated the screen"
+    st.summary_next = True
+    assert ask(st, question) == "" and st.last_stats is None
+    assert not st.summary_next, "the next turn was not the marked one"
+    assert "no memory block" in told(st), told(st)
+    said = list(st.trie.timestamps)
+    st.trie.timestamps[:] = [DAY_TWO] * len(said)
+    assert ask(st, "What day is it?") == "(Today is Thursday 25 May 2023.)\n\n"
+    st.trie.timestamps[:len(said)] = said
+    assert ask(chat("bare", "--no-turn-labels"), "What day is it?") == (
+        "(Today is Thursday 25 May 2023.)\n\n"), "a block without a day"
+    # which day a row was said on is only written in a block
+    block = ask(st, "When did I say that the roof needs a plan?")
+    assert "user, 8 May 2023]\nI want to plan a rooftop solar" in block, block
+    block = ask(st, "What did I say on 8 May 2023?")
+    assert "rooftop solar" in block and "string inverter" not in block, block
+    assert "no memory block" not in told(st)
+    st.runner.window = 40
+    assert "SALT memory" in ask(st, question), "the start is cut off"
+    st.runner.window = 8192
+    del st.tail[:2]
+    block = ask(st, question)
+    assert "rooftop solar" in block and "twenty panels" not in block, block
+
+    st = chat("filed")
+    st.trie.add_turn(DOC_TEXT, role="doc", tokenizer=tok, model=mdl,
+                     device=device, source=DOC_NAME)
+    block = ask(st, "When does the timer valve open the drip line?")
+    assert "[from attached file" in block, block
+    assert "[from the earlier conversation" not in block, block
+
+    assert ask(chat("floor", "--memory-floor", "auto"), question) == ""
+    assert "rooftop solar" in ask(chat("over", "--no-tail-exclude"), question)
+    print("all on the screen: no memory block while the recent messages hold "
+          "every row, only the day of the turn in front of a line that names "
+          "one, and a block again for a row that left them, a window too "
+          "small for them, a question about one of their days, a file, and "
+          "under --no-tail-exclude")
 
 
 def main():
@@ -206,6 +332,8 @@ def main():
     tok, mdl = load_bge(BGE_MODEL, args.device)
     tmp = Path(tempfile.mkdtemp(prefix="salt_tail_regression_"))
     try:
+        check_all_on_screen(tmp, tok, mdl, args.device)
+
         # --- group A: identity, default flags and stable+decay ---
         for label, stable, hl in (("default", False, None),
                                   ("stable+decay", True, 2.0)):
