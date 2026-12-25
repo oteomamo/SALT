@@ -1342,7 +1342,9 @@ def clean_issues(raw):
 def verify(state, draft, results, memory_block="", recent=(), attached=""):
     """Grade the draft, once. None when this session has no checker; a
     Verdict otherwise, "skipped" with the reason when the checker could
-    not answer. Never raises, and never touches the draft."""
+    not answer or Ctrl-C ended it. Never raises, and never touches the
+    draft. The model is asked to leave its reasoning out, because the
+    room is that of a verdict."""
     handle = verifier(state)
     if handle is None:
         return None
@@ -1356,13 +1358,16 @@ def verify(state, draft, results, memory_block="", recent=(), attached=""):
         capability = handle.probe_capabilities()
     except Exception:
         capability = GUIDED_PLAIN
-    over = {"temperature": 0.0, "max_new_tokens": VERIFY_TOKENS}
+    over = {"temperature": 0.0, "max_new_tokens": VERIFY_TOKENS,
+            **thinking.gen_kwargs(False)}
     over.update(schema_body(capability, VERDICT_SCHEMA))
     try:
         text = "".join(handle.call(verify_messages(draft, results,
                                                    memory_block, recent,
                                                    attached),
                                    read_timeout_s=VERIFY_TIMEOUT_S, **over))
+    except KeyboardInterrupt:
+        return skipped("interrupted")
     except Exception as exc:
         return skipped(f"{type(exc).__name__}: {exc}")
     body = protocol.reply_object(text)
@@ -1371,7 +1376,9 @@ def verify(state, draft, results, memory_block="", recent=(), attached=""):
     except ValueError:
         got = None
     if not isinstance(got, dict) or got.get("verdict") not in VERDICTS:
-        return skipped("the checker did not answer in the verdict shape")
+        return skipped("the checker only reasoned"
+                       if text.strip() and not protocol.object_text(text)
+                       else "the checker did not answer in the verdict shape")
     return Verdict(got["verdict"], clean_issues(got.get("issues")),
                    checker=handle.name, seconds=time.time() - t0)
 

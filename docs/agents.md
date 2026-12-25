@@ -149,14 +149,20 @@ the issues it can pin to an excerpt.
       contradicted: the launch was in March
 ```
 
-The verdict is said and recorded in the round's trace, and that is
-all. The reply has already streamed by the time the checker speaks, so
-nothing rewrites it: what the call buys is the reader knowing whether
-the material actually carries the answer, which is the guard against a
-reply that cites the conversation's memory more confidently than the
-memory deserves. A short reply is not checked, a round that answered
-directly is not checked, and a checker that fails or answers out of
-shape records `skipped` with the reason and costs the turn nothing.
+The verdict stands under the reply, under `--agent` as much as after
+`/agent`. It is recorded in the round's trace, `/stats` counts how the
+checks went, and that is all. The reply has already streamed by the time
+the checker speaks, so nothing rewrites it: what the call buys is the
+reader knowing whether the material actually carries the answer, which
+is the guard against a reply that cites the conversation's memory more
+confidently than the memory deserves.
+
+A short reply is not checked, a round that answered directly is not
+checked, and a checker that fails, answers out of shape or is stopped
+with Ctrl-C records `skipped` with the reason and costs the turn
+nothing. A checker has room for a verdict and not for a long thought, so
+it is asked to leave its reasoning out. Give the role to a model that
+can: one that reasons whatever it is asked is mostly skipped.
 
 ## Letting the session write the roster
 

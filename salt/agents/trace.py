@@ -142,7 +142,8 @@ def append(session_dir, rec):
 
 def blank_summary():
     return {"turns": 0, "pieces": 0, "delegated": 0, "failed": 0,
-            "protocol_failures": 0, "direct": 0, "seconds": 0.0}
+            "protocol_failures": 0, "direct": 0, "seconds": 0.0,
+            "verdicts": {}}
 
 
 def tally(summary, rec):
@@ -158,6 +159,9 @@ def tally(summary, rec):
     summary["protocol_failures"] += int(rec.get("protocol_failures") or 0)
     summary["direct"] += bool(rec.get("answered_directly"))
     summary["seconds"] += max(0.0, float(rec.get("seconds") or 0.0))
+    verdict = (rec.get("verify") or {}).get("verdict")
+    if verdict:
+        summary["verdicts"][verdict] = summary["verdicts"].get(verdict, 0) + 1
     return summary
 
 

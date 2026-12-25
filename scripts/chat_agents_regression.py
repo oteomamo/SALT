@@ -4516,7 +4516,7 @@ def check_agent_trace(tmp, tok, mdl):
             summary = state.agent_stats
             assert summary == {"turns": 1, "pieces": 2, "delegated": 1,
                                "failed": 0, "protocol_failures": 1,
-                               "direct": 0,
+                               "direct": 0, "verdicts": {},
                                "seconds": summary["seconds"]}, summary
             assert cli.resume_rounds(state.trie.cache_dir) == summary, (
                 "a resumed session would not count what this one did")
@@ -9213,6 +9213,7 @@ def check_verify(tmp):
     verdict shape, and tolerant of everything a model can do to JSON."""
     from salt.agents import orchestrator as O
     from salt.agents import personas as P
+    from salt.agents import thinking as TH
     from salt.agents import trace as T
     from salt.agents.delegate import DelegationResult
 
@@ -9263,6 +9264,8 @@ def check_verify(tmp):
     messages, over = st.runner.seen[0]
     assert over["temperature"] == 0.0, over
     assert over["max_new_tokens"] == O.VERIFY_TOKENS, over
+    assert over[runner_mod.TEMPLATE_KEY] == {"enable_thinking": False}, (
+        f"a verdict's room was left to a model's reasoning: {over}")
     assert "guided_json" not in over, (
         "an in-process chat model was handed a schema it cannot hold")
     body = messages[-1]["content"]
@@ -9273,18 +9276,37 @@ def check_verify(tmp):
     assert head.endswith(O.VERIFY_INSTRUCTIONS), (
         "the verdict shape rules did not stay last in the system message")
 
+    class Registered(FakeRunner):
+        """A model with template settings of its own."""
+
+        tokenizer = None
+        cfg = {"gen": {runner_mod.TEMPLATE_KEY: {"effort": "low",
+                                                 "enable_thinking": True}}}
+        stream_chat = TH.tagged(FakeRunner.stream_chat)
+
+    st.runner = Registered('{"verdict": "supported"}')
+    assert O.verify(st, "d", results, "").ran
+    over = st.runner.seen[0][1][runner_mod.TEMPLATE_KEY]
+    assert over == {"effort": "low", "enable_thinking": False}, (
+        f"asking for no reasoning cost the model its other settings: {over}")
+
     # out of shape, dead, and reasoning-wrapped answers
     st.runner = FakeRunner("I think it is fine")
     got = O.verify(st, "d", results, "")
     assert not got.ran and got.verdict == "skipped", got
     assert "shape" in got.note, got.note
+    for reply, why in (("", "shape"), ("<think>first the", "only reasoned")):
+        st.runner = FakeRunner(reply)
+        assert why in O.verify(st, "d", results, "").note, reply
 
     class Broken(FakeRunner):
         def stream_chat(self, messages, **over):
-            raise RuntimeError("cold weights")
-    st.runner = Broken("")
-    got = O.verify(st, "d", results, "")
-    assert got.verdict == "skipped" and "cold weights" in got.note, got
+            raise self.reply
+    for exc, why in ((RuntimeError("cold weights"), "cold weights"),
+                     (KeyboardInterrupt(), "interrupted")):
+        st.runner = Broken(exc)
+        got = O.verify(st, "d", results, "")
+        assert got.verdict == "skipped" and why in got.note, got
 
     st.runner = FakeRunner('<think>hm</think>{"verdict": "supported"}')
     got = O.verify(st, "d", results, "")
@@ -9299,10 +9321,10 @@ def check_verify(tmp):
     assert T.record(row)["verify"]["verdict"] == "supported"
     assert T.record(O.round_record("a", None, results, "t"))["verify"] == {}
     print("83. the checker: absent without a verify persona, graded at "
-          "temperature zero with the writer's material and the draft "
-          "quoted, issues held to the promised shape, every failure a "
-          "skipped verdict with the reason, and the verdict riding the "
-          "round record into the trace")
+          "temperature zero and without reasoning, with the writer's "
+          "material and the draft quoted, issues held to the promised "
+          "shape, every failure and Ctrl-C a skipped verdict with the "
+          "reason, and the verdict riding the round record into the trace")
 
 
 def check_retarget(tmp):
@@ -11121,6 +11143,80 @@ def check_other_marks(tmp, tok, mdl):
           f"is asked for nothing new")
 
 
+def check_verdict_shown(tmp, tok, mdl):
+    """What the checker found is on lines of its own under the reply,
+    whichever way the turn was planned, and /stats counts it."""
+    import re
+
+    from salt.agents import personas as PS
+    from salt.agents import protocol as P
+
+    ask = "what size battery does that argue for"
+    plan = json.dumps({"version": P.SCHEMA, "action": "delegate",
+                       "subtasks": [{"id": "1", "task": "size the bank",
+                                     "target": "explainer"}]})
+    draft = "The bank should hold nine kilowatt hours." + " It fits." * 20
+    issue = {"claim": "It fits.", "kind": "unsupported", "excerpt": None}
+    verdict = json.dumps({"verdict": "partial", "issues": [issue]})
+    shown = ("\n  checker checker: partial, 1 issue (0.0s)\n"
+             "      unsupported: It fits.\n")
+    personas = PS.bind(PS.load_personas([str(PS.sample_dir())]))
+
+    def told(state, line, *answers):
+        """What one line shows, from a model that counts its calls."""
+        real, calls = type(state.runner).stream_chat, []
+
+        def stream_chat(messages, **over):
+            calls.append(messages)
+            yield from real(state.runner, messages, **over)
+            state.runner.last_engine_stats = {
+                "apc_prompt_tokens": 1000 * len(calls)}
+
+        state.runner.stream_chat = stream_chat
+        state.runner.canned = CannedReplies(answers)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            if line.startswith("/"):
+                cli.handle_command(line, state)
+            else:
+                cli.agent_line(state, line)
+        return re.sub(r"\(\d+\.\ds\)", "(0.0s)", buf.getvalue())
+
+    for name, line, flags in (
+            ("verdict_asked", f"/agent {ask}", ()),
+            ("verdict_mode", ask, ("--agent",)),
+            ("verdict_quiet", ask, ("--agent", "--agent-quiet"))):
+        state = canned_state(tmp, name, tok, mdl, [], flags=flags)
+        state.personas = personas
+        try:
+            out = told(state, line, plan, "nine", draft, verdict)
+            assert f"{draft}{shown}" in out, (name, out)
+            assert ("[agent: 1 delegation]" in out) == (
+                name == "verdict_mode"), (name, out)
+            assert state.tail[-1]["content"] == draft, state.tail[-1]
+            rec = TRACE.read(state.trie.cache_dir).rounds[-1]
+            assert rec["verify"]["verdict"] == "partial", rec
+            assert (rec["planning"]["prompt_tokens"],
+                    rec["synthesis"]["prompt_tokens"]) == (1000, 3000), (
+                f"the write-up was billed for the checker's call: {rec}")
+
+            out = told(state, line, plan, "ten", draft, "It is fine.")
+            assert "\n  checker checker: skipped (" in out, (name, out)
+            for stats in (state.agent_stats,
+                          cli.resume_rounds(state.trie.cache_dir)):
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    cli.print_agent_stats(state, stats)
+                assert ("replies checked: 1 partial, 1 skipped"
+                        in buf.getvalue()), buf.getvalue()
+        finally:
+            with redirect_stdout(io.StringIO()):
+                cli.close_ingest(state)
+    print("101. the verdict: on lines of its own under the reply for "
+          "/agent, --agent and --agent-quiet alike, counted by /stats in "
+          "this run and the next, and never on the write-up's bill")
+
+
 def check_lone_piece(tmp, tok, mdl):
     """The time limit ends a piece that runs by itself too, whatever it
     is doing and whoever it runs on."""
@@ -11337,6 +11433,7 @@ def main():
         check_unreadable_plan(tmp, tok, mdl)
         check_cut_off_thought(tmp, tok, mdl)
         check_other_marks(tmp, tok, mdl)
+        check_verdict_shown(tmp, tok, mdl)
         check_lone_piece(tmp, tok, mdl)
         check_add_config(tmp)
         print("PASS")

@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.158
+## 3.0.0 - 3.0.159
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -517,6 +517,10 @@ the details, and the 2.11 section below lists each step.
 - **3.0.158** The reasoning of Gemma 4, gpt-oss and Mistral's reasoning
   models is now shown between `<think>` tags and kept out of the
   conversation, like that of any other model.
+- **3.0.159** A loaded checker now says its verdict on lines of its own
+  under the reply, with `--agent` as well as after `/agent`, and
+  `/stats` counts the verdicts. Models that can switch their reasoning
+  off are asked to while they check, so they get as far as a verdict.
 
 ## 2.11.0 - 2.11.123
 

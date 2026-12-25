@@ -180,7 +180,12 @@ def tagged(stream_chat):
     @functools.wraps(stream_chat)
     def stream(self, messages, **overrides):
         from salt.chat.runner import TEMPLATE_KEY
-        gen = dict(self.cfg.get("gen") or {}, **overrides)
+        gen = dict(self.cfg.get("gen") or {})
+        own, asked = gen.get(TEMPLATE_KEY), overrides.get(TEMPLATE_KEY)
+        if asked and isinstance(own, dict):
+            # a call that asks for one of them keeps the model's others
+            overrides[TEMPLATE_KEY] = {**own, **asked}
+        gen.update(overrides)
         marks = marks_of(self.tokenizer)
         pieces = stream_chat(self, messages, **overrides)
         try:
