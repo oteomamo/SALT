@@ -21,6 +21,7 @@ asking twice.
 
 import functools
 import re
+from types import SimpleNamespace
 
 # the word each answer goes by. `unset` is deliberately not called
 # "never thinks": a model can write its own opening tag without its
@@ -84,6 +85,93 @@ def _reopened(pieces):
         yield reopened(held)
 
 
+# models with marks of their own around a thought, by the special token
+# that tells them apart: what opens it, what closes it, and what stands
+# in front of an answer that came without one
+MARKS = {
+    # Gemma 4
+    "<|channel>": ("<|channel>thought\n", "<channel|>", None),
+    # the reasoning models of Mistral
+    "[THINK]": ("[THINK]", "[/THINK]", None),
+    # gpt-oss
+    "<|channel|>": ("<|channel|>analysis<|message|>",
+                    "<|end|><|start|>assistant<|channel|>final<|message|>",
+                    "<|channel|>final<|message|>")}
+# vLLM leaves special tokens out of a reply unless it is asked for them
+KEEP_MARKS = {"skip_special_tokens": False,
+              "spaces_between_special_tokens": False}
+
+
+def _special_tokens(tokenizer):
+    """A tokenizer's special tokens, id by text."""
+    try:
+        return {token.content: i for i, token in
+                tokenizer.added_tokens_decoder.items() if token.special}
+    except (AttributeError, NotImplementedError):
+        # the class mistral_common brings keeps no such list
+        return dict(zip(getattr(tokenizer, "all_special_tokens", ()),
+                        getattr(tokenizer, "all_special_ids", ())))
+
+
+def marks_of(tokenizer):
+    """The marks this model puts around a thought, None for one that
+    writes think tags."""
+    special = _special_tokens(tokenizer)
+    return next((MARKS[name] for name in MARKS if name in special), None)
+
+
+def keeping_marks(tokenizer):
+    """What a streamer decodes with, so that the marks stay in a text
+    that every other special token is left out of."""
+    marks = marks_of(tokenizer)
+    if marks is None:
+        return tokenizer
+    skipped = {i for token, i in _special_tokens(tokenizer).items()
+               if not any(token in mark for mark in marks if mark)}
+
+    def decode(ids, skip_special_tokens=False, **kwargs):
+        if skip_special_tokens:
+            ids = [i for i in ids if i not in skipped]
+        return tokenizer.decode(ids, skip_special_tokens=False, **kwargs)
+
+    return SimpleNamespace(decode=decode)
+
+
+def _retagged(pieces, marks):
+    """The pieces of a reply with the marks around its thought written as
+    think tags. They count at the front alone: what an answer says about
+    them is text. A piece waits only while it may be part of a mark."""
+    opener, closer, plain = marks
+    held, at = "", "front"
+    for piece in pieces:
+        held += piece
+        if at == "front":
+            front = held.lstrip()
+            if front.startswith(opener):
+                yield "<think>\n"
+                held, at = front[len(opener):], "thought"
+            elif plain and front.startswith(plain):
+                held, at = front[len(plain):], "answer"
+            elif opener.startswith(front) or (plain or "").startswith(front):
+                continue
+            else:
+                at = "answer"
+        if at == "thought":
+            thought, closed, rest = held.partition(closer)
+            if closed:
+                yield thought + "\n</think>\n\n"
+                held, at = rest, "answer"
+            else:
+                n = next(n for n in range(len(closer) - 1, -1, -1)
+                         if held.endswith(closer[:n]))
+                yield held[:len(held) - n]
+                held = held[len(held) - n:]
+        if at == "answer":
+            yield held
+            held = ""
+    yield held
+
+
 def tagged(stream_chat):
     """A runner's ``stream_chat`` with the reasoning of every model
     between think tags. A template that writes the opening one leaves
@@ -93,10 +181,13 @@ def tagged(stream_chat):
     def stream(self, messages, **overrides):
         from salt.chat.runner import TEMPLATE_KEY
         gen = dict(self.cfg.get("gen") or {}, **overrides)
+        marks = marks_of(self.tokenizer)
         pieces = stream_chat(self, messages, **overrides)
         try:
-            yield from (_reopened(pieces) if template_opens(
-                self.tokenizer, gen.get(TEMPLATE_KEY)) else pieces)
+            yield from (_retagged(pieces, marks) if marks
+                        else _reopened(pieces) if template_opens(
+                            self.tokenizer, gen.get(TEMPLATE_KEY))
+                        else pieces)
         finally:
             pieces.close()
 

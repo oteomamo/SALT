@@ -22,7 +22,7 @@ import transformers
 from transformers import (AutoModelForCausalLM, StoppingCriteria,
                           StoppingCriteriaList, TextIteratorStreamer)
 
-from salt.agents.thinking import tagged
+from salt.agents.thinking import keeping_marks, tagged
 from salt.chat.tokload import load_tokenizer
 
 DTYPES = {"bfloat16": torch.bfloat16, "float16": torch.float16,
@@ -323,6 +323,7 @@ class ChatRunner:
                                         skip_special_tokens=True,
                                         clean_up_tokenization_spaces=False)
         stop_flag = _StopFlag()
+        streamer.tokenizer = keeping_marks(self.tokenizer)
         gen_kwargs.update(
             {k: v.to(self.input_device) for k, v in inputs.items()},
             streamer=streamer,

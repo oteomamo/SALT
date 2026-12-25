@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.157
+## 3.0.0 - 3.0.158
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -514,6 +514,9 @@ the details, and the 2.11 section below lists each step.
   `<think>` block. A helper's is reported as failed, and a planned turn
   that ends that way is not remembered and says which setting gives it
   more room.
+- **3.0.158** The reasoning of Gemma 4, gpt-oss and Mistral's reasoning
+  models is now shown between `<think>` tags and kept out of the
+  conversation, like that of any other model.
 
 ## 2.11.0 - 2.11.123
 

@@ -24,7 +24,7 @@ import psutil
 import torch
 from transformers import AutoConfig
 
-from salt.agents.thinking import tagged
+from salt.agents.thinking import KEEP_MARKS, marks_of, tagged
 from salt.chat.runner import (_model_input_limit, input_budget_for,
                               NEXT_SPEAKER, render_prompt, TEMPLATE_KEY)
 from salt.chat.serve import memory_hint
@@ -190,6 +190,9 @@ class VLLMChatRunner:
         else:
             params = SamplingParams(temperature=0.0,
                                     max_tokens=max_new_tokens, stop=stop)
+        if marks_of(self.tokenizer):
+            for name, value in KEEP_MARKS.items():
+                setattr(params, name, value)
 
         self._request_no += 1
         request_id = f"{self.alias}-{self._request_no}"

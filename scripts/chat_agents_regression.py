@@ -10993,6 +10993,134 @@ def check_cut_off_thought(tmp, tok, mdl):
           "still read")
 
 
+def byte_tokenizer(*special):
+    """A tokenizer that loses nothing: one token per byte, and these."""
+    from tokenizers import Tokenizer, decoders, models, pre_tokenizers
+    from transformers import PreTrainedTokenizerFast
+    letters = sorted(pre_tokenizers.ByteLevel.alphabet())
+    raw = Tokenizer(models.BPE(vocab={c: i for i, c in enumerate(letters)},
+                               merges=[]))
+    raw.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
+    raw.decoder = decoders.ByteLevel()
+    raw.add_special_tokens(list(special))
+    t = PreTrainedTokenizerFast(tokenizer_object=raw, eos_token="</s>")
+    t.chat_template = CHATML + "{% endif %}"
+    return t
+
+
+def check_other_marks(tmp, tok, mdl):
+    """Reasoning between marks of the model's own is cut like reasoning
+    between think tags, and an answer about such marks stays whole."""
+    import re
+    from types import SimpleNamespace
+
+    import torch
+
+    from salt.agents import protocol as P
+    from salt.agents import thinking as TH
+
+    class Writes:
+        """A model that writes the tokens it was given."""
+
+        generation_config = SimpleNamespace(eos_token_id=None)
+
+        def __init__(self, ids):
+            self.ids = ids
+
+        def generate(self, streamer, input_ids, **kwargs):
+            streamer.put(input_ids[0])
+            for i in self.ids:
+                streamer.put(torch.tensor([i]))
+            streamer.end()
+            return torch.cat([input_ids, torch.tensor([self.ids])], dim=-1)
+
+    def generated(t, text):
+        """The text as a model in this process says it."""
+        runner = runner_mod.ChatRunner.__new__(runner_mod.ChatRunner)
+        runner.cfg, runner.tokenizer = {"gen": {}}, t
+        runner.input_device, runner.max_input_len = "cpu", None
+        runner.model = Writes(t(text, add_special_tokens=False).input_ids
+                              + [t.eos_token_id])
+        return "".join(runner.stream_chat([{"role": "user",
+                                            "content": "hi"}]))
+
+    thought = 'They ask "why", so I'
+    said = ("Marks are [THINK] and [/THINK], <|channel>thought\n<channel|> or "
+            "assistantfinal.")
+    shown = f"<think>\n{thought}\n</think>\n\n{said}"
+    clients = {}
+    for name, marks in TH.MARKS.items():
+        opener, closer, plain = marks
+        special = re.findall(r"<\|?[a-z]+\|?>|\[/?THINK\]",
+                             "".join(mark for mark in marks if mark))
+        t = clients[name] = byte_tokenizer(*special)
+        assert TH.marks_of(t) == marks, (name, special)
+        for text, want in ((opener + thought + closer + said, shown),
+                           ((plain or "") + said, said),
+                           (opener + thought, f"<think>\n{thought}")):
+            for n in (1, 3, 8, len(text)):
+                pieces = [text[i:i + n] for i in range(0, len(text), n)]
+                got = "".join(TH._retagged(pieces, marks))
+                assert got == want, (name, n, got)
+            assert generated(t, text) == want, (name, generated(t, text))
+        ids = t(opener + "so", add_special_tokens=False).input_ids
+        ids.append(t.eos_token_id)
+        read = TH.keeping_marks(t).decode
+        assert read(ids, skip_special_tokens=True) == opener + "so", name
+        assert read(ids) == t.decode(ids) != opener + "so", (
+            f"{name}: a caller that wants every special token lost some")
+        assert P.reply_text(shown) == said
+        # an answer is handed on as it comes
+        pieces = [opener, "so", closer, "one ", "two ", "three"]
+        assert list(TH._retagged(pieces, marks))[-4:] == \
+            ["one ", "two ", "three", ""]
+
+    simple = byte_tokenizer("<|im_end|>")
+    assert TH.marks_of(simple) is None and TH.marks_of(None) is None
+    assert generated(simple, "yes<|im_end|>") == "yes", (
+        "a special token of another kind is in the reply")
+
+    # a served model is asked to leave its marks in, and only one that
+    # has any
+    ask = "what size battery does that argue for"
+    opener, closer, _ = TH.MARKS["<|channel>"]
+    with Stub(cards=CARDS, pieces=("Nine kWh.",)) as s:
+        state = canned_state(tmp, "marks", tok, mdl, [],
+                             delegation_roster(s.url, tmp),
+                             flags=("--offload-ingest",))
+        try:
+            worker_turn_line(state, f"@w {ask}")
+            assert not set(TH.KEEP_MARKS) & set(s.httpd.last_payload), (
+                sorted(s.httpd.last_payload))
+            state.worker("w").opened().tokenizer = clients["<|channel>"]
+            s.httpd.pieces = [opener[:4], opener[4:] + "maybe ", "ten",
+                              closer, "Nine", " kWh."]
+            out = worker_turn_line(state, f"@w {ask}")
+            asked = s.httpd.last_payload
+            assert {k: asked.get(k) for k in TH.KEEP_MARKS} == TH.KEEP_MARKS
+            assert "<think>\nmaybe ten\n</think>\n\nNine kWh." in out, out
+            assert state.tail[-1]["content"] == "Nine kWh.", state.tail[-1]
+
+            tail = list(state.tail)
+            s.httpd.pieces = [opener + "maybe ten, as"]
+            out = worker_turn_line(state, f"@w {ask}")
+            assert "ended inside its reasoning" in out, out
+            assert state.tail == tail, state.tail[-1]
+            out = agent_line(state, "/offload size it")
+            assert "[w] error" in out and "all reasoning" in out, out
+            state.ingest.drain()
+            assert not any("maybe" in t for t in state.trie.texts), (
+                state.trie.texts)
+        finally:
+            with redirect_stdout(io.StringIO()):
+                cli.close_ingest(state)
+    print(f"100. other marks: the reasoning of {len(TH.MARKS)} model "
+          f"families that write no think tags is shown between them and "
+          f"cut from the tail and memory, however the reply is chopped up, "
+          f"an answer about the marks stays whole, and a model without any "
+          f"is asked for nothing new")
+
+
 def check_lone_piece(tmp, tok, mdl):
     """The time limit ends a piece that runs by itself too, whatever it
     is doing and whoever it runs on."""
@@ -11208,6 +11336,7 @@ def main():
         check_silent_helper(tmp, tok, mdl)
         check_unreadable_plan(tmp, tok, mdl)
         check_cut_off_thought(tmp, tok, mdl)
+        check_other_marks(tmp, tok, mdl)
         check_lone_piece(tmp, tok, mdl)
         check_add_config(tmp)
         print("PASS")

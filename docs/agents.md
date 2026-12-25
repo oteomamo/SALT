@@ -760,7 +760,9 @@ a sentence or in a code block, is kept whole.
 
 Some of these models carry the opening `<think>` tag in their chat
 template rather than writing it. It is put back in front of the reply,
-so you can see where the thought begins.
+so you can see where the thought begins. Gemma 4, gpt-oss and Mistral's
+reasoning models mark their working in ways of their own. You see the
+same tags around it, and it stays out of the conversation like any other.
 
 A reply that ends inside its reasoning has answered nothing. A helper's
 is reported as failed, and one that would have been a turn's answer is

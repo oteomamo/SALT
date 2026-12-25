@@ -15,7 +15,7 @@ import re
 import requests
 from transformers import AutoConfig
 
-from salt.agents.thinking import tagged
+from salt.agents.thinking import KEEP_MARKS, marks_of, tagged
 from salt.chat.runner import (_model_input_limit, input_budget_for,
                               NEXT_SPEAKER, render_prompt, TEMPLATE_KEY)
 from salt.chat.serve import model_cards, server_root, server_session
@@ -161,6 +161,8 @@ class VLLMServeChatRunner:
             payload["temperature"] = 0.0
         if not used_chat:
             payload["stop"] = list(NEXT_SPEAKER)
+        if marks_of(self.tokenizer):
+            payload.update(KEEP_MARKS)
 
         self.last_engine_stats = None
         usage = {}
