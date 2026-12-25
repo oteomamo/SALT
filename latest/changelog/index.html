@@ -1074,10 +1074,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#300-3076" class="md-nav__link">
+  <a href="#300-30103" class="md-nav__link">
     <span class="md-ellipsis">
       
-        3.0.0 - 3.0.76
+        3.0.0 - 3.0.103
       
     </span>
   </a>
@@ -1270,10 +1270,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#300-3076" class="md-nav__link">
+  <a href="#300-30103" class="md-nav__link">
     <span class="md-ellipsis">
       
-        3.0.0 - 3.0.76
+        3.0.0 - 3.0.103
       
     </span>
   </a>
@@ -1448,7 +1448,7 @@
 match the git tags on the
 <a href="https://github.com/oteomamo/SALT">repository</a>. The patch versions
 listed under them are not tagged.</p>
-<h2 id="300-3076">3.0.0 - 3.0.76</h2>
+<h2 id="300-30103">3.0.0 - 3.0.103</h2>
 <p>The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
 grades the reply it wrote against the material it was written from,
@@ -1720,6 +1720,81 @@ the details, and the 2.11 section below lists each step.</p>
   header means, and that only SALT writes one. It also tells the model
   to answer from what it knows when the memory has nothing to do with
   the question.</li>
+<li><strong>3.0.77</strong> A reply that stops at its token limit says so, and
+  <code>--max-new-tokens</code> sets the limit for a session. Every reply ended at
+  512 tokens before, without a word about it.</li>
+<li><strong>3.0.78</strong> A line that stands in two attached files is remembered for
+  both. The second of two contracts made from one template kept only the
+  lines that differ, and a question about the rest of it found nothing.</li>
+<li><strong>3.0.79</strong> A statement said again counts as said now. After "we ship
+  on Monday", "on Thursday" and "on Monday" again, memory ended on
+  Thursday. What you say is kept also when a reply said it first.</li>
+<li><strong>3.0.80</strong> With <code>--stable-coverage-keys</code> a summary widens the themes
+  for its own turn only.</li>
+<li><strong>3.0.81</strong> The last line of a session counts the sentences that did
+  not reach the disk, and <code>/clear</code> says how many files it could not
+  remove and where they are.</li>
+<li><strong>3.0.82</strong> <code>--dedup-cos</code> no longer takes a correction for a repeat.
+  Another number, day or name, or a no for a yes, keeps the sentence.</li>
+<li><strong>3.0.83</strong> Opening a conversation folder runs nothing that somebody
+  put in it. Its files can hold text and numbers only, and a link in the
+  folder is refused.</li>
+<li><strong>3.0.84</strong> New conversations can be read by your account alone.
+  Folders that are already there keep their rights, and <code>chmod 700
+  salt/chat/sessions</code> closes them.</li>
+<li><strong>3.0.85</strong> A conversation with a lost, empty or damaged file opens
+  again. Only a damaged text file is refused, in one line that names it.</li>
+<li><strong>3.0.86</strong> <code>salt-mcp</code> keeps every message it answered for. A client
+  that ended the server a few seconds later, as many do, lost the
+  message before.</li>
+<li><strong>3.0.87</strong> Every argument of the <code>salt-mcp</code> tools says what it takes.
+  Null and <code>content</code> are understood, and a name that a tool does not
+  have comes back in <code>warnings</code>.</li>
+<li><strong>3.0.88</strong> <code>salt-mcp</code> checks the size of a file before it reads it,
+  takes a path inside its <code>--doc-root</code>, and keeps the name of a source
+  to one line. A <code>~</code> in <code>--sessions-dir</code> is your home folder now. It
+  made a folder named <code>~</code> before, and conversations in one have to be
+  moved by hand.</li>
+<li><strong>3.0.89</strong> <code>saltChat</code> prints replies without the control codes a
+  terminal obeys, which could clear the screen or fill the clipboard.</li>
+<li><strong>3.0.90</strong> When a conversation cannot be saved, <code>salt-mcp</code> says why in
+  every reply about it, keeps what was said and goes on with the others.</li>
+<li><strong>3.0.92</strong> The encoder takes four threads on a CPU, and <code>salt-mcp</code>
+  gives back the memory a long text needed. On a machine that other
+  programs keep busy, storing a message took 2 seconds instead of 0.05.
+  <code>OMP_NUM_THREADS</code> sets another number.</li>
+<li><strong>3.0.93</strong> <code>salt-mcp</code> shows its tools in less than a second instead of
+  four, and holds about 70 MB until the first call that needs the
+  encoder.</li>
+<li><strong>3.0.94</strong> Once the encoder is on this machine, SALT starts without
+  asking the network about it. On a network that lets nothing through,
+  every start ended in an error after minutes.</li>
+<li><strong>3.0.96</strong> <code>salt_recall</code> is a new tool of <code>salt-mcp</code>. One question
+  searches every conversation on disk and comes back with the lines that
+  answer it, their day and their conversation.</li>
+<li><strong>3.0.97</strong> <code>salt_remember</code> keeps a note for every later chat and takes
+  the place of the line it corrects. <code>salt_forget</code> hides a line wherever
+  it was said.</li>
+<li><strong>3.0.98</strong> <code>salt-mcp</code> tells the model of a client when to look
+  something up and when to save it. <code>--tools memory</code> offers the four
+  tools a chat needs. Without the flag a client gets all of them, as
+  before.</li>
+<li><strong>3.0.99</strong> <code>salt_compress</code> takes the path of a file, with a question
+  or without one. The file stays ready, so the next question about it
+  takes a fraction of a second.</li>
+<li><strong>3.0.100</strong> <code>salt-mcp</code> loads its encoder on the CPU when the card has
+  no room for it.</li>
+<li><strong>3.0.101</strong> <code>session_memory</code> returns a short conversation whole. A
+  read has room for at least 400 words unless <code>budget_pct</code> says
+  otherwise.</li>
+<li><strong>3.0.102</strong> <code>salt-mcp</code> stops working on a call when its client gives
+  up on it. The next call waited behind it before, for a minute with a
+  long file.</li>
+<li><strong>3.0.103</strong> Every message of a chat can be saved. A model saves what
+  looks important to it and misses a lot, so Claude Code and Codex can
+  now send each message to <code>salt-mcp</code> on their own, with two hooks that
+  the MCP page gives. <code>session_add_turn</code> has a new <code>hook</code> argument for
+  them.</li>
 </ul>
 <h2 id="2110-211123">2.11.0 - 2.11.123</h2>
 <p>The MCP milestone. SALT is a working memory layer for any MCP client:

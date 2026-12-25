@@ -1665,14 +1665,24 @@ script, and both of them meant running SALT's own chat. Anything else
 holding a conversation, an editor or an agent runtime, had no way in.</p>
 <p><code>salt-mcp</code> puts the memory behind the Model Context Protocol. A client
 starts it, speaks JSON-RPC over stdio, and discovers the tools at
-runtime: compress one text, or open a conversation and add turns to it,
-read what it remembers about a question, put a document into it, and
-ask what it holds. They are the same conversations the REPL keeps, in
-the same folder, so one started in an editor can be resumed at the
-prompt and the other way round. Both may hold one open at the same
-time. Rows are only ever added, so a program that finds the files newer
-than its own copy reads them again, and one that has rows of its own to
-save puts them after the rows already there.</p>
+runtime. Some of them open one conversation, add turns to it, read what
+it remembers about a question and put a document into it. They are the
+same conversations the REPL keeps, in the same folder, so one started in
+an editor can be resumed at the prompt and the other way round. Both may
+hold one open at the same time. Rows are only ever added, so a program
+that finds the files newer than its own copy reads them again, and one
+that has rows of its own to save puts them after the rows already there.</p>
+<p>A chat has no conversation to name, so four tools need none.
+<code>salt_recall</code> looks through every conversation at once. It ranks each
+line twice, by how close its vector is to the question and by the rare
+words its message shares with it, joins the two rankings by place, and
+fills its answer from the top, the best lines with the ones around them.
+The theme selection a memory block is built with is made to cover a
+conversation, and this one is made to find a sentence. <code>salt_remember</code>
+keeps every note in one conversation, and <code>salt_forget</code> hides a row the
+way the sentence cap does, for every program that opens the files.
+<code>salt_compress</code> answers a question about a file with the selection of a
+memory block, from the vectors and keywords it keeps for the last few files.</p>
 <p>The process is the design. The encoder is loaded once, on the first
 call that needs it, and stays resident, because a client that connects
 and asks nothing should pay nothing and a client that asks twice should
@@ -1680,7 +1690,9 @@ pay once. Conversations open on demand and stay warm behind a cap, and
 the one used longest ago is closed when the cap is reached: closing
 finishes what it was still encoding, writes it if it changed, then lets
 go. Every way of ending, a client hanging up, a Ctrl-C, a kill, runs
-that same close.</p>
+that same close. Where it is cut short, what the server had answered for
+is still in a small file beside the conversation, and the next program
+to open that conversation stores it from there.</p>
 <p>Reading is a turn. The memory block a tool call returns is the block a
 chat turn would be given, labeled the same way, and the selection is
 committed the same way, so what a conversation has already surfaced
@@ -1995,6 +2007,10 @@ and counts the hold's decisions.</p>
 <td><code>salt/engine/chat_text.py</code>, <code>salt/chat/shortturn.py</code>, <code>salt/chat/asked.py</code></td>
 </tr>
 <tr>
+<td>Where conversations live, and the list of them</td>
+<td><code>salt/chat/folder.py</code></td>
+</tr>
+<tr>
 <td>Background ingest worker (chat)</td>
 <td><code>salt/chat/ingest.py</code></td>
 </tr>
@@ -2032,7 +2048,7 @@ and counts the hold's decisions.</p>
 </tr>
 <tr>
 <td>MCP server (<code>salt-mcp</code>)</td>
-<td><code>salt/mcp/server.py</code>, <code>salt/mcp/text.py</code>, <code>salt/mcp/pool.py</code>, <code>salt/mcp/agents.py</code></td>
+<td><code>salt/mcp/server.py</code>, <code>salt/mcp/memory.py</code>, <code>salt/mcp/files.py</code>, <code>salt/mcp/text.py</code>, <code>salt/mcp/pool.py</code>, <code>salt/mcp/agents.py</code></td>
 </tr>
 <tr>
 <td>Agents (roster, personas, delegation, orchestrator, switch policy)</td>

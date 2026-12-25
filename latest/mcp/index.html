@@ -789,14 +789,58 @@
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Tools">
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#one-memory-for-every-chat" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        One memory for every chat
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="One memory for every chat">
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#salt_compress" class="md-nav__link">
+  <a href="#save-every-message" class="md-nav__link">
     <span class="md-ellipsis">
       
-        salt_compress
+        Save every message
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#salt_recall" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        salt_recall
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#salt_remember" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        salt_remember
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#salt_forget" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        salt_forget
       
     </span>
   </a>
@@ -805,6 +849,17 @@
         
       </ul>
     </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#salt_compress" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        salt_compress
+      
+    </span>
+  </a>
   
 </li>
       
@@ -1336,14 +1391,58 @@
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Tools">
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#one-memory-for-every-chat" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        One memory for every chat
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="One memory for every chat">
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#salt_compress" class="md-nav__link">
+  <a href="#save-every-message" class="md-nav__link">
     <span class="md-ellipsis">
       
-        salt_compress
+        Save every message
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#salt_recall" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        salt_recall
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#salt_remember" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        salt_remember
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#salt_forget" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        salt_forget
       
     </span>
   </a>
@@ -1352,6 +1451,17 @@
         
       </ul>
     </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#salt_compress" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        salt_compress
+      
+    </span>
+  </a>
   
 </li>
       
@@ -1470,10 +1580,11 @@
 
 
 <h1 id="mcp-server">🔌 MCP server</h1>
-<p><code>salt-mcp</code> puts SALT behind the Model Context Protocol, so an editor or
-an agent runtime can compress text through the same engine <code>salt</code> and
-<code>saltChat</code> use. It speaks JSON-RPC over stdio and is started by the
-client, not by you.</p>
+<p><code>salt-mcp</code> gives any program that speaks the Model Context Protocol a
+memory that lasts longer than one chat. What is saved in one chat is found
+from every other, whatever program saved it, and a question about a long
+file is answered without the file ever entering the chat. The server speaks
+JSON-RPC over stdio and is started by the client, not by you.</p>
 <h2 id="install">Install</h2>
 <p>The server ships with the optional extra. Install it from the cloned
 <code>SALT</code> folder:</p>
@@ -1483,38 +1594,70 @@ client, not by you.</p>
 <div class="highlight"><pre><span></span><code>salt-mcp<span class="w"> </span>--version
 </code></pre></div>
 <h2 id="point-a-client-at-it">Point a client at it</h2>
-<p>Most clients read a JSON file naming the servers they may start. The
-entry for SALT is the command and its flags:</p>
+<p>One line in a terminal is enough for these:</p>
+<table>
+<thead>
+<tr>
+<th>Client</th>
+<th>Command</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Claude Code</td>
+<td><code>claude mcp add --scope user salt -- salt-mcp --tools memory</code></td>
+</tr>
+<tr>
+<td>Codex CLI</td>
+<td><code>codex mcp add salt -- salt-mcp --tools memory</code></td>
+</tr>
+<tr>
+<td>Gemini CLI</td>
+<td><code>gemini mcp add -s user salt salt-mcp -- --tools memory</code></td>
+</tr>
+<tr>
+<td>VS Code</td>
+<td><code>code --add-mcp '{"name":"salt","type":"stdio","command":"salt-mcp","args":["--tools","memory"]}'</code></td>
+</tr>
+</tbody>
+</table>
+<p>Most other clients read a JSON file naming the servers they may start.
+The entry for SALT is the command and its flags:</p>
 <div class="highlight"><pre><span></span><code><span class="p">{</span>
 <span class="w">  </span><span class="nt">"mcpServers"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
 <span class="w">    </span><span class="nt">"salt"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
 <span class="w">      </span><span class="nt">"command"</span><span class="p">:</span><span class="w"> </span><span class="s2">"salt-mcp"</span><span class="p">,</span>
-<span class="w">      </span><span class="nt">"args"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"--gpu"</span><span class="p">,</span><span class="w"> </span><span class="s2">"0"</span><span class="p">]</span>
+<span class="w">      </span><span class="nt">"args"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"--tools"</span><span class="p">,</span><span class="w"> </span><span class="s2">"memory"</span><span class="p">]</span>
 <span class="w">    </span><span class="p">}</span>
 <span class="w">  </span><span class="p">}</span>
 <span class="p">}</span>
 </code></pre></div>
-<p>Where that file lives depends on the client.</p>
-<p><strong>Claude Code</strong> takes it from the command line:</p>
-<div class="highlight"><pre><span></span><code>claude<span class="w"> </span>mcp<span class="w"> </span>add<span class="w"> </span>salt<span class="w"> </span>--<span class="w"> </span>salt-mcp<span class="w"> </span>--gpu<span class="w"> </span><span class="m">0</span>
-</code></pre></div>
-<p>Add <code>--scope project</code> to write it into a <code>.mcp.json</code> beside the code,
-which is what you want when the conversations belong to the project
-rather than to you.</p>
 <p><strong>Claude Desktop</strong> reads <code>claude_desktop_config.json</code>. Open its
 settings, edit the config, and put the block above in it. The app
 starts the server when it starts and stops it when it quits.</p>
 <p><strong>Cursor</strong> reads <code>~/.cursor/mcp.json</code> for every project, or
-<code>.cursor/mcp.json</code> inside one project. Same block either way.</p>
+<code>.cursor/mcp.json</code> inside one project. <strong>LM Studio</strong> reads
+<code>~/.lmstudio/mcp.json</code>. Same block every time. <strong>Zed</strong> keeps the entry
+under <code>context_servers</code> in its settings.</p>
+<p><strong>Codex</strong> asks a server for its tools when a chat begins and waits one
+second for them. On a busy machine, give it more time with the line
+<code>mcp_optional_startup_grace_ms = 10000</code> at the top of
+<code>~/.codex/config.toml</code>.</p>
 <p>Anything else that speaks MCP works the same way: it needs a command to
 run, and <code>salt-mcp</code> is on the path once the extra is installed. Use the
-full path to the <code>salt-mcp</code> in your environment if the client does not
-inherit your shell.</p>
+full path that <code>which salt-mcp</code> prints if the client does not find it.</p>
+<p>Then try it. Tell the client "remember that the dentist is on March 3",
+open a new chat, and ask when the dentist is.</p>
+<p><code>--tools memory</code> offers the four tools a chat needs on an ordinary day.
+Leave it out when the client is a program of yours that keeps
+conversations itself, and it offers all of them.</p>
 <h2 id="how-the-server-runs">How the server runs</h2>
 <p>One process, started by the client and living as long as it does. It
-holds the encoder in memory once loaded, and loads it on the first call
-that needs it, so a client that connects and asks for nothing pays
-nothing.</p>
+answers a client within a second, and it stays small, about 70 MB, until
+a call reads or stores something. That call takes a few seconds longer
+than the ones after it, because it loads the encoder, which then stays
+in memory. On a new machine it downloads the encoder first, about 130 MB
+from Hugging Face.</p>
 <p>Conversations are opened on demand and kept warm, because a client that
 adds a turn is usually about to read memory. Past
 <code>--max-open-sessions</code> the one used longest ago is closed, and closing
@@ -1527,10 +1670,20 @@ conversation is read again when another program has saved it, and a save
 puts its own new turns after the ones already on disk. After an update,
 restart the ones that are still running, since a version from before
 3.0.65 saves over the others.</p>
+<p>A new conversation can be read by your account alone, and so can the
+whole sessions folder when the server creates it. Folders that are
+already there keep the rights they have. <code>chmod 700</code> on the sessions
+folder closes everything in it to the other accounts of the machine.</p>
 <p>No GPU is required. On a machine without one the encoder runs on the
 CPU, which is slower per call and needs nothing installed beyond the
-package. <code>--gpu</code>, <code>--device</code> and <code>--bge-device</code> put it on a card when
-there is one.</p>
+package. It takes four threads there, because more of them only wait for
+each other beside an editor and a build. <code>OMP_NUM_THREADS</code> in the
+server's environment sets another number. <code>--gpu</code>, <code>--device</code> and
+<code>--bge-device</code> put the encoder on a card when there is one. Reading a long
+document takes up to two gigabytes there, which are given back after it.</p>
+<p>When a client stops a call, the work on it ends at once. Only a document
+that is being stored is stored to its end, and the calls after it wait
+for that.</p>
 <h2 id="server-flags">Server flags</h2>
 <table>
 <thead>
@@ -1546,7 +1699,7 @@ there is one.</p>
 </tr>
 <tr>
 <td><code>--device</code></td>
-<td>device for the encoder (default: <code>cuda</code> when there is one, else <code>cpu</code>)</td>
+<td>device for the encoder (default: <code>cuda</code> when there is one with room for it, else <code>cpu</code>)</td>
 </tr>
 <tr>
 <td><code>--gpu</code></td>
@@ -1555,6 +1708,10 @@ there is one.</p>
 <tr>
 <td><code>--bge-device</code></td>
 <td>device for the encoder, winning over <code>--device</code></td>
+</tr>
+<tr>
+<td><code>--tools</code></td>
+<td>which tools to offer: <code>all</code>, or <code>memory</code> for <code>salt_recall</code>, <code>salt_remember</code>, <code>salt_forget</code> and <code>salt_compress</code> alone (default: <code>all</code>)</td>
 </tr>
 <tr>
 <td><code>--sessions-dir</code></td>
@@ -1570,11 +1727,11 @@ there is one.</p>
 </tr>
 <tr>
 <td><code>--doc-root</code></td>
-<td>read documents by path only from under this folder (default: any file the server can read)</td>
+<td>read documents by path only from under this folder (default: any PDF or text file the server can read)</td>
 </tr>
 <tr>
 <td><code>--memory-cap</code></td>
-<td>ceiling on the block a memory read returns, in tokens counted at 1.6 a word (default: <code>auto</code>, which is 4096)</td>
+<td>ceiling on what a memory read, a lookup or a question about a file returns, in tokens (default: <code>auto</code>, which is 4096)</td>
 </tr>
 <tr>
 <td><code>--roster</code></td>
@@ -1596,8 +1753,20 @@ there is one.</p>
 </thead>
 <tbody>
 <tr>
+<td><code>salt_recall</code></td>
+<td>look something up in every conversation at once</td>
+</tr>
+<tr>
+<td><code>salt_remember</code></td>
+<td>keep one sentence for every later chat</td>
+</tr>
+<tr>
+<td><code>salt_forget</code></td>
+<td>take one line out of memory</td>
+</tr>
+<tr>
 <td><code>salt_compress</code></td>
-<td>compress one text to a fraction of its words</td>
+<td>read a long file and return what answers a question, or make a text shorter</td>
 </tr>
 <tr>
 <td><code>session_create</code></td>
@@ -1645,6 +1814,12 @@ there is one.</p>
 </tr>
 </tbody>
 </table>
+<p>Every argument carries its meaning in the tool list, so a client reads
+there what to send. One sent as <code>null</code> counts as left out. One that the
+tool does not have is ignored, and the reply names it, in <code>warnings</code>, at
+the end of a reply in plain text, or in the reason when the call is
+refused. A tool without arguments says nothing about one, because some
+clients always send it something.</p>
 <p><code>salt_contract</code> answers the question a client asks first: which surface
 am I talking to. It returns the contract number, the SALT version, and
 every tool this server offers, in order.</p>
@@ -1656,7 +1831,109 @@ contract number moves only if that promise is ever broken, so a client
 that reads a <code>1</code> knows every tool it learned still means what it meant.
 The version in the handshake is the SALT version, so a client log
 records which build it spoke to.</p>
-<h3 id="salt_compress">salt_compress</h3>
+<h2 id="one-memory-for-every-chat">One memory for every chat</h2>
+<p>Three tools work on every conversation in the sessions folder at once, so
+a client never has to name one. They answer in plain text, for the model to
+read. What you say in a chat gets there when its model saves it with
+<code>salt_remember</code>, or without its help when you let the client
+<a href="#save-every-message">save every message</a>. saltChat keeps all of it by
+itself.</p>
+<p>The server tells the model of the client when to use them: to look things
+up before it answers about you, your work or an earlier chat, and to save
+what will still matter later. How well that works depends on the model.
+When it does not do it on its own, ask it to check its memory or to
+remember something.</p>
+<h3 id="save-every-message">Save every message</h3>
+<p>A model saves what looks important to it, and it misses a lot. Claude Code
+and Codex can send every message to this server on their own, with two
+hooks. Each chat then becomes a conversation, and <code>salt_recall</code> finds what
+was said in it from every other chat.</p>
+<p>For Claude Code, put this into <code>~/.claude/settings.json</code>. When the file
+has settings already, add the <code>hooks</code> part to them:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span>
+<span class="w">  </span><span class="nt">"hooks"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="nt">"UserPromptSubmit"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"hooks"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span>
+<span class="w">      </span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"mcp_tool"</span><span class="p">,</span><span class="w"> </span><span class="nt">"server"</span><span class="p">:</span><span class="w"> </span><span class="s2">"salt"</span><span class="p">,</span><span class="w"> </span><span class="nt">"tool"</span><span class="p">:</span><span class="w"> </span><span class="s2">"session_add_turn"</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"input"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"conversation_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"${session_id}"</span><span class="p">,</span><span class="w"> </span><span class="nt">"role"</span><span class="p">:</span><span class="w"> </span><span class="s2">"user"</span><span class="p">,</span>
+<span class="w">                </span><span class="nt">"text"</span><span class="p">:</span><span class="w"> </span><span class="s2">"${prompt}"</span><span class="p">,</span><span class="w"> </span><span class="nt">"hook"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">},</span>
+<span class="w">      </span><span class="nt">"timeout"</span><span class="p">:</span><span class="w"> </span><span class="mi">10</span>
+<span class="w">    </span><span class="p">}]}],</span>
+<span class="w">    </span><span class="nt">"Stop"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"hooks"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span>
+<span class="w">      </span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"mcp_tool"</span><span class="p">,</span><span class="w"> </span><span class="nt">"server"</span><span class="p">:</span><span class="w"> </span><span class="s2">"salt"</span><span class="p">,</span><span class="w"> </span><span class="nt">"tool"</span><span class="p">:</span><span class="w"> </span><span class="s2">"session_add_turn"</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"input"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"conversation_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"${session_id}"</span><span class="p">,</span><span class="w"> </span><span class="nt">"role"</span><span class="p">:</span><span class="w"> </span><span class="s2">"assistant"</span><span class="p">,</span>
+<span class="w">                </span><span class="nt">"text"</span><span class="p">:</span><span class="w"> </span><span class="s2">"${last_assistant_message}"</span><span class="p">,</span><span class="w"> </span><span class="nt">"hook"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">},</span>
+<span class="w">      </span><span class="nt">"timeout"</span><span class="p">:</span><span class="w"> </span><span class="mi">10</span>
+<span class="w">    </span><span class="p">}]}]</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span>
+</code></pre></div>
+<p>For Codex, the same block goes into <code>~/.codex/hooks.json</code>. At its next
+start Codex says that hooks need review. Trust them there, because it runs
+none of them before that. In both, <code>salt</code> is the name you gave the server.</p>
+<p>What you type and paste is saved, a password too, and so is the last answer
+of every turn, but not the steps in between. Web addresses are not saved: a
+long sentence keeps <code>&lt;url&gt;</code> in place of one, and a short one is left out.
+Codex also sends the tasks that it gives to helper agents, as if you had
+typed them. The files stay on this machine, and a lookup gives what it
+finds in them to the model you are talking to.</p>
+<p>When you ask for something to be forgotten, that message is not kept
+either, nor is the answer to it. The same holds for something that you say
+and take back in one message.</p>
+<p>Each open chat takes about 800 MB of memory after your first message in
+it, because its server loads the encoder to store what was said.</p>
+<p>To stop, take the block out. To erase a chat, delete the folder of its
+conversation. The folder has the id as its name that a lookup shows in
+brackets, and it is in <code>salt/chat/sessions</code> in the <code>SALT</code> folder unless
+<code>--sessions-dir</code> names another place.</p>
+<p>Claude Code asks before a tool runs for the first time. To allow the tools
+of SALT once and for all, add <code>"permissions": {"allow": ["mcp__salt"]}</code> to
+the same file.</p>
+<h3 id="salt_recall">salt_recall</h3>
+<table>
+<thead>
+<tr>
+<th>Argument</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>question</code></td>
+<td>what to look up, as a whole question. Left out, the answer is an overview</td>
+</tr>
+<tr>
+<td><code>conversation_id</code></td>
+<td>only to search one conversation</td>
+</tr>
+<tr>
+<td><code>max_tokens</code></td>
+<td>the most the answer may take, <code>1500</code> by default. A clear answer takes less</td>
+</tr>
+</tbody>
+</table>
+<p>A lookup reads every conversation in the folder: the notes, what was said
+in saltChat and through other clients, and the files that were put into
+them. A line is found by its meaning and by the words it shares with the
+question, so a name or a part number alone is enough. It comes back with
+who said it, which conversation it is from and the day, so that of two
+lines that disagree the later one holds. The best ones come with the lines
+around them. Lookups work best in English. In a language that the built-in
+encoder does not know, such as Thai, they find little.</p>
+<p>A question that names a time, such as "what did we talk about last week",
+is answered from that time. "What do I have on January 10" looks for what
+was said about that day. Without a question, or with one like "what do you
+know about me", the answer is an overview: the notes, what you said about
+yourself, and what each conversation was about. When nothing in memory is
+clearly about the question, the answer says so and holds only the closest
+lines.</p>
+<p>A lookup changes nothing. To give a client a memory of its own, apart from
+your saltChat conversations, start its server with another
+<code>--sessions-dir</code>. In Claude Code a project can have one, when you run this
+in its folder and keep <code>.salt-memory</code> out of its repository:</p>
+<div class="highlight"><pre><span></span><code>claude<span class="w"> </span>mcp<span class="w"> </span>add<span class="w"> </span>--scope<span class="w"> </span>project<span class="w"> </span>salt<span class="w"> </span>--<span class="w"> </span>salt-mcp<span class="w"> </span>--tools<span class="w"> </span>memory<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--sessions-dir<span class="w"> </span><span class="s1">'${CLAUDE_PROJECT_DIR:-.}/.salt-memory'</span>
+</code></pre></div>
+<h3 id="salt_remember">salt_remember</h3>
 <table>
 <thead>
 <tr>
@@ -1667,40 +1944,115 @@ records which build it spoke to.</p>
 <tbody>
 <tr>
 <td><code>text</code></td>
-<td>the text to compress (required)</td>
+<td>one complete sentence that can be understood alone (required)</td>
 </tr>
 <tr>
-<td><code>budget_pct</code></td>
-<td>the share of the original words to keep, <code>0.2</code> by default</td>
-</tr>
-<tr>
-<td><code>query</code></td>
-<td>what the compression should favor, optional</td>
+<td><code>replaces</code></td>
+<td>the old line it corrects, optional</td>
 </tr>
 </tbody>
 </table>
-<p>It returns the compressed text and the numbers behind it: how many
-words went in and came back, how many sentences were found and kept,
-the word budget, the token count of the result, and the share of the
-text's themes the result still covers.</p>
-<p>Without a query the result keeps what covers the text as a whole. With
-one, the selection is biased toward the sentences that answer it, which
-is the same thing a saltChat turn does with its memory.</p>
+<p>A note is kept word for word. All of them go to one conversation named
+<code>notes</code>, whichever client they come from. <code>saltChat --conversation-id notes</code>
+opens it like any other.</p>
+<p>With <code>replaces</code> the old line is forgotten in the same call. The reply also
+names lines that are already in memory about the same thing, so that a
+model can correct what is out of date.</p>
+<h3 id="salt_forget">salt_forget</h3>
+<table>
+<thead>
+<tr>
+<th>Argument</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>text</code></td>
+<td>the line to forget, as <code>salt_recall</code> showed it (required)</td>
+</tr>
+</tbody>
+</table>
+<p>The line is taken out wherever it was said, in a note, a chat or a file. One
+that only looks like it stays, and a few vague words forget nothing. The
+reply then lists the closest lines, for a second call with the whole line.</p>
+<p>A forgotten line is hidden, not erased. No lookup and no memory block
+shows it again, not in saltChat either, but its text stays in the
+conversation's files on this machine, and the last messages that saltChat
+keeps word for word can still hold it. Saying it again brings it back, and
+so does putting the file that holds it in again. An old list of messages
+that a client sends once more does not. To erase a conversation, delete its
+folder.</p>
+<h2 id="salt_compress">salt_compress</h2>
+<table>
+<thead>
+<tr>
+<th>Argument</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>path</code></td>
+<td>the file for the server to read, a <code>.pdf</code>, <code>.txt</code>, <code>.md</code>, <code>.rst</code> or <code>.text</code> one</td>
+</tr>
+<tr>
+<td><code>query</code></td>
+<td>what you want to know, optional</td>
+</tr>
+<tr>
+<td><code>text</code></td>
+<td>a text to make shorter, in place of <code>path</code></td>
+</tr>
+<tr>
+<td><code>budget_pct</code></td>
+<td>the share of the words to keep, optional</td>
+</tr>
+</tbody>
+</table>
+<p><strong>A question about a file.</strong> Give it a <code>path</code> and a <code>query</code>, and the server
+reads the file itself and returns the sentences that answer the question, in
+their order, with <code>...</code> where something between two of them was left out.
+They are chosen the way a saltChat turn chooses from its memory, and are a
+fifth of the file unless <code>budget_pct</code> says otherwise. The model of the client
+never reads the rest, which is what saves its window. A <code>note</code> says when no
+sentence of the file is close to the question, so that the answer may not be
+in it.</p>
+<p>The last four files stay ready, so the next question about one of them is
+answered in a fraction of a second. The first one takes longer, since every
+sentence of the file is encoded once. A call spends at most 20 seconds on
+that and begins with the parts that share words with the question. When that
+is not enough for a very long file, the <code>note</code> says how many sentences were
+not read yet, and the next question goes on from there.</p>
+<p><strong>A file or a text made shorter.</strong> Without a <code>query</code> the result keeps what
+covers the whole, in a fifth of the words. With a <code>text</code>, a query biases the
+selection toward the sentences that answer it, the same as for a file.</p>
+<p>A reply about a file has at least 400 words, unless <code>budget_pct</code> asks for
+fewer, and at most what <code>--memory-cap</code> allows.</p>
+<p>Which files a <code>path</code> may name is set with <code>--doc-root</code>, described under
+<a href="#documents-in-a-conversation">Documents in a conversation</a>.</p>
+<p>The reply holds the text and the numbers behind it: how many words went in
+and came back, how many sentences were found and kept, the word budget, the
+token count of the result, and the share of the text's themes the result
+still covers. For a file it also names the <code>source</code> and the number of
+<code>pages</code> of a PDF.</p>
 <p>The text is split by line and by sentence, the way a chat message is,
 and selected with the defaults of the <code>salt</code> command. Headings, table
 rows and short lines such as "Door code: 4471" stay, and so does what
 stands between <code>&lt;</code> and <code>&gt;</code>. Only a web page loses its tags, and a text
 with five or more closing tags is read as one. A link comes back as
-<code>&lt;url&gt;</code>, and a picture written into the text as <code>&lt;data&gt;</code>.</p>
+<code>&lt;url&gt;</code>, and a picture written into the text as <code>&lt;data&gt;</code>. In the answer to
+a question about a file a link stays as it is.</p>
 <p>A budget too small for any whole sentence is raised to one, so a short
 text comes back as its best sentence. The <code>word_budget</code> of the reply is
 the budget that was used. A text without a word or a number in it comes
 back empty with a <code>note</code> that says so.</p>
 <h2 id="conversations">Conversations</h2>
-<p><code>salt_compress</code> is a single shot: text in, shorter text out, nothing
-remembered. A session is the other way of working. <code>session_create</code>
-starts one, <code>session_resume</code> opens one again later, and what the
-conversation has accumulated is memory the server keeps between calls.</p>
+<p>The tools above are for a chat. A program that keeps conversations of its
+own, an agent runtime for example, works on them one by one instead.
+<code>session_create</code> starts one, <code>session_resume</code> opens one again later, and
+what the conversation has accumulated is memory the server keeps between
+calls.</p>
 <p><code>session_list</code> shows what is on disk, newest first, with the turn and
 sentence counts each one recorded. <code>session_stats</code> opens one and reports
 what it holds now: turns, sentences, how many are still live after any
@@ -1713,22 +2065,31 @@ with them is on the <a href="../chatbot/">Chatbot mode</a> page.</p>
 <p><code>session_add_turn</code> puts something said into the conversation's memory.
 It takes one <code>text</code> with a <code>role</code> of <code>user</code> or <code>assistant</code>, or an
 <code>exchange</code> list of both sides in one call, which is the usual shape and
-saves a round trip. The work happens on the session's own worker, in
-the order it arrived. Pass <code>sync</code> to wait for it, which is worth doing
-when the next thing you do is read.</p>
+saves a round trip. Each entry of the list has a <code>role</code> and a <code>text</code>,
+and <code>content</code> is understood as <code>text</code> too. A call with both a <code>text</code> and
+an <code>exchange</code> is refused. The work happens on the session's own worker,
+in the order it arrived. A client that sends its next call before it has
+the answer to this one can see the two change places. Pass <code>sync</code> to
+wait for the work, which is worth doing when the next thing you do is
+read.</p>
 <p>A short message such as "Door code: 4471" is remembered like any other.
 In the reply <code>added</code> counts the messages the call took in, and
 <code>new_sentences</code> the sentences of theirs that are stored so far, which is
-the final number when <code>sync</code> was set. It is 0 for a message the
-conversation already holds word for word, and for one that has no words
-in it or is mostly a link.</p>
+the final number when <code>sync</code> was set. It is 0 for a message that has no
+words in it or is mostly a link.</p>
+<p>A sentence its speaker says again moves to where it was said last, so
+after "we deploy on Monday", "on Thursday" and "on Monday" again, Monday
+is the newest word on it. In an <code>exchange</code> of more than two messages a
+repeat adds nothing instead, since a long list is often a history that was
+sent before.</p>
 <p><code>session_memory</code> is the read. Give it a query and it returns the labeled
 memory block a chat turn would be given: excerpts grouped by where they
 came from, each conversation excerpt marked with the turn and the
 speaker. <code>budget_pct</code> sets how much of the conversation the block may
-spend, defaulting to the session's own budget. A fraction of a short
-conversation can be less than one sentence, so a read always has room
-for the one closest to the query.</p>
+spend. Left out, it is the session's own budget and at least 400 words,
+so a short conversation comes back whole. A small fraction of it can be
+less than one sentence, so a read always has room for the one closest to
+the query.</p>
 <p>The block stops at the ceiling a chat turn has, however long the
 conversation is and whatever <code>budget_pct</code> asks for. The server has no
 model to count tokens with, so it counts 1.6 tokens a word, which puts
@@ -1740,22 +2101,38 @@ ceiling cut it.</p>
 commits it, so what the conversation has already surfaced shapes what
 the next read surfaces. Anything submitted but not yet encoded is
 finished first, so a turn added a moment earlier is never missed.</p>
+<p>For one question about a long conversation, <code>salt_recall</code> with its
+<code>conversation_id</code> is the shorter way. It answers within <code>max_tokens</code> and
+changes nothing.</p>
 <p>Open sessions are held warm, up to <code>--max-open-sessions</code> of them. Past
 that the one used longest ago is closed, and closing writes it first,
-so a conversation is never dropped with unsaved turns in it.</p>
+so a conversation is never dropped with unsaved turns in it. One that
+cannot be written stays open.</p>
 <p>Anything a client should know about a conversation that is not a refusal
 comes back in a <code>warnings</code> list on the reply, such as a message that
 could not be stored or a repair its files needed. A message that failed
 is named once, by the reply that waited for it or else by the next one,
 and can be sent again. A conversation whose files disagree after a crash
-is rolled back to its last complete state as it opens, the dropped text
-is kept in <code>load_repairs.jsonl</code> beside it, and the reply says what was
-dropped.</p>
-<p>However the server ends, it ends the same way. A client hanging up, a
-Ctrl-C or a kill all drain every open conversation and write the ones
-that changed before the process stops. A Ctrl-C or kill that arrives
-while that write is running waits for it, and a second one stops the
-server at once.</p>
+opens as its last complete save left it. Sentence vectors that were lost
+are computed again from the text, and the reply says what was repaired.
+Only a damaged <code>state.pkl</code>, the file with the text, is refused, with a
+reason that names it.</p>
+<p>A conversation that cannot be saved, on a full disk for example, goes on
+in memory. Until a save works, every reply about it that comes after the
+failure says so and gives the reason, <code>session_stats</code> included, and
+every further call tries again.</p>
+<p><code>session_add_turn</code> answers before its messages are stored, and a server
+that is stopped after the answer does not lose them. When a client hangs
+up, and at a Ctrl-C or an ordinary kill, the server first stores what is
+queued and writes every open conversation that changed. A Ctrl-C or kill
+that arrives while that write is running waits for it, and a second one
+stops the server at once. Many clients do not wait so long and end the
+server for good after a few seconds. What was not stored by then is
+still in a small file in the conversation's folder, <code>pending-</code> and a
+number, and the next program to open the conversation, a server or
+saltChat, stores it. Every message is stored once, also when several
+programs open the conversation at the same moment. A read-only server
+leaves the file where it is, and its answers do not know what is in it.</p>
 <h2 id="documents-in-a-conversation">Documents in a conversation</h2>
 <p><code>salt_ingest_document</code> puts a file into a session's memory. Give it a
 <code>path</code> and it reads the file itself, PDF or plain text, or give it
@@ -1763,15 +2140,20 @@ server at once.</p>
 becomes its own branch of the session, so a long document and the
 conversation around it never crowd each other out of the memory block.</p>
 <p><code>source_name</code> is what excerpts are labeled with. Only the last part of
-whatever is passed is kept, so a name can never point somewhere on
-disk. Ingesting twice under one name merges into that same branch, the
-way attaching a file twice does at the prompt.</p>
-<p>By default a <code>path</code> may name any file the server process can read.
+whatever is passed is kept, and on one line, so a name can never point
+somewhere on disk or pass for a heading of the memory block. Ingesting
+twice under one name merges into that same branch, the way attaching a
+file twice does at the prompt.</p>
+<p>A document past <code>--max-ingest-chars</code> is refused. A plain text file that
+is far past it is refused by its size, before any of it is read.</p>
+<p>By default a <code>path</code> may name any <code>.pdf</code>, <code>.txt</code>, <code>.md</code>, <code>.rst</code> or <code>.text</code>
+file the server process can read. Other kinds of files are refused.
 <code>--doc-root DIR</code> narrows that to one folder, which is worth setting when
 the client driving the server is a model rather than a person. A path
-outside the folder is refused with a reason beginning <code>invalid
-argument:</code>, and the check reads the path after links are followed, so a
-link inside the folder pointing out of it is outside it. The <code>text</code> form
+that is not a full one is looked up in that folder. A path outside it is
+refused with a reason beginning <code>invalid argument:</code>, and the check reads
+the path after links are followed, so a link inside the folder pointing
+out of it is outside it. The <code>text</code> form
 is untouched, since text the client already holds was never read from
 disk. <code>salt_contract</code> reports the folder in its <code>doc_root</code> field, so a
 client can see the limit before it calls rather than after.</p>
@@ -1867,8 +2249,9 @@ tags is what the model considered, and a conversation should not be
 able to recall it as though it had been said. The reply always comes
 back in full, so nothing is hidden from the client.</p>
 <h2 id="when-a-call-is-refused">When a call is refused</h2>
-<p>Every refusal opens with a fixed phrase saying what kind it is, so a
-client can branch on the kind and a person can still read the sentence.</p>
+<p>A refusal reads <code>Error executing tool</code>, the name of the tool, a colon and
+the reason. The reason opens with a fixed phrase saying what kind it is, so
+a client can branch on the kind and a person can still read the sentence.</p>
 <table>
 <thead>
 <tr>
@@ -1881,12 +2264,12 @@ client can branch on the kind and a person can still read the sentence.</p>
 <tr>
 <td>invalid argument</td>
 <td><code>invalid argument:</code></td>
-<td>an argument is missing, empty or out of range</td>
+<td>an argument is missing, empty, out of range or of the wrong type</td>
 </tr>
 <tr>
 <td>invalid session id</td>
 <td><code>invalid session id:</code></td>
-<td>the id is not one a conversation may be called</td>
+<td>the id is not one a conversation may be called: at most 255 letters, digits, <code>.</code>, <code>_</code> and <code>-</code>, starting with a letter or a digit</td>
 </tr>
 <tr>
 <td>not found</td>
@@ -1927,13 +2310,14 @@ with its status saying so, because the call itself was fine.</p>
 last kind with its type named, never as a traceback.</p>
 <h2 id="a-server-that-only-reads">A server that only reads</h2>
 <p><code>--read-only</code> starts a server that answers questions about
-conversations and changes none of them. Reads all work:
+conversations and changes none of them. Reads all work: <code>salt_recall</code>,
 <code>salt_compress</code>, <code>session_list</code>, <code>session_resume</code>, <code>session_stats</code>,
 <code>session_memory</code>, <code>roster_list</code> and <code>salt_delegate</code> itself. Writes
-refuse: <code>session_create</code>, <code>session_add_turn</code>, <code>salt_ingest_document</code>
-and a delegation asking for <code>ingest</code> come back as a refusal whose
-reason begins <code>read-only server:</code>, naming the tool and saying why, so a
-client can tell a server that will not from a call that was wrong.</p>
+refuse: <code>salt_remember</code>, <code>salt_forget</code>, <code>session_create</code>,
+<code>session_add_turn</code>, <code>salt_ingest_document</code> and a delegation asking for
+<code>ingest</code> come back as a refusal whose reason begins <code>read-only server:</code>,
+naming the tool and saying why, so a client can tell a server that will
+not from a call that was wrong.</p>
 <p>The tool list is the same either way. A read-only server offers every
 tool and refuses the writing ones when called, rather than hiding them,
 so what a client discovers does not depend on how the server was
@@ -1943,7 +2327,8 @@ written down.</p>
 <p>A memory read normally counts as a turn: the selection is committed, so
 what has already surfaced shapes what surfaces next. Read-only drops
 that commit, and says so in the reply with <code>committed: false</code>. Nothing
-in the session folder is written at all.</p>
+in the session folder is written at all. A conversation whose files need
+a repair is repaired in memory only.</p>
 <p>This is what to point a shared or automated client at when it should
 be able to look at conversations without being able to change them.</p>
 <p>A useful pair: run your own work through <code>saltChat</code> or a normal server,
@@ -1969,8 +2354,9 @@ and is compressed with everything else, the way <code>salt@</code> works at the
 prompt, rather than riding whole in every prompt like <code>attach@</code>. The
 searches a saltChat turn narrows itself to, the attached files a
 question is about and the time it names, are the REPL's own reading of
-the user's line and do not apply here: a conversation's memory is
-selected from everything it holds.</p>
+the user's line and do not apply to <code>session_memory</code>: a conversation's
+memory is selected from everything it holds. <code>salt_recall</code> does read the
+time a question names.</p>
 
 
 

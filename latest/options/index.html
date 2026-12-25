@@ -1423,6 +1423,11 @@ real session before it is trusted.</p>
 <td>exchanges kept verbatim after compaction</td>
 </tr>
 <tr>
+<td><code>--max-new-tokens N</code></td>
+<td>the registry entry's, <code>512</code></td>
+<td>longest reply, in tokens. A reply that stops there says so</td>
+</tr>
+<tr>
 <td><code>--turns FILE</code></td>
 <td>none</td>
 <td>replay a JSON or JSONL file of user turns into one session</td>
@@ -1738,7 +1743,7 @@ real session before it is trusted.</p>
 <tr>
 <td><code>--bge-device D</code></td>
 <td>same as model</td>
-<td>device for the encoder</td>
+<td>device for the encoder, which takes four threads on a CPU of its own</td>
 </tr>
 <tr>
 <td><code>--gpu-mem-util F</code></td>
@@ -1935,6 +1940,11 @@ the <a href="../mcp/">MCP</a> page.</p>
 </thead>
 <tbody>
 <tr>
+<td><code>--tools all\|memory</code></td>
+<td><code>all</code></td>
+<td>which tools to offer: <code>memory</code> is the four a chat needs, <code>salt_recall</code>, <code>salt_remember</code>, <code>salt_forget</code> and <code>salt_compress</code></td>
+</tr>
+<tr>
 <td><code>--sessions-dir DIR</code></td>
 <td>the saltChat folder</td>
 <td>where conversations live</td>
@@ -1951,13 +1961,13 @@ the <a href="../mcp/">MCP</a> page.</p>
 </tr>
 <tr>
 <td><code>--doc-root DIR</code></td>
-<td>any file the server can read</td>
+<td>any PDF or text file the server can read</td>
 <td>read documents by path only from under this folder</td>
 </tr>
 <tr>
 <td><code>--memory-cap N\|auto\|off</code></td>
 <td><code>auto</code></td>
-<td>ceiling on the block a memory read returns, in tokens counted at 1.6 a word: <code>auto</code> is 4096, <code>off</code> sizes the block by the budget alone</td>
+<td>ceiling on what a memory read, a lookup or a question about a file returns, in tokens: <code>auto</code> is 4096, <code>off</code> sizes the block of a read by the budget alone</td>
 </tr>
 <tr>
 <td><code>--read-only</code></td>
