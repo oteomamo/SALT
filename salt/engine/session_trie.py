@@ -341,6 +341,10 @@ class SessionTrie:
         return sum(1 for a in self.alive if a)
 
     @property
+    def n_unsaved(self):
+        return self.n_sentences - self._synced[0]
+
+    @property
     def n_masked(self):
         return len(self.alive) - self.n_alive
 
@@ -1903,6 +1907,7 @@ class SessionTrie:
         """Write the session. Rows another program saved meanwhile keep
         their place and the new ones here go after them, which this trie
         itself only sees at the next `refresh`."""
+        self.dirty = True           # until the files hold it
         whole = self
         while True:
             with self._locked():

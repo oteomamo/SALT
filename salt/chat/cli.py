@@ -2625,6 +2625,17 @@ def close_ingest(state):
         return False
 
 
+def saved_line(trie, closed):
+    """The last line of a session: "saved" only when all of it is."""
+    if closed and not trie.dirty:
+        return f"Session saved under {trie.cache_dir}"
+    n = trie.n_unsaved
+    what = ("the last exchange may not have reached disk" if not n else
+            f"{n} sentence{'s' * (n > 1)} of this conversation did not "
+            f"reach disk")
+    return f"warning: {what} under {trie.cache_dir} (see messages above)"
+
+
 def ingest_doc(state, path):
     p = Path(path).expanduser()
     if not p.is_file():
@@ -3102,8 +3113,11 @@ def handle_command(line, state):
             print(f"Refusing to wipe {target}: not under {SESSIONS_DIR}.")
             return True
         shutil.rmtree(target, ignore_errors=True)
+        left = [p for p in target.rglob("*") if not p.is_dir()]
         state.new_trie(cid, save_old=False)
-        print(f"Session {cid!r} wiped.")
+        print(f"Session {cid!r} wiped." if not left else
+              f"Session {cid!r} was not wiped: {len(left)} file(s) in "
+              f"{target} could not be deleted.")
     else:
         print(f"Unknown command {cmd!r} - /help lists commands.")
     return True
@@ -5136,13 +5150,7 @@ def main(argv=None):
         # finds ignored by then as an error, so it goes to nobody instead
         for sig in LEAVE_SIGNALS:
             signal.signal(sig, lambda signum, frame: None)
-        # "Session saved" must be true: a failed or interrupted final
-        # save gets the warning instead
-        if close_ingest(state) and not state.trie.dirty:
-            print(f"Session saved under {state.trie.cache_dir}")
-        else:
-            print(f"warning: the last exchange may not have reached disk "
-                  f"under {state.trie.cache_dir} (see messages above)")
+        print(saved_line(state.trie, close_ingest(state)))
     return 0
 
 

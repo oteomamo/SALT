@@ -60,6 +60,9 @@ worker mirroring chat_turn's order - and asserts:
      program. The user's own words are stored when a reply said them
      first, a reply that repeats the user adds nothing, and without the
      option neither does anybody.
+ 22. A full disk and a folder that cannot be deleted are told as they are:
+     the end of a session counts the sentences that were not saved, and
+     /clear says "wiped" only when the files are gone.
 
 Needs the BGE encoder (fetched to the HF cache on first use). The CPU
 run takes under a minute. Refuses to run under `python -O`.
@@ -469,6 +472,55 @@ def check_said_again(tmp, tok, mdl, device):
         opened("again-shared").texts)
     print("said again: a repeated sentence stands where it was said last, "
           "one row of it, also between two programs")
+
+
+def check_told(tmp, tok, mdl, device):
+    from salt.chat import cli
+    kw = dict(tokenizer=tok, model=mdl, device=device)
+    said = ("The plumber replaced the kitchen valve on the second of May.",
+            "Anna keeps the spare keys in the blue box by the door.",
+            "The heating bill for the winter came to nine hundred euros.")
+    state = object.__new__(cli.ChatState)
+    trie = state.trie = SessionTrie("told", cache_dir=tmp / "told",
+                                    model_name=BGE_MODEL)
+    trie.add_turn(said[0], "user", **kw)
+    assert cli.saved_line(trie, True).startswith("Session saved"), trie.dirty
+    assert "last exchange may not" in cli.saved_line(trie, False)
+
+    def full():
+        raise OSError(28, "No space left on device")
+    trie._write = full
+    for line in said[1:]:
+        try:
+            trie.add_turn(line, "user", **kw)
+        except OSError:
+            pass
+    told = cli.saved_line(trie, True)
+    assert told.startswith("warning: 2 sentences of this"), told
+    del trie._write
+    trie.save()
+    assert cli.saved_line(trie, True).startswith("Session saved")
+
+    opened = []
+    state.new_trie = lambda cid, save_old: opened.append((cid, save_old))
+    delete, root = shutil.rmtree, cli.SESSIONS_DIR
+    cli.SESSIONS_DIR = tmp / "told"
+    for works in (False, True):
+        out = io.StringIO()
+        shutil.rmtree = delete if works else (lambda *a, **k: None)
+        try:
+            with contextlib.redirect_stdout(out):
+                cli.handle_command("/clear", state)
+        finally:
+            shutil.rmtree = delete
+        assert out.getvalue().startswith(
+            "Session 'told' wiped." if works
+            else "Session 'told' was not wiped: 3 file(s) in "), out.getvalue()
+        assert trie.cache_dir.exists() != works
+    cli.SESSIONS_DIR = root
+    assert opened == [("told", False)] * 2
+    print("told as it is: a full disk is counted in sentences at the end, "
+          "/clear says wiped only when the files are gone")
 
 
 def run_transcript(mode, cache_dir, tok, mdl, device, budget):
@@ -967,6 +1019,7 @@ def main():
 
         # assert 21: a sentence said again
         check_said_again(tmp, tok, mdl, args.device)
+        check_told(tmp, tok, mdl, args.device)
 
         # assert 14: the word-budget cap (W20)
         ckw = dict(tokenizer=tok, model=mdl, device=args.device)
