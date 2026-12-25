@@ -786,9 +786,9 @@ def check_hardening(root):
     """Closing under load, opening after damage, and dying on a signal."""
     import select
     from salt.mcp.pool import SessionPool
-    from salt.mcp.server import (Engine, add_turns, create_session,
-                                 resume_session, session_memory,
-                                 session_payload)
+    from salt.mcp.server import (Engine, add_turns, create_session, known,
+                                 list_payload, resume_session,
+                                 session_memory, session_payload)
 
     engine = Engine("cpu").ready()
     pool = SessionPool(root, capacity=1)
@@ -890,16 +890,28 @@ def check_hardening(root):
                for k in kept), kept
 
     # a conversation damaged between two file writes opens, repairs
-    # itself, and says so
+    # itself, and says so. One whose first save was cut short is there
     rows = break_session(root, "mcp-evicted")
-    damaged = SessionPool(root)
-    payload_out = session_payload(damaged, "mcp-evicted")
-    notes = payload_out.get("warnings") or []
-    assert any("repaired as it opened" in n for n in notes), (
-        f"a repaired conversation reported nothing: {payload_out}")
-    assert damaged.open["mcp-evicted"].trie.n_sentences == rows - 1, (
-        "the repair did not roll the conversation back")
-    damaged.close_all()
+    (Path(root) / "mcp-evicted" / "config.json").unlink()
+    said = TALK[0][1]
+    for read_only in (True, False):
+        damaged = SessionPool(root, read_only=read_only)
+        listed = [s for s in list_payload(damaged)["sessions"]
+                  if s["conversation_id"] == "mcp-evicted"]
+        assert listed and listed[0]["saved"], listed
+        payload_out = session_payload(damaged, known(damaged, "mcp-evicted"))
+        notes = payload_out.get("warnings") or []
+        assert any("repaired as it opened" in n and "vectors of 1 sent" in n
+                   for n in notes), (
+            f"a repaired conversation reported nothing: {payload_out}")
+        trie = damaged.open["mcp-evicted"].trie
+        assert trie.n_sentences == rows, "the repair cost a sentence"
+        got = session_memory(engine, damaged, "mcp-evicted", said, 1.0)
+        assert got["stats"]["n_selected"] == rows, got
+        assert trie.embeddings.any(axis=1).all(), "a vector is still missing"
+        damaged.close_all()
+    whole = session_payload(SessionPool(root), "mcp-evicted")
+    assert "warnings" not in whole and whole["n_sentences"] == rows, whole
     check_planted(root)
 
     env = dict(os.environ)

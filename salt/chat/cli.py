@@ -666,9 +666,9 @@ def list_sessions(root=None):
 
     Each entry is what can be known without opening a session: its id,
     the turn and sentence counts its config recorded, and when it was
-    last written. A directory with no config is a session that never
-    got as far as saving, and it is listed with what is knowable rather
-    than hidden.
+    last written. A session that never got as far as saving, or one
+    whose config is lost, is listed with what is knowable rather than
+    hidden.
     """
     root = Path(root) if root is not None else sessions_root()
     if not root.is_dir():
@@ -682,10 +682,15 @@ def list_sessions(root=None):
             cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             pass
+        cfg = cfg if isinstance(cfg, dict) else {}
+        try:
+            saved = (d / "state.pkl").is_file()
+        except OSError:
+            saved = True                # closed to this account
         out.append({"conversation_id": cfg.get("conversation_id", d.name),
                     "n_turns": cfg.get("n_turns"),
                     "n_sentences": cfg.get("n_sentences"),
-                    "saved": bool(cfg),
+                    "saved": saved,
                     "modified": d.stat().st_mtime,
                     "path": str(d)})
     out.sort(key=lambda s: s["modified"], reverse=True)
@@ -2478,7 +2483,8 @@ def offload_status_line(result):
     return head if result.ok else f"{head}\n  {result.error}"
 
 
-def warn_load_repair(trie):
+def warn_load_repair(trie, tokenizer, model, device):
+    """Say what was put right as this session was read, and finish it."""
     r = getattr(trie, "load_repair", None)
     if not r:
         return
@@ -2486,10 +2492,14 @@ def warn_load_repair(trie):
     if r["orphan_rows"]:
         parts.append(f"dropped {r['orphan_rows']} orphan embedding rows")
     if r["dropped_sentences"]:
-        parts.append(f"removed {r['dropped_sentences']} sentences whose "
-                     f"vectors were lost")
+        parts.append(f"removed {r['dropped_sentences']} sentences that were "
+                     f"not saved whole")
+    if r["lost_vectors"]:
+        parts.append(f"computing the lost vectors of {r['lost_vectors']} "
+                     f"sentences again")
     print(f"Session repaired on load: {' and '.join(parts)} "
           f"(details kept in load_repairs.jsonl).")
+    trie.restore_vectors(tokenizer, model, device)
 
 
 def add_to_trie(state, text, role, source=None, origin=None, sentences=None,
@@ -2554,6 +2564,9 @@ def settle(state):
     known, first = trie.n_sentences, trie.first_row
     if not trie.refresh():
         return
+    if trie.load_repair:
+        warn_load_repair(trie, state.bge_tok, state.bge_model,
+                         state.bge_device)
     added = trie.n_sentences - known
     # rows of another program may stand before it, a wipe takes it away
     if known and first not in zip(trie.texts, trie.timestamps):
@@ -3106,7 +3119,8 @@ def handle_command(line, state):
             print(f"Could not open session {cid!r}: {exc}")
             return True
         print(f"{'Resumed' if trie.is_loaded else 'Started'} session {cid!r}.")
-        warn_load_repair(trie)
+        warn_load_repair(trie, state.bge_tok, state.bge_model,
+                         state.bge_device)
     elif cmd == "/clear":
         cid = state.trie.conversation_id
         target = state.trie.cache_dir.resolve()
@@ -5107,14 +5121,14 @@ def main(argv=None):
         trie = SessionTrie(conversation_id, cache_dir=SESSIONS_DIR,
                            model_name=BGE_MODEL,
                            budget_pct_default=args.budget_pct)
-    except ValueError as exc:
+    except Exception as exc:
         print(f"Could not open session {conversation_id!r}: {exc}",
               file=sys.stderr)
         return 1
     if trie.is_loaded:
         print(f"Resumed session {conversation_id!r}: {trie.n_sentences} "
               f"sentences over {trie.n_turns} turns.")
-        warn_load_repair(trie)
+        warn_load_repair(trie, bge_tok, bge_model, bge_device)
     else:
         print(f"New session {conversation_id!r}.")
 

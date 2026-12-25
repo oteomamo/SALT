@@ -171,7 +171,7 @@ def summarize(rounds):
 def _scan(path):
     """(line number, record or None) for every line with anything on it."""
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return
     for n, line in enumerate(text.splitlines(), 1):

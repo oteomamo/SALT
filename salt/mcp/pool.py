@@ -96,11 +96,17 @@ def repair_note(trie):
     repair = getattr(trie, "load_repair", None)
     if not repair:
         return ""
+    done = []
+    if repair["dropped_sentences"] or repair["orphan_rows"]:
+        done.append(f"{repair['dropped_sentences']} sentence(s) and "
+                    f"{repair['orphan_rows']} embedding row(s) were dropped "
+                    f"as incomplete, leaving {repair['kept']}")
+    if repair["lost_vectors"]:
+        done.append(f"the lost vectors of {repair['lost_vectors']} "
+                    f"sentence(s) are computed again from their text")
     return (f"this conversation was repaired as it opened: "
-            f"{repair.get('dropped_sentences', 0)} sentence(s) and "
-            f"{repair.get('orphan_rows', 0)} embedding row(s) were dropped "
-            f"as incomplete, leaving {repair.get('kept', 0)}. The full "
-            f"record is in load_repairs.jsonl beside the conversation.")
+            f"{', and '.join(done)}. The full record is in "
+            f"load_repairs.jsonl beside the conversation.")
 
 
 class SessionPool:
@@ -167,8 +173,9 @@ class SessionPool:
 
     def exists(self, conversation_id):
         """Whether this conversation is on disk, saved by anyone."""
-        validate_id(conversation_id)
-        return (self.cache_dir / conversation_id / "config.json").is_file()
+        folder = self.cache_dir / validate_id(conversation_id)
+        return any((folder / name).is_file()
+                   for name in ("state.pkl", "config.json"))
 
     # ── closing ──────────────────────────────────────────────────────
     def _evict_down(self):

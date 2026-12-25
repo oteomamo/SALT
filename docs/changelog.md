@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.84
+## 3.0.0 - 3.0.85
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -300,6 +300,8 @@ the details, and the 2.11 section below lists each step.
 - **3.0.84** New conversations can be read by your account alone.
   Folders that are already there keep their rights, and `chmod 700
   salt/chat/sessions` closes them.
+- **3.0.85** A conversation with a lost, empty or damaged file opens
+  again. Only a damaged text file is refused, in one line that names it.
 
 ## 2.11.0 - 2.11.123
 

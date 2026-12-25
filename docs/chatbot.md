@@ -661,12 +661,16 @@ same memory the failed attempt saw instead of a worse one.
 ## Interrupted saves
 
 A session's memory is saved as separate files, and a crash or kill can
-land between them. When that happens the session is detected and rolled
-back to the last complete state the next time it opens, with a one line
-notice printed and a record appended to `load_repairs.jsonl` in the
-session folder. If any sentence text has to be removed because its
-vector was lost, the text itself is kept in that record, so nothing
-disappears without a trace.
+land between them. The file with the text, `state.pkl`, is written last
+and in one step, so a save that was cut short leaves the session as the
+save before it did. The other files can be made again. A session whose
+sentence vectors or settings are lost or damaged opens with every
+sentence. Vectors are computed again from the text, and then a one line
+notice says so and a record is appended to `load_repairs.jsonl` in the
+session folder.
+
+A damaged `state.pkl` is the one thing that cannot be put right. saltChat
+then ends with a line that names the file and leaves the folder as it is.
 
 ## Who can read a conversation
 

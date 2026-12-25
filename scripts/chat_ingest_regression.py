@@ -26,9 +26,10 @@ worker mirroring chat_turn's order - and asserts:
  12. The stored corpus is faithful to what was typed: generics, table
      rows and rescued link sentences appear in trie.texts verbatim.
  13. A torn save (embeddings.npy vs state.pkl length mismatch) is
-     repaired on load: orphan rows drop byte-exact, an over-long corpus
-     truncates with hashes withdrawn, the turn clock never rewinds, and
-     a clean session reloads as a strict no-op.
+     repaired on load: orphan rows drop byte-exact, a sentence without a
+     vector stays and gets it back, a message stored in part goes with
+     its hash withdrawn, the turn clock never rewinds, and a clean
+     session reloads as a strict no-op.
  14. compress(max_words=None) is byte-identical to omitting the arg;
      with a cap the selected word count never exceeds it and the budget
      plateaus, while the uncapped budget keeps growing with the corpus.
@@ -72,6 +73,12 @@ worker mirroring chat_turn's order - and asserts:
  21. A new conversation folder, and a sessions folder made for it, are
      open to this account alone, also when a fitted roster comes first.
      Folders that are there already keep the rights they have.
+ 22. A session with a lost, empty, cut or broken config.json or
+     embeddings.npy, or both, opens with every sentence, reads the same
+     context as before and is whole again after its next save. A save cut
+     after any of its files leaves the one before it, and the first one
+     leaves nothing or everything. A damaged state.pkl ends saltChat in
+     one line, and a session that is open writes it anew.
 
 Needs the BGE encoder (fetched to the HF cache on first use). The CPU
 run takes under a minute. Refuses to run under `python -O`.
@@ -628,6 +635,7 @@ def check_plain(tmp, tok, mdl, device):
 
 def check_private(tmp):
     from salt.agents import provision
+    from salt.chat.cli import list_sessions
 
     def rights(path):
         return oct(path.stat().st_mode & 0o777)
@@ -652,10 +660,149 @@ def check_private(tmp):
         assert rights(again.cache_dir) == "0o775"
         new = SessionTrie("second", cache_dir=root, model_name=BGE_MODEL)
         assert rights(new.cache_dir) == "0o700"
+        # one that is closed to this account is listed, not in the way
+        new.cache_dir.chmod(0)
+        listed = {s["conversation_id"] for s in list_sessions(root)}
+        new.cache_dir.chmod(0o700)
+        assert listed == {"first", "second"}, listed
     finally:
         os.umask(before)
     print("rights: a new conversation is closed to other accounts, and a "
           "folder that was there is left as it was")
+
+
+def check_damage(tmp, tok, mdl, device):
+    from salt.agents import ledger, trace
+    from salt.chat.kvtrace import KVTrace
+    kw = dict(tokenizer=tok, model=mdl, device=device)
+    root = tmp / "damage"
+    said = [f"The {part} of line {i} was checked by {who} on Monday."
+            for i, (part, who) in enumerate((
+                ("gasket", "Mira"), ("filter", "Jonas"), ("valve", "Ada"),
+                ("meter", "Boris"), ("panel", "Lena")))]
+    asked = "Who checked the gasket?"
+
+    def opened(cid="good", where=root):
+        return SessionTrie(cid, cache_dir=where, model_name=BGE_MODEL)
+
+    def reads(trie):
+        return trie.compress(asked, 0.4, defer_commit=True, **kw)["context"]
+
+    def settings(folder):
+        return json.loads((folder / "config.json").read_text())
+
+    def copied():
+        shutil.rmtree(root / "copy", ignore_errors=True)
+        return Path(shutil.copytree(root / "good", root / "copy"))
+
+    good = opened()
+    for line in said:
+        good.add_turn(line, "user", **kw)
+    good.compress(asked, 0.3, **kw)
+    context = reads(good)
+    assert "Mira" in context, context
+    harms = {"lost": Path.unlink, "empty": lambda p: p.write_bytes(b""),
+             "cut": lambda p: p.write_bytes(p.read_bytes()[:-200]),
+             "zeros": lambda p: p.write_bytes(bytes(p.stat().st_size)),
+             "broken": lambda p: p.write_bytes(bytes(range(128, 256)))}
+
+    for names in (["config.json"], ["embeddings.npy"],
+                  ["config.json", "embeddings.npy"]):
+        for kind, harm in harms.items():
+            folder = copied()
+            for name in names:
+                harm(folder / name)
+            got = opened("copy")
+            lost = len(said) if "embeddings.npy" in names else 0
+            assert got.texts == said and got.coverage == good.coverage, kind
+            assert (got.load_repair or {}).get("lost_vectors", 0) == lost
+            if len(names) == 2:     # nothing to rank by yet
+                assert got.closest_words(good.embeddings[0]) == 0
+            assert reads(got) == context, (names, kind)
+            assert np.allclose(got.embeddings, good.embeddings, atol=1e-5)
+            assert got.dirty
+            got.save()
+            again = opened("copy")
+            assert again.load_repair is None and not again.dirty, kind
+            assert settings(folder) == dict(settings(good.cache_dir),
+                                            conversation_id="copy"), kind
+    folder = copied()
+    (folder / "embeddings.npy").unlink()
+    got = opened("copy")
+    got.add_turn("The spare fuse is in the drawer of the porter.", "user",
+                 **kw)
+    assert np.allclose(opened("copy").embeddings[:-1], good.embeddings,
+                       atol=1e-5), "a message joined sentences without vectors"
+
+    # the state file holds what was said, and nothing stands in for it
+    for kind in ("empty", "cut", "zeros", "broken", b"\x80\x04]\x94.",
+                 pickle.dumps({"texts": said}),
+                 pickle.dumps(dict.fromkeys(FIRST_FIELDS, 7))):
+        folder = copied()
+        if isinstance(kind, bytes):
+            (folder / "state.pkl").write_bytes(kind)
+        else:
+            harms[kind](folder / "state.pkl")
+        code, _, err = start_chat(root, "copy", tok, mdl)
+        assert code == 1 and len(err) == 1, (kind, err)
+        assert str(folder / "state.pkl") in err[0] and "damaged" in err[0], err
+    folder = copied()
+    live = opened("copy")
+    live.add_turn("The spare key hangs in the porter's lodge.", "user",
+                  save=False, **kw)
+    (folder / "state.pkl").write_bytes(b"")
+    assert not live.refresh() and live.dirty and live.n_sentences == 6
+    live.save()
+    assert opened("copy").texts == live.texts
+
+    # a save that stops after any number of its files
+    class Stop(BaseException):
+        pass
+
+    def save_cut(trie, after):
+        real, done = trie._atomic_write, []
+
+        def write(*args, **kwargs):
+            if len(done) == after:
+                raise Stop
+            done.append(real(*args, **kwargs))
+        trie._atomic_write = write
+        try:
+            trie.save()
+            raise AssertionError("the save was not cut")
+        except Stop:
+            pass
+
+    for after in range(3):
+        cid = f"cut{after}"
+        for n in (1, 2, 3):         # the first save, and two later ones
+            trie = opened(cid)
+            assert trie.texts == said[:n - 1] and trie.n_turns == n - 1
+            trie.add_turn(said[n - 1], "user", save=False, **kw)
+            save_cut(trie, after)
+            again = opened(cid)
+            assert again.texts == said[:n - 1], (after, n, again.texts)
+            again.add_turn(said[n - 1], "user", **kw)
+            again = opened(cid)
+            assert again.texts == said[:n] and again.load_repair is None
+            assert np.allclose(again.embeddings, good.embeddings[:n],
+                               atol=1e-5), (after, n)
+
+    # the other files of a session, torn inside a letter
+    folder = copied()
+    (folder / "kvtrace").mkdir()
+    torn = b'{"turn": 4, "token_rows": [0, 0]}\n{"text": "caf\xc3'
+    for path in (folder / "kvtrace" / "events.jsonl",
+                 ledger.ledger_path(folder), trace.trace_path(folder)):
+        path.write_bytes(torn)
+    assert KVTrace(folder).turn == 5
+    assert ledger.read(folder).warnings and trace.read(folder).warnings
+    (folder / "embeddings.npy").unlink()
+    code, out, _ = start_chat(root, "copy", tok, mdl)
+    assert "computing the lost vectors of 5 sentences again" in out, out
+    print("damage: a session with lost or broken vectors or settings reads "
+          "as before, a cut save leaves the one before it, and a damaged "
+          "state file ends the start in one line")
 
 
 def run_transcript(mode, cache_dir, tok, mdl, device, budget):
@@ -1117,7 +1264,8 @@ def main():
                                             dtype=clean_emb.dtype)]))
         ta = SessionTrie("tornsave", cache_dir=tmp, model_name=BGE_MODEL)
         assert ta.load_repair == {"kept": n_clean, "orphan_rows": 2,
-                                  "dropped_sentences": 0}, ta.load_repair
+                                  "dropped_sentences": 0,
+                                  "lost_vectors": 0}, ta.load_repair
         assert ta.dirty, "a repaired session must be dirty until saved"
         assert len(ta.texts) == ta.embeddings.shape[0] == n_clean
         assert np.array_equal(ta.embeddings, clean_emb), (
@@ -1130,21 +1278,42 @@ def main():
         with open(ep, "wb") as fh:
             np.save(fh, clean_emb[:-2])
         tb = SessionTrie("tornsave", cache_dir=tmp, model_name=BGE_MODEL)
-        assert tb.load_repair == {"kept": n_clean - 2, "orphan_rows": 0,
-                                  "dropped_sentences": 2}, tb.load_repair
+        assert tb.load_repair == {"kept": n_clean, "orphan_rows": 0,
+                                  "dropped_sentences": 0,
+                                  "lost_vectors": 2}, tb.load_repair
+        assert tb.texts == tt.texts and not tb.dirty, tb.texts
+        assert tb.restore_vectors(tok, mdl, args.device) == 2 and tb.dirty
+        assert tb.restore_vectors(tok, mdl, args.device) == 0
+        assert np.array_equal(tb.embeddings[:-2], clean_emb[:-2])
+        assert np.allclose(tb.embeddings, clean_emb, atol=1e-5), (
+            "the vectors computed again are not the ones that were lost")
+        tb.save()
+
+        # a message that was being stored as the session was saved
+        sp = tt.cache_dir / "state.pkl"
+        state = pickle.loads(sp.read_bytes())
+        part = "The substation door was left open."
+        state["texts"].append(part)
+        state["seen_hashes"].add(tt._norm_hash(part))
+        sp.write_bytes(pickle.dumps(state))
+        tb = SessionTrie("tornsave", cache_dir=tmp, model_name=BGE_MODEL)
+        assert tb.load_repair == {"kept": n_clean, "orphan_rows": 0,
+                                  "dropped_sentences": 1,
+                                  "lost_vectors": 0}, tb.load_repair
         assert (len(tb.texts) == len(tb.roles) == len(tb.turns)
                 == len(tb.sources) == len(tb.timestamps)
                 == len(tb.n_words) == len(tb.keyword_weights)
-                == tb.embeddings.shape[0] == n_clean - 2), (
+                == tb.embeddings.shape[0] == n_clean), (
             "the seven corpus lists and the matrix disagree after repair")
-        for t in tt.texts[-2:]:
-            assert tt._norm_hash(t) not in tb._seen_hashes, (
-                "a dropped sentence's hash was not withdrawn")
+        assert tt._norm_hash(part) not in tb._seen_hashes, (
+            "a dropped sentence's hash was not withdrawn")
+        assert part in (tt.cache_dir / "load_repairs.jsonl").read_text(), (
+            "a dropped sentence left no trace")
         assert tb._next_turn_index == turn_clock, (
             "a repair rewound the turn clock")
-        print("torn save: orphan rows dropped byte-exact, truncated "
-              "matrix shrinks the corpus, hashes withdrawn, repair "
-              "persists and is idempotent")
+        print("torn save: orphan rows dropped byte-exact, lost vectors "
+              "computed again, a sentence stored in part dropped with its "
+              "hash withdrawn, repair persists and is idempotent")
 
         # assert 19: one conversation, several programs
         check_shared(tmp, tok, mdl, args.device)
@@ -1160,6 +1329,9 @@ def main():
 
         # assert 21: who may look into a conversation
         check_private(tmp)
+
+        # assert 22: files that were lost or damaged
+        check_damage(tmp, tok, mdl, args.device)
 
         # assert 14: the word-budget cap (W20)
         ckw = dict(tokenizer=tok, model=mdl, device=args.device)

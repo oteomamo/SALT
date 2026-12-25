@@ -454,6 +454,7 @@ def session_memory(engine, pool, conversation_id, query,
                           "committed": False,
                           "query": query}}
     with engine.lock:
+        trie.restore_vectors(engine.tokenizer, engine.model, engine.device)
         vector = embed_query(query, engine.tokenizer, engine.model,
                              engine.device)
         comp = trie.compress(query=query, budget_pct=budget_pct,

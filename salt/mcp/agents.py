@@ -311,6 +311,8 @@ def run_delegation(runtime, task, conversation_id="", target=None,
             with runtime.engine.lock:
                 if session.trie.n_sentences:
                     # like a read, a task gets the closest sentence
+                    session.trie.restore_vectors(
+                        state.bge_tok, state.bge_model, state.bge_device)
                     vector = embed_query(req.query, state.bge_tok,
                                          state.bge_model, state.bge_device)
                     state.memory_floor = max(

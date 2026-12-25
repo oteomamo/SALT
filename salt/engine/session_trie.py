@@ -48,7 +48,7 @@ import json
 import os
 import pickle
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 import numpy as np
@@ -128,6 +128,10 @@ HOLD_MIN_WORDS = 5000
 # what one row of the corpus is, list by list
 ROW_LISTS = ("texts", "roles", "turns", "sources", "origins", "timestamps",
              "n_words", "keyword_weights", "alive")
+# what every version has saved of a session, and what each part is
+SAVED = {"texts": list, "roles": list, "turns": list, "n_words": list,
+         "keyword_weights": list, "coverage": dict, "seen_hashes": set,
+         "next_sentence_index": int, "next_turn_index": int}
 # how long a program waits for another one to finish with the files
 LOCK_WAIT_S = 5.0
 
@@ -243,15 +247,19 @@ def _chunk_by_tokens(sent, tokenizer, max_tokens=400, _depth=0):
             + _chunk_by_tokens(" ".join(words[mid:]), tokenizer, max_tokens, _depth + 1))
 
 
+class RefusedState(ValueError):
+    """Why a saved session is not opened."""
+
+
 class PlainUnpickler(pickle.Unpickler):
     """Reads numbers, text and the lists, dicts and sets of them, all a
     saved session is made of. A pickle that names a function or a class
     would run it, so one that names any is refused."""
 
     def find_class(self, module, name):
-        raise ValueError(f"it asks for {f'{module}.{name}'[:80]!r} to be run "
-                         f"and a conversation saved by SALT holds only text "
-                         f"and numbers")
+        raise RefusedState(
+            f"it asks for {f'{module}.{name}'[:80]!r} to be run and a "
+            f"conversation saved by SALT holds only text and numbers")
 
 
 class SessionTrie:
@@ -320,6 +328,7 @@ class SessionTrie:
         # its vector and its place.
         self.alive = []                 # list[bool] (False = masked out)
         self.embeddings = None          # np.ndarray (n, dim) float32  (cached BGE [CLS])
+        self._lost = []                 # rows whose vector is still missing
 
         # --- derived caches: reconstructible, never persisted, never
         # authoritative. See _lex_tokens for why a miss is only ever slow.
@@ -657,6 +666,7 @@ class SessionTrie:
                     "masked": 0, "n_total": self.n_sentences, "turn": turn}
 
         # --- the two expensive model passes, on NEW sentences only ---
+        self.restore_vectors(tokenizer, model, device)
         # one said before has its vector and keywords from its earlier row
         had = [(earlier.get(self._norm_hash(s)) or [None])[-1] for s in fresh]
         new = [s for s, row in zip(fresh, had) if row is None]
@@ -1075,7 +1085,7 @@ class SessionTrie:
         looks at the rows of attached files alone."""
         rows = [i for i in range(self.n_sentences)
                 if self.alive[i] and (self.sources[i] or not attached)]
-        if not rows:
+        if not rows or self.embeddings is None:
             return 0
         return self.n_words[rows[int(np.argmax(self.embeddings[rows]
                                                @ vector))]]
@@ -1374,6 +1384,7 @@ class SessionTrie:
             if defer_commit:
                 out["commit"] = None
             return out
+        self.restore_vectors(tokenizer, model, device)
 
         # Decay BEFORE seeding; compress() runs once per chat turn, so one
         # multiplicative step per call is per-turn decay (no last-touched
@@ -1815,9 +1826,12 @@ class SessionTrie:
     def _p(self, name):
         return self.cache_dir / name
 
-    def _atomic_write(self, path, write_fn):
+    def _atomic_write(self, path, write_fn, flush=False):
         tmp = path.with_suffix(path.suffix + ".tmp")
         write_fn(tmp)
+        if flush:
+            with suppress(OSError), open(tmp, "rb+") as fh:
+                os.fsync(fh.fileno())
         os.replace(tmp, path)
 
     @contextmanager
@@ -1869,7 +1883,12 @@ class SessionTrie:
     def _joined(self):
         """The session on disk with the rows added here since `_synced`
         put after its own, and with what both have shown so far."""
-        whole = self._on_disk()
+        try:
+            whole = self._on_disk()
+        except RefusedState:
+            # a file nobody can read any more is written over
+            self._disk = self._stamp()
+            return self
         n, turn = self._synced
         if self._in_common(whole):
             if self._n_compress > whole._n_compress:
@@ -1887,6 +1906,7 @@ class SessionTrie:
         there = set(whole.texts)
         held = {s: whole._seen_hashes if s is None else whole._lines_of(s)
                 for s in set(self.sources[n:])}
+        before = whole.n_sentences
         new = [i for i in range(n, self.n_sentences)
                if (i in self._renewed or self._norm_hash(self.texts[i])
                    not in held[self.sources[i]])
@@ -1902,8 +1922,9 @@ class SessionTrie:
             later = whole._next_turn_index - turn
             whole.turns[-len(new):] = [self.turns[i] + later for i in new]
             rows = self.embeddings[new]
-            whole.embeddings = (rows if whole.embeddings is None
-                                else np.vstack([whole.embeddings, rows]))
+            if whole.embeddings is None:
+                whole.embeddings = np.zeros((before, self.dim), rows.dtype)
+            whole.embeddings = np.vstack([whole.embeddings, rows])
             whole.dim = self.dim
         whole._seen_hashes.update(self._norm_hash(self.texts[i])
                                   for i in new if self.alive[i])
@@ -1918,7 +1939,11 @@ class SessionTrie:
         them their final place. With `save` off nothing is written."""
         if self._stamp() == self._disk:
             return False
-        disk = self._on_disk()
+        try:
+            disk = self._on_disk()
+        except RefusedState:
+            self.dirty = True       # held here only, until the next save
+            return False
         kept = self._in_common(disk)
         mine = self.texts[kept:self._synced[0]]
         if save and kept and not set(disk.texts).issuperset(mine):
@@ -1956,9 +1981,9 @@ class SessionTrie:
         self.config["n_sentences"] = self.n_sentences
         self.config["n_alive"] = self.n_alive
         self.config["n_turns"] = self.n_turns
-        # embeddings-first on purpose: a crash in the gap leaves orphan
-        # matrix rows load() can drop; state-first would leave real
-        # sentences with no vectors, which nothing could repair.
+        # state.pkl last on purpose, as it holds all that cannot be made
+        # again: a crash before it leaves the save before this one, with
+        # orphan matrix rows load() can drop.
         if self.embeddings is not None:
             # np.save appends ".npy" to a path arg; write via a handle so the
             # atomic ".tmp" name is preserved.
@@ -1990,31 +2015,65 @@ class SessionTrie:
             "next_sentence_index": self._next_sentence_index,
             "next_turn_index": self._next_turn_index,
         }
-        self._atomic_write(self._p("state.pkl"),
-                           lambda p: p.write_bytes(pickle.dumps(state)))
         self._atomic_write(self._p("config.json"),
                            lambda p: p.write_text(json.dumps(self.config, indent=2)))
+        self._atomic_write(self._p("state.pkl"),
+                           lambda p: p.write_bytes(pickle.dumps(state)),
+                           flush=True)
         self._disk = self._stamp()
 
     def load(self):
         with self._locked():
             return self._load()
 
+    def _read_state(self):
+        """What state.pkl holds. Nothing can stand in for it, so one that
+        cannot be used is refused, in a line that names the file."""
+        sp = self._p("state.pkl")
+        data = sp.read_bytes()
+        try:
+            state = PlainUnpickler(io.BytesIO(data)).load()
+            for part, kind in SAVED.items():
+                if not isinstance(state[part], kind):
+                    raise TypeError(f"{part!r} is not a {kind.__name__}")
+            return state
+        except RefusedState as exc:
+            why = exc
+        except Exception as exc:
+            why = f"it is damaged ({type(exc).__name__}: {exc})"
+        raise RefusedState(f"{sp} was not loaded, because {why}")
+
+    def _read_config(self):
+        """What config.json holds, nothing when it is lost or damaged: this
+        process's own values stand in for it."""
+        try:
+            cfg = json.loads(self._p("config.json").read_text())
+        except (FileNotFoundError, ValueError):
+            return {}
+        return cfg if isinstance(cfg, dict) else {}
+
+    def _read_vectors(self):
+        """The vectors on disk, None when they are lost or damaged."""
+        try:
+            rows = np.load(self._p("embeddings.npy"))
+            if rows.ndim == 2:
+                return rows
+        except Exception:
+            pass
+        return None
+
     def _load(self):
         disk = self._stamp()
-        sp = self._p("state.pkl")
-        if not sp.exists():
+        if not self._p("state.pkl").exists():
             return False
-        cfg = json.loads(self._p("config.json").read_text())
+        cfg = self._read_config()
         # consistency guard (mirrors GroupStore's dim/model check)
-        if cfg.get("model_name") != self.config["model_name"]:
+        model_name = cfg.get("model_name", self.config["model_name"])
+        if model_name != self.config["model_name"]:
             raise ValueError(
-                f"Cache model {cfg.get('model_name')!r} != requested "
+                f"Cache model {model_name!r} != requested "
                 f"{self.config['model_name']!r}. Clear {self.cache_dir} to switch models.")
-        try:
-            state = PlainUnpickler(io.BytesIO(sp.read_bytes())).load()
-        except ValueError as exc:
-            raise ValueError(f"{sp} was not loaded, because {exc}") from exc
+        state = self._read_state()
         self.texts = state["texts"]; self.roles = state["roles"]
         self.turns = state["turns"]; self.n_words = state["n_words"]
         # sessions saved before per-file branches existed have no sources,
@@ -2045,14 +2104,16 @@ class SessionTrie:
         self._next_sentence_index = state["next_sentence_index"]
         self._next_turn_index = state["next_turn_index"]
         self.dim = cfg.get("dim")
-        # preserve persisted hyperparams but keep this process's overrides where set
+        # the saved settings win over the ones of this process
         for k in ("theme_percentile", "lam", "query_mass_ratio",
                   "max_keywords_ratio", "budget_pct_default", "max_sentences"):
             if k in cfg:
                 self.config[k] = cfg[k]
+        self.embeddings = self._read_vectors()
+        if self.embeddings is not None:
+            self.dim = self.embeddings.shape[1]
         self.config["dim"] = self.dim
-        ep = self._p("embeddings.npy")
-        self.embeddings = np.load(ep) if ep.exists() else None
+        self.dirty = not cfg
         self.load_repair = self._reconcile_after_load()
         # A whole new corpus arrived: drop what the old one derived rather
         # than derive into it, and do it AFTER the repair above, which can
@@ -2065,48 +2126,65 @@ class SessionTrie:
         return True
 
     def _reconcile_after_load(self):
-        """Reconcile embeddings.npy against state.pkl (the same safety net
+        """Make the sentences and their vectors agree (the same safety net
         KVTrace runs for tokens.npy vs events.jsonl). The save set is
-        per-file atomic with no cross-file barrier, so a crash between the
-        two writes leaves the matrix and the corpus lists disagreeing on
-        length; unrepaired, every later sentence scores against another
-        sentence's vector for the rest of the session's life. state.pkl is
-        the authority (config.json is written last, so its count is stale
-        inside its own crash window). Healthy sessions return None with
-        nothing mutated. Turn ids never rewind: a repair may leave a gap,
-        same as the all-near-dups path."""
-        n_rows = 0 if self.embeddings is None else int(self.embeddings.shape[0])
-        n_txt = len(self.texts)
-        if n_rows == n_txt:
-            return None
-        n = min(n_rows, n_txt)
-        dropped = []
-        if n_rows > n:
-            self.embeddings = self.embeddings[:n]
-        if n_txt > n:
-            dropped = list(self.texts[n:])
-            self.texts = self.texts[:n]
-            self.roles = self.roles[:n]
-            self.turns = self.turns[:n]
-            self.sources = self.sources[:n]
-            self.origins = self.origins[:n]
-            self.timestamps = self.timestamps[:n]
-            self.n_words = self.n_words[:n]
-            self.keyword_weights = self.keyword_weights[:n]
-            self.alive = self.alive[:n]
+        per-file atomic with no cross-file barrier, so a crash between two
+        writes leaves a matrix of another length; unrepaired, every later
+        sentence scores against another sentence's vector for the rest of
+        the session's life. state.pkl is the authority: a vector without a
+        sentence goes, and a sentence without a vector gets an all-zero one
+        until `restore_vectors` has the encoder. Healthy sessions return
+        None with nothing mutated. Turn ids never rewind: a repair may
+        leave a gap, same as the all-near-dups path."""
+        sizes = [len(getattr(self, name)) for name in ROW_LISTS]
+        n, rows = min(sizes), self.embeddings
+        n_rows = 0 if rows is None else len(rows)
+        dropped = self.texts[n:]
+        if max(sizes) > n:
+            for name in ROW_LISTS:
+                setattr(self, name, getattr(self, name)[:n])
             self.row_shown = {r: v for r, v in self.row_shown.items()
                               if r < n}
             self.row_turn = {r: t for r, t in self.row_turn.items()
                              if r < n}
             for t in dropped:
                 self._seen_hashes.discard(self._norm_hash(t))
-        self._next_sentence_index = n
-        self.dirty = True
+        if max(sizes) > n or n_rows > n:
+            self._next_sentence_index = n
+            self.dirty = True
+        if n_rows > n:
+            self.embeddings = rows[:n]
+        elif n_rows < n and self.dim:
+            blank = np.zeros((n - n_rows, self.dim), np.float32)
+            self.embeddings = (blank if rows is None
+                               else np.vstack([rows, blank]))
+        self._lost = (list(range(n)) if self.embeddings is None else
+                      np.flatnonzero(~self.embeddings.any(axis=1)).tolist())
+        if n_rows == max(sizes) == n and not self._lost:
+            return None
         repair = {"kept": n, "orphan_rows": max(0, n_rows - n),
-                  "dropped_sentences": max(0, n_txt - n)}
+                  "dropped_sentences": max(sizes) - n,
+                  "lost_vectors": len(self._lost)}
         self._log_load_repair(dict(repair, dropped_texts=dropped)
                               if dropped else repair)
         return repair
+
+    def restore_vectors(self, tokenizer, model, device="cpu"):
+        """Compute the vectors again that were lost with their file, from
+        the sentences they belong to. Returns how many there were."""
+        n = len(self._lost)
+        if n:
+            texts = [self.texts[i] for i in self._lost]
+            vectors = np.asarray(
+                get_bge_sentence_embeddings(texts, tokenizer, model, device),
+                dtype=np.float32)
+            if n == self.n_sentences:
+                self.embeddings, self.dim = vectors, int(vectors.shape[1])
+            else:
+                self.embeddings[self._lost] = vectors
+            self._lost = []
+            self.dirty = True
+        return n
 
     def _log_load_repair(self, record):
         # Append-only diagnostic, one JSON line per repair, carrying the

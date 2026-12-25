@@ -55,7 +55,8 @@ class KVTrace:
     def _load(self):
         ep = self._p("events.jsonl")
         if ep.exists():
-            for line in ep.read_text(encoding="utf-8").splitlines():
+            for line in ep.read_text(encoding="utf-8",
+                                     errors="replace").splitlines():
                 line = line.strip()
                 if not line:
                     continue

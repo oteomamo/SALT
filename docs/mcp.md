@@ -234,9 +234,10 @@ comes back in a `warnings` list on the reply, such as a message that
 could not be stored or a repair its files needed. A message that failed
 is named once, by the reply that waited for it or else by the next one,
 and can be sent again. A conversation whose files disagree after a crash
-is rolled back to its last complete state as it opens, the dropped text
-is kept in `load_repairs.jsonl` beside it, and the reply says what was
-dropped.
+opens as its last complete save left it. Sentence vectors that were lost
+are computed again from the text, and the reply says what was repaired.
+Only a damaged `state.pkl`, the file with the text, is refused, with a
+reason that names it.
 
 However the server ends, it ends the same way. A client hanging up, a
 Ctrl-C or a kill all drain every open conversation and write the ones

@@ -36,9 +36,10 @@ salt/chat/cli.py, outside this harness. Asserts:
      times the requested fraction.
   9. Persistence: the mask survives a save/load round trip, and a
      pre-feature state.pkl with no mask at all backfills every row alive.
- 10. Load repair truncates the mask WITH the other corpus columns: a
-     session whose embeddings.npy is short reloads with alive the same
-     length as texts. An untruncated mask would silently misalign every
+ 10. Load repair keeps the mask beside the other corpus columns: a
+     session whose embeddings.npy is short reloads with every row and the
+     mask it had, and one with a row stored in part drops it from the
+     mask too. A mask of another length would silently misalign every
      later row for the rest of the session's life.
  11. The near-duplicate gate compares against living rows only, so a
      restatement of a masked sentence is still ingestible — masking
@@ -73,7 +74,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from salt.chat.kvtrace import KVTrace
 from salt.engine.compressor import load_bge
-from salt.engine.session_trie import SessionTrie
+from salt.engine.session_trie import ROW_LISTS, SessionTrie
 
 BGE_MODEL = "BAAI/bge-small-en-v1.5"
 BUDGET = 0.5
@@ -285,23 +286,32 @@ def main():
         print(f"persistence: mask round-tripped ({on.n_masked} masked), "
               f"pre-feature state backfilled {legacy.n_sentences} rows alive")
 
-        # 10. load repair truncates the mask with the other columns
+        # 10. load repair keeps the mask beside the other columns
         rep, _, _ = build(tmp, "repair", cap, tok, mdl, args.device)
         rep.save()
-        keep_rows = rep.n_sentences - 2
         ep = rep.cache_dir / "embeddings.npy"
-        np.save(ep, np.load(ep)[:keep_rows])
+        np.save(ep, np.load(ep)[:-2])
         repaired = SessionTrie("repair", cache_dir=tmp, model_name=BGE_MODEL)
         assert repaired.load_repair is not None, "no repair was recorded"
-        assert repaired.n_sentences == keep_rows, "texts were not truncated"
-        assert len(repaired.alive) == keep_rows, (
+        assert repaired.texts == rep.texts and repaired.alive == rep.alive, (
+            "a short matrix cost the session a row or its mask")
+        sp = rep.cache_dir / "state.pkl"
+        state = pickle.loads(sp.read_bytes())
+        for name in ROW_LISTS:
+            if name != "n_words":
+                state[name].append(state[name][-1])
+        sp.write_bytes(pickle.dumps(state))
+        repaired = SessionTrie("repair", cache_dir=tmp, model_name=BGE_MODEL)
+        assert repaired.load_repair["dropped_sentences"] == 1
+        assert repaired.n_sentences == rep.n_sentences
+        assert repaired.alive == rep.alive, (
             f"the mask kept {len(repaired.alive)} entries for "
-            f"{keep_rows} rows - it was left out of the truncation")
+            f"{rep.n_sentences} rows - it was left out of the truncation")
         assert len(repaired.alive) == len(repaired.roles) == len(
             repaired.timestamps) == len(repaired.keyword_weights), (
             "corpus columns disagree on length after repair")
-        print(f"load repair: {rep.n_sentences} rows truncated to "
-              f"{keep_rows}, mask truncated with them")
+        print(f"load repair: {rep.n_sentences} rows kept through a short "
+              f"matrix, and a row stored in part dropped from the mask too")
 
         # 11. the near-dup gate compares against living rows only
         gated, _, _ = build(tmp, "gated", cap, tok, mdl, args.device)
