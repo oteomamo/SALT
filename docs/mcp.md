@@ -350,10 +350,15 @@ still covers. For a file it also names the `source` and the number of
 The text is split by line and by sentence, the way a chat message is,
 and selected with the defaults of the `salt` command. Headings, table
 rows and short lines such as "Door code: 4471" stay, and so does what
-stands between `<` and `>`. Only a web page loses its tags, and a text
-with five or more closing tags is read as one. A link comes back as
-`<url>`, and a picture written into the text as `<data>`. In the answer to
-a question about a file a link stays as it is.
+stands between `<` and `>`. A JSON document is read one record a line,
+so a value that is kept keeps its name. A long record takes several
+lines, and each of them says which record it is from. Columns that come
+as lists beside each other are read as the rows of a table. What stands
+beside the records, such as a total or the units of a table, comes along
+when it is short. Only a web page loses its tags, and a text with five or
+more closing tags is read as one. A link comes back as `<url>`, and a
+picture written into the text as `<data>`. In the answer to a question
+about a file a link stays as it is.
 
 A budget too small for any whole sentence is raised to one, so a short
 text comes back as its best sentence. The `word_budget` of the reply is

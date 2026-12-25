@@ -199,15 +199,17 @@ def stop_when_told(*_):
 
 
 def compress_text(engine, text, budget_pct=None, query=None,
-                  max_chars=DEFAULT_MAX_CHARS, least=0, most=None, delim=" "):
+                  max_chars=DEFAULT_MAX_CHARS, least=0, most=None, delim=" ",
+                  links=False):
     """One text compressed under a token budget, optionally biased to a
     query. Returns {"compressed": str, "stats": dict}. ``delim`` stands
-    between the sentences kept.
+    between the sentences kept, and ``links`` keeps the addresses in them.
 
     A budget too small for any whole sentence is raised to one, so a
     short text comes back as its best sentence rather than as nothing,
     and the reply's word_budget says so. `least` and `most` bound the
     budget in words."""
+    from salt.engine.chat_text import as_encoded, count_words
     from salt.engine.compressor import build_prose_sent_data, count_tokens
     from salt.mcp.text import asked_for, pick, prepare_text
 
@@ -215,7 +217,10 @@ def compress_text(engine, text, budget_pct=None, query=None,
     budget = need_budget(budget_pct, DEFAULT_BUDGET_PCT)
     engine = engine.ready()
 
-    sentences, orig_words = prepare_text(text, engine.tokenizer)
+    sentences, orig_words, beside = prepare_text(text, engine.tokenizer,
+                                                 links)
+    if links:       # a link is one word and many tokens
+        orig_words = sum(map(count_words, sentences))
     word_budget = max(int(orig_words * budget), least)
     if most is not None:
         word_budget = min(word_budget, most)
@@ -242,10 +247,23 @@ def compress_text(engine, text, budget_pct=None, query=None,
                           "queried": bool(query)}}
 
     rows, *_ = build_prose_sent_data(
-        sentences, engine.tokenizer, engine.model, engine.device,
+        [as_encoded(s) for s in sentences] if links else sentences,
+        engine.tokenizer, engine.model, engine.device,
         engine.args.max_keywords_ratio, engine.args.theme_percentile)
-    chosen, word_budget, coverage = pick(engine, rows,
-                                         asked_for(engine, query), word_budget)
+    if links:
+        for row in rows:
+            row["n_words"] = count_words(sentences[row["sent_idx"]])
+    # what a JSON text says beside its records, such as the units of a table,
+    # comes along where it is short
+    held = {row["sent_idx"]: row["n_words"] for row in rows
+            if sentences[row["sent_idx"]] in beside}
+    if 10 * sum(held.values()) > word_budget:
+        held = {}
+    chosen, word_budget, coverage = pick(
+        engine, [row for row in rows if row["sent_idx"] not in held],
+        asked_for(engine, query), word_budget - sum(held.values()))
+    chosen, word_budget = (sorted([*held, *chosen]),
+                           word_budget + sum(held.values()))
     compressed = delim.join(sentences[i] for i in chosen)
     used_words = sum(rows[i]["n_words"] for i in chosen)
 

@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.193
+## 3.0.0 - 3.0.194
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -637,6 +637,9 @@ the details, and the 2.11 section below lists each step.
   runs after your yes, or without a question when the file's `allow`
   list names it. A long result is read as an excerpt chosen for your
   question, and the whole of it stays on disk.
+- **3.0.194** JSON given to `salt_compress` or returned by a tool of the
+  chat is read record by record, so a value that is picked keeps its
+  name, and each part of a long record says which one it is from.
 
 ## 2.11.0 - 2.11.123
 

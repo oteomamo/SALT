@@ -18,6 +18,7 @@ from salt.chat import tools
 from salt.chat.runner import SPECIAL_KEY, TEMPLATE_KEY, render_prompt
 from salt.engine.chat_text import count_words
 from salt.mcp.client import can_do
+from salt.mcp.text import unfolded, words_in
 
 RESULT_WORDS = 1500
 MAX_CALLS = 6
@@ -147,13 +148,13 @@ class Selector:
         return self
 
 
-def excerpt(state, text, question, words, have=None):
+def excerpt(state, text, question, words):
     """The `words` words of a text that answer the question best, each
     sentence on a line of its own, in the text's order."""
     from salt.mcp.server import compress_text
-    have = have or count_words(text)
-    return compress_text(Selector(state), text, min(1.0, words / have),
-                         question, max_chars=None, delim="\n")["compressed"]
+    return compress_text(Selector(state), text, 1.0, question,
+                         max_chars=None, most=words, delim="\n",
+                         links=True)["compressed"]
 
 
 def first_tokens(runner, text, n):
@@ -293,7 +294,7 @@ class ToolRound:
             return self._file(state, record, out.status, "",
                               f"Error: {why}. Answer without this tool.")
         # the size stands there while a long result is being read through
-        words = count_words(out.text)
+        words = words_in(out.text)
         yield self._show(
             f"{'' if self.fresh_line else chr(10)}[tool] {name}: "
             f"{'an error, ' if out.status == 'error' else ''}{words:,} "
@@ -333,11 +334,15 @@ class ToolRound:
         if self.full:
             return NO_ROOM, ", no room for it"
         self.settle()
-        want = max(1, min(limit, int(0.9 * room * words / max(have, 1))))
-        picked = excerpt(state, text, self.question, want, words)
-        # a text with no sentence to choose between is cut where it stands
-        picked = first_tokens(runner, picked or text, room)
-        given = count_words(picked)
+        laid = unfolded(text)
+        have = state.count_tokens(laid) or 1
+        want = max(1, min(limit, int(0.9 * room * count_words(laid) / have)))
+        # a text with no sentence to choose between is cut where it stands.
+        # JSON can spell a control word so that it shows once it is read
+        picked = first_tokens(runner, tools.harmless(
+            excerpt(state, text, self.question, want) or laid,
+            desk.words(runner)), room)
+        given = min(words, count_words(picked))
         return (tools.EXCERPT.format(full=words, given=given) + picked,
                 f", {given:,} of them given to the model")
 

@@ -34,6 +34,11 @@ Groups:
   J. THE QUESTION - at a terminal it shows every argument and what the
      server says of the tool, only y and a are a yes, and what was typed
      before it was asked is no answer and is not lost.
+  K. RECORDS - what a long JSON result is cut into: every line says whose
+     its values are, by names rather than by codes, a table is read by its
+     columns, a page loses its tags and keeps the code it shows, a file
+     leaves a mark, an address stays with its own result, and the words
+     are counted as they were sent.
 
 Needs the BGE encoder (downloaded to the HF cache on first use), and the
 mcp extra for G and H, which are skipped without it. CPU is the default
@@ -50,6 +55,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import select
 import shutil
 import signal
@@ -610,6 +616,7 @@ def make_state(root, tok, mdl, replies, name, template=HERMES_T):
 
 def check_turn(tmp, tok, mdl):
     from salt.chat import cli, toolturn
+    from salt.mcp.text import prepare_text, unfolded, words_in
     servers = Servers([stub(allow=["read_text"])], tmp / "mcp2")
     servers.start()
     made = 0
@@ -748,6 +755,110 @@ def check_turn(tmp, tok, mdl):
     assert len(given.split()) < 160 and rows[0]["words"] > 1200
     assert "7731" in rows[0]["result"]
 
+    people = [{"name": f"Person {i}", "city": "Oslo", "phone": 100 + i}
+              for i in range(40)]
+    whole = {"page": 1, "people": people, "note": "One.\nTwo. " * 100}
+    lines = unfolded(json.dumps(whole)).split("\n")
+    assert lines[0] == '{"page": 1}' and lines[-2] == "Two. One."
+    assert json.loads(lines[8]) == {"people": people[7]}
+    assert lines == unfolded(json.dumps(whole, indent=2)).split("\n")
+    sample = "Set it up like this.\n" * 9 + '```json\n{"a": {"b": 1}}\n```\n'
+    linked = ('<!doctype html><html><script type="application/ld+json">\n'
+              f'{json.dumps(whole)}\n</script><p>It is shut.</p></html>')
+    for same in (sample, linked,
+                 "One.\nTwo.", "{no JSON", "[]", '{"a": 1}\n{"a": 2}',
+                 '{"a": 1}\nTwo.', "[" * 5000 + "]" * 5000,
+                 "[1] 5.1 4.9\n[3] 4.7 4.6", "See [1].\n[1]\nA. Smith, 2020."):
+        assert unfolded(same) == same
+    # a list that comes as one document an item, and records with a long text
+    assert unfolded("\n".join(json.dumps(p, indent=2) for p in people)
+                    ).split("\n") == [json.dumps(p) for p in people]
+    # with a sentence around it, in a fence, or cut off by its server
+    listed = json.dumps(people, indent=2)
+    for text, before, behind in (
+            (f"Found 40:\n{listed}\nThat is all.", ["Found 40:"],
+             ["That is all."]),
+            (f"```json\n{listed}\n```", [], []),
+            (f"```json\n{listed}\n```".replace("\n", "\r\n"), [], [])):
+        assert unfolded(text).split("\n") == before + [
+            json.dumps(p) for p in people] + behind, text[:20]
+    lines = unfolded(listed[:-20]).split("\n")
+    assert lines[1:40] == [json.dumps(p) for p in people[:39]], lines[:3]
+    assert unfolded('[{"a": "caf\\ud83d"}]') == '[{"a": "caf?"}]'
+    # every line of a long record says whose it is, by words before codes,
+    # and nothing of it is lost
+    mails = [{"kind": "mail#1", "code": "8e4f19a2" * 5, "id": i,
+              "subject": f"The crane {i}", "at": "https://example.org/x",
+              "from": {"id": 50 + i, "name": f"Ada {i}", "photo": "x" * 130},
+              "body": f"Mail {i} says no. " * 60, "date": f"May {i}"}
+             for i in range(1, 9)]
+    lines = unfolded(json.dumps({"mails": mails, "total": 8})).split("\n")
+    assert lines.pop() == '{"total": 8}'
+    lines = [json.loads(ln)["mails"] for ln in lines]
+    each = unfolded("\n".join(json.dumps(m, indent=2) for m in mails))
+    assert [json.loads(ln) for ln in each.split("\n")] == lines
+    for i, mail in enumerate(mails, 1):
+        own = [ln for ln in lines if ln["subject"] == f"The crane {i}"]
+        assert all(ln["from"]["name"] == f"Ada {i}" for ln in own), own
+        assert own[0].items() >= {k: mail[k] for k in ("code", "at")}.items()
+        assert list(own[0]) == [k for k in mail if k != "body"], own[0]
+        assert not any("at" in ln for ln in own[1:]), own[1]
+        parts = [ln["body"] for ln in own if "body" in ln]
+        assert " ".join(parts) == mail["body"].strip()
+        assert max(map(len, parts)) <= 300 and {p[-1] for p in parts} == {"."}
+    two = [{"id": i, "body": f"Mail {i} says no. " * 60} for i in (1, 2)]
+    assert all("body" in json.loads(ln)
+               for ln in unfolded(json.dumps(two)).split("\n"))
+    lists = {word: [f"{word} {i} is shut" for i in range(60)]
+             for word in ("hall", "door")}
+    assert unfolded(json.dumps(lists)).split("\n") == [
+        json.dumps({word: v}) for word in lists for v in lists[word]]
+    post = tmp / "mails.json"
+    post.write_text(json.dumps({"mails": mails}, indent=2))
+    _, _, [row], _ = turn([read_file(post), "Fine."], lines=(
+        "What does mail 3 say?",), limits=toolturn.Limits(result_words=300))
+    assert row["words"] == words_in(json.dumps({"mails": mails}))
+    assert row["given"] < 340 and all(ln.startswith('{"mails": {') for ln in
+                                      row["given_text"].split("\n")[1:]), row
+    page = "<p>The crane stopped.</p>\n" * 40
+    rows = [[i, f"Ada {i}", page if i % 2 else "no"] for i in range(6)]
+    lines = unfolded(json.dumps({"columns": ["id", "who", "why"],
+                                 "rows": rows, "sizes": list(range(900)),
+                                 "one": page, "two": page})).split("\n")
+    lines = [json.loads(ln) for ln in lines]
+    assert "</p>" not in str(lines)
+    for text in (listed, json.dumps(people, separators=(",", ":"))):
+        assert words_in(text) == words_in("Found:\n" + text) - 1 == sum(
+            len(json.dumps(p).split()) for p in people), text[:20]
+    assert words_in("One two.\nThree") == 3
+    assert all(ln["rows"]["1"] == f"Ada {ln['rows']['0']}" for ln in lines
+               if isinstance(ln.get("rows"), dict)), lines[:4]
+    assert sum(len(ln.get("rows", {}).get("2", "")) > 200 if isinstance(
+        ln.get("rows"), dict) else 0 for ln in lines) >= 6, lines[:4]
+    assert [n for ln in lines for n in ln.get("sizes", [])] == list(range(900))
+    assert 5 < sum("sizes" in ln for ln in lines) < 20, "no rows of numbers"
+    assert all(ln.keys() == {"one"} for ln in lines if "one" in ln)
+    log = "[2026-05-01 10:00] GET /boats 200\n" * 60000
+    began = time.monotonic()
+    assert unfolded(log) == log and time.monotonic() - began < 5, "too slow"
+    wide = [{f"value_{j}": f"{j}" + "x" * 39 for j in range(20)}
+            for _ in range(3)]
+    lines = unfolded(json.dumps(wide)).split("\n")
+    assert len(lines) == 9 and max(map(len, lines)) <= 600, lines
+    assert all({"value_0", "value_1"} < json.loads(ln).keys() for ln in lines)
+    units = prepare_text(json.dumps(whole, indent=2), tok)[0]
+    assert '{"people": ' + json.dumps(people[7]) + "}" in units
+    # a record is one unit, however many sentences its texts have
+    found = [{"id": i, "text": f"Hall {i} is shut. Ask Mia. She knows why.",
+              "url": f"https://example.org/{i}"} for i in range(40)]
+    said = [json.dumps(row) for row in found]
+    assert prepare_text(json.dumps(found), tok, links=True)[0] == said
+    assert prepare_text(json.dumps(found), tok)[0] == [
+        re.sub(r"https:[^\"]*", "<url>", row) for row in said]
+    units = prepare_text("The hall is shut today.\nURL: https://example.org/a"
+                         "\nhttps://example.org/" + "b" * 200, tok, True)[0]
+    assert units == ["The hall is shut today. URL: https://example.org/a"]
+
     state, _, rows, seen = turn([ask_for("a"), KeyboardInterrupt()],
                                 ["once"])
     assert "[interrupted]" in seen
@@ -817,6 +928,111 @@ def check_command(tmp, turn):
     servers.close()
     assert cli.corrected("helo\x7f\x7fllo wrold\x17world\nx\x15ok") == (
         "hello world\nok")
+
+
+def check_records(tok):
+    from salt.mcp.text import by_record, prepare_text, unfolded, words_in
+    long = "The ladder stands behind the hall and nobody has moved it. " * 12
+
+    def lines(value):
+        return unfolded(value if isinstance(value, str)
+                        else json.dumps(value)).split("\n")
+
+    # in a map of records none stands under the name of another
+    users = {f"u{i}": {"name": f"Ada {i}", "street": "x" * 130}
+             for i in range(12)}
+    assert lines({"users": users, "boats": users}) == [
+        json.dumps({word: {k: v}}) for word in ("users", "boats")
+        for k, v in users.items()]
+    # who wrote a text says more than the codes beside it
+    posts = [{"node_id": f"U_kgDOBqXyZ{i}", "changeKey": "CQAAABYAAAB",
+              "kind": "a comment on the ladder that stands behind the hall",
+              "user": {"node_id": "MDQ6VXNlcjE", "login": f"ada{i}99"},
+              "text": long} for i in range(10, 14)]
+    for post, own in zip(posts, zip(*[iter(lines(posts))] * 4)):
+        assert all(post["user"]["login"] in ln and '"kind"' in ln
+                   for ln in own), own
+    twice = {"author": {"name": "Ada"}, "sender": {"name": "Ada"}}
+    head, *own = lines([{**twice, "text": long}])
+    assert head == json.dumps(twice) and own and all(ln.startswith(
+        '{"author": {"name": "Ada"}, "text": ') for ln in own), own
+    # a text that is blank, or only pictures, takes nothing with it
+    shop = [{"from": "The shop", "id": 4471, "text": text} for text in (
+        " \n" * 400, "<a><img></a>\n" * 200,
+        "<p>Hi.</p>" + "<p><img></p>\n" * 200 + "<p>Bye.</p>", long)]
+    assert lines(shop)[:3] == [json.dumps({**shop[0], "text": text})
+                               for text in ("", "", "Hi.\n\nBye.")]
+    # a file in a result is no text
+    photo = "iVBORw0KGgo" + "Ab9/" * 20000
+    sent = [{"from": "Ada", "photo": photo, "text": long} for _ in "ab"]
+    kept = by_record(json.dumps(sent), str.splitlines)
+    assert len(kept) < 10 and sum("<data>" in ln for ln in kept) == 2, kept
+    # the tags go and the code that a page shows stays, in a short text too
+    shown = '&lt;td rowspan="2"&gt;Oslo&lt;/td&gt;\n' * 6
+    pages = [{"title": "Rows &amp; cells", "text": f"<pre>{shown}</pre>{said}"}
+             for said in ("<p>So.</p>", "<p>No.</p>", long)]
+    for units in (prepare_text(json.dumps(pages), tok, True)[0],
+                  by_record(json.dumps(pages), str.splitlines)):
+        said = "\n".join(units)
+        assert said.count("<td rowspan") == 18 and "Rows & cells" in said
+        assert not re.search("</?(?:p|pre)>", said), said
+    # an address belongs to the result it stands in, above or below its name
+    towns = ("Oslo", "Bergen", "Porto")
+    for gap in ("\n\n", "\n---\n", "\n"):
+        for way in (1, -1):
+            two = [[f"URL: https://example.org/{t}", f"Title: Boats in {t}"
+                    ][::way] for t in towns]
+            text = gap.join(["These three were found."][gap == "\n":] + [
+                "\n".join([*pair, f"In {t} they come by day."])
+                for pair, t in zip(two, towns)])
+            units = prepare_text(text, tok, True)[0]
+            assert [u for u in units if "Boats" in u] == [
+                " ".join(pair) for pair in two], units
+    # the words of a result are those that were sent
+    assert words_in(json.dumps({"file": "boat, berth\n" * 900})) == 1802
+    halls = [{"hall": i, "keeper": f"Ada {i}", "open": None}
+             for i in range(60)]
+    packed = json.dumps(halls, separators=(",", ":"))
+    assert lines(packed) == [json.dumps(hall) for hall in halls]
+    assert lines({"text": packed}) == [
+        json.dumps({"text": hall}) for hall in halls]
+    assert words_in(json.dumps({"text": packed})) == words_in(packed) + 1
+    text = json.dumps(posts)
+    assert prepare_text(text, tok)[1] == len(text.split())
+    # documents behind each other, with or without a sign between them
+    for gap in ("", " ", ", ", ",\n"):
+        assert lines(gap.join(map(json.dumps, halls))) == lines(halls), gap
+    # an alphabet with more tokens for a word has shorter lines
+    for word in ("수리공이", "Кран", "الرافعة", "γερανός"):
+        rows = [{"from": f"Ada {i}", "text": f"{word} {i} " * 200}
+                for i in range(3)]
+        units = prepare_text(json.dumps(rows), tok)[0]
+        assert len(units) > 9 and all('"from": "Ada' in u for u in units)
+    # lists beside each other are the columns of a table
+    hours = [f"2026-05-{d:02}T{h:02}:00" for d in range(1, 8)
+             for h in range(24)]
+    sky = {"units": {"warmth": "°C"}, "hourly": {
+        "time": hours, "warmth": [i / 10 for i in range(168)],
+        "rain": [None] * 168, "model": "a"}}
+    rows = lines(sky)
+    assert rows[:2] == ['{"units": {"warmth": "°C"}}',
+                        '{"hourly": {"model": "a"}}']
+    assert rows[2:] == [json.dumps({"hourly": {
+        "time": hour, "warmth": i / 10, "rain": None}})
+        for i, hour in enumerate(hours)]
+    votes = {"towns": list(towns), "votes": [4, 7, 1], "text": long}
+    assert json.loads(lines(votes)[0]) == {"towns": list(towns)}
+    # a page keeps its text, whatever data its scripts hold
+    page = ("<!doctype html><html><script>\n" + json.dumps(halls)
+            + "\n</script><p>It is shut.</p></html>")
+    assert lines({"id": 1, "page": page}) == [
+        '{"id": 1, "page": "It is shut."}']
+    began = time.monotonic()
+    wide = {f"word {i}": f"mot {i}" for i in range(120000)}
+    assert len(lines([wide])) > 2000
+    assert time.monotonic() - began < 15, "an object is gone through again"
+    print("K. records: each value of a JSON result stays beside the name of "
+          "its own record, whatever the shape, and nothing is lost")
 
 
 def check_without(tmp, tok, mdl):
@@ -923,6 +1139,7 @@ def main():
             print("G, H. skipped: the mcp extra is not installed")
         check_without(tmp, tok, mdl)
     check_question()
+    check_records(tok)
     print("all tool checks passed")
 
 

@@ -8,7 +8,9 @@ an address, a placeholder), unless the whole thing is a web page.
 """
 
 import html
+import json
 import re
+from collections import Counter
 
 # a page is told by how it opens, and nothing between angle brackets in it
 # is text. A piece of one is told by its closing tags, and only the names
@@ -41,6 +43,27 @@ _CODE_RE = re.compile(r"&#\d{8,};?")
 # this many closing tags make a text a piece of a page rather than a text
 # about tags
 PAGE_TAGS = 5
+# a JSON value of up to this many bytes stays on one line, and so do the
+# short values of a longer record. Each line of that one begins with what
+# it is told by, and holds so much of a long text
+RECORD_WIDTH, VALUE_WIDTH, NAME_WIDTH, PART_WIDTH = 600, 120, 120, 300
+_OPEN_RE = re.compile(
+    r"^(?:[ \t]*```\w*[ \t\r]*\n)?[ \t\ufeff]*(?=[{\[])", re.MULTILINE)
+_NEXT_RE = re.compile(r"[ \t,]*(?=[{\[])")
+_SHUT_RE = re.compile(r"[ \t\r,]*(?:\n[ \t]*```[ \t\r]*)?(?:\n|\Z)")
+_PART = (r".{1,%d}?(?:(?<=[.!?])\s+|(?<=[。！？])\s*|\n\s*|\Z)"
+         r"|.{1,%d}(?:\s+|\Z)|.{1,%d}")
+# the keys that say whose a record is, and those of a code
+_WHO_RE = re.compile(r"(?:name|title|subject|from|sender|author|user|login|"
+                     r"owner|^sha)$", re.IGNORECASE)
+_ID_RE = re.compile(r"(?:id|key|tag|hash)$", re.IGNORECASE)
+# a line of JSON that stands in no record: a count, a time zone, the units
+# of a table
+HEAD = "head"
+# a link of more characters is no address that anybody would write
+LINK_WIDTH = 200
+# a sign that a web page spells out
+_SPELLED_RE = re.compile(r"&#?\w+;")
 
 # a link ends where a value, an attribute or a sentence goes on
 _LINK_RE = re.compile(
@@ -101,22 +124,277 @@ def _row(text):
     return row.removeprefix(" | ")
 
 
-def page_text(text):
-    """A web page without its tags, and any other text as it is. A row of
-    a table is one line."""
+def page_text(text, piece=False):
+    """A web page without its tags, and any other text as it is, unless it
+    is known to be a piece of one. A row of a table is one line."""
     at = _page_at(text)
     if at and at != (0, len(text)):
         return (text[:at[0]] + page_text(text[at[0]:at[1]]) + "\n"
                 + text[at[1]:])
     if at:
         text, tags = _shown(text), _ANY_TAG_RE
-    elif len(_CLOSING_RE.findall(text)) >= PAGE_TAGS:
+    elif piece or len(_CLOSING_RE.findall(text)) >= PAGE_TAGS:
         tags = _TAG_RE
     else:
         return text
     text = _CELL_RE.sub("\x1f", _ROW_RE.sub("\x1e", _CODE_RE.sub("", text)))
     text = tags.sub(lambda m: "" if m.group("inline") else "\n", text)
     return "\n\n".join(map(_row, html.unescape(text).split("\x1e")))
+
+
+class _Uncounted(str):
+    """A text whose lines json does not count for each thing in it that is
+    no JSON, which takes minutes in a long log."""
+
+    def count(self, *_):
+        return 0
+
+
+def _within(value):
+    """A JSON value in which JSON that was written into a text is read."""
+    if isinstance(value, dict):
+        return {k: _within(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_within(v) for v in value]
+    if not isinstance(value, str) or len(value) <= VALUE_WIDTH:
+        return value
+    parts = [part for i, part in enumerate(_documents(value))
+             if i % 2 or part.strip()]
+    return parts if len(parts) > 1 else parts[0] if parts else value
+
+
+def _documents(text):
+    """A text as the JSON documents in it and what stands before, between
+    and behind them. Some servers send a list as one document for every
+    item, some put a sentence above it, and some cut it off. A web page and
+    a text that is mostly something else stay whole."""
+    if _page_at(text):
+        return [text]
+    read, out, at, size = json.JSONDecoder().raw_decode, [], 0, 0
+    whole = _Uncounted(text)
+    for m in _OPEN_RE.finditer(text):
+        if m.start() < at:
+            continue
+        found, more = [], m
+        try:
+            while more:
+                value, end = read(whole, more.end())
+                found += ["" if found else text[at:m.start()], _within(value)]
+                more = _NEXT_RE.match(text, end)
+        except ValueError:
+            continue
+        except RecursionError:
+            return [text]
+        shut = _SHUT_RE.match(text, end)
+        if shut and any(found[1::2]):
+            out += found
+            at, size = shut.end(), size + end - m.end()
+    return [*out, text[at:]] if 2 * size > len(text) else [text]
+
+
+def _said(value):
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _width(text):
+    """The length of a text in bytes. A letter that is not Latin has more
+    than one, and the encoder reads it as a token or two."""
+    return len(text.encode("utf-8", "replace"))
+
+
+def _told(text):
+    """A text with each JSON document in it on one line, and the texts in
+    those without their line ends, which is how its words are counted."""
+    parts = _documents(text)
+    try:
+        return "\n".join(
+            re.sub(r"\\[nrt]", " ", _said(part)) if i % 2 else part
+            for i, part in enumerate(parts))
+    except RecursionError:
+        return text
+
+
+def words_in(text):
+    """The words of a text, however its server lays out the JSON in it."""
+    from salt.engine.chat_text import count_words
+    return count_words(_told(text))
+
+
+def _plain(value, piece):
+    """A JSON value as a person would read it: a file in it leaves <data>,
+    and a web page or a `piece` of one loses its tags."""
+    if isinstance(value, dict):
+        return {k: _plain(v, piece) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_plain(v, piece) for v in value]
+    if not isinstance(value, str):
+        return value
+    value = _RUN_RE.sub(lambda m: m[0] if "://" in m[0] else _open_run(m),
+                        _DATA_RE.sub("<data>", value))
+    if "</" in value or piece and _SPELLED_RE.search(value):
+        parts = re.split(r"\n\s*\n", page_text(value, piece))
+        value = "\n\n".join(filter(None, map(str.strip, parts)))
+    return value
+
+
+def _names(record, most=None):
+    """The short values that a record is told by: who and what it is about
+    before other words, and those before numbers and codes. A record inside
+    it gives the first of its own, as a user their name, unless there is
+    little but records in it, as in a list of users by their numbers."""
+    kinds = Counter(map(type, record.values()))
+    many = most is None and kinds[dict] > 8 * (kinds[int] + kinds[str])
+    short, names = {}, {}
+    for k, v in record.items():
+        if isinstance(v, dict):
+            v = {} if many else _names(v, 1)
+        if (type(v) in (int, str, dict) and v not in ("", "<data>", {})
+                and len(str(v)) < NAME_WIDTH and "://" not in str(v)):
+            short[k] = v
+
+    def rank(k):
+        said = str(short[k])
+        return 0 if _WHO_RE.search(k) else 1 + bool(
+            _ID_RE.search(k) or 4 * sum(map(str.isdigit, said)) >= len(said)
+            or max(map(len, said.split()), default=0) > 30)
+
+    for k in sorted(short, key=rank):
+        if (len(names) != most and short[k] not in names.values()
+                and len(_said({**names, k: short[k]})) <= NAME_WIDTH):
+            names[k] = short[k]
+    return {k: v for k, v in short.items() if k in names}
+
+
+def _parts(text):
+    """A long text in parts, cut where a line or a sentence ends."""
+    width = PART_WIDTH // max(1, round(_width(text) / len(text)))
+    out = []
+    for part in re.findall(_PART % (width, width, width), text, re.DOTALL):
+        if out and len(out[-1]) + len(part) <= width:
+            out[-1] += part
+        else:
+            out.append(part)
+    return [part.strip() for part in out if part.strip()]
+
+
+def _rows(values):
+    """A long list without a text in it, in rows."""
+    row, size = [], 0
+    for v in values:
+        n = len(_said(v)) + 2
+        if row and size + n > PART_WIDTH:
+            yield row
+            row, size = [], 0
+        row.append(v)
+        size += n
+    yield row
+
+
+def _columns(record):
+    """Lists of one length beside each other, of texts and of numbers, are
+    the columns of a table, as hours and their temperatures. Returns its
+    rows and the rest of the record."""
+    texts = {}
+    for k, v in record.items():
+        types = set(map(type, v)) if isinstance(v, list) else {dict}
+        if types == {str} or types <= {int, float, bool, type(None)}:
+            texts[k] = str in types
+    sizes = Counter(len(record[k]) for k in texts)
+    n = max(sizes, key=sizes.get, default=0)
+    table = {k: record[k] for k in texts if len(record[k]) == n}
+    if n < 5 or len({texts[k] for k in table}) < 2:
+        return [], record
+    return ([dict(zip(table, cells)) for cells in zip(*table.values())],
+            {k: v for k, v in record.items() if k not in table})
+
+
+def _pieces(text, width=RECORD_WIDTH):
+    """A text in its order, each piece with whether it is a line of JSON, or
+    HEAD for one in no record, and None for a text that stood in some. Every
+    record of a JSON document is a line, so that what is picked keeps a
+    value beside its name. One that is too long has several, and each says
+    whose it is."""
+    out = []
+
+    def put(value, path, kind=True):
+        for names, name in reversed(path):
+            value = {**names, name: value}
+        out.append((kind, _said(value)))
+
+    def walk(value, path=(), record=False):
+        said = _said(value)
+        if _width(said) <= width or not isinstance(value, (str, list, dict)):
+            put(value, path, record or HEAD)
+        elif isinstance(value, str):
+            if record or any(names for names, _ in path):
+                for part in _parts(value) or [""]:
+                    put(part, path)
+            else:   # the only long text keeps its lines and sentences
+                name = ".".join(name for _, name in path)
+                out.append((None, f'"{name}":\n{value}' if name else value))
+        elif isinstance(value, list) and not re.search('["{]', said):
+            for row in _rows(value):
+                if len(row) == 1 and isinstance(row[0], list):
+                    walk(row[0], path, record)
+                else:
+                    put(row, path)
+        elif isinstance(value, list) and (not record or any(
+                isinstance(v, (list, dict)) for v in value)):
+            for v in value:
+                walk(v, path, not isinstance(v, str))
+        else:
+            if isinstance(value, list):     # a row, told by its columns
+                value = {str(i): v for i, v in enumerate(value)}
+            names = _names(value) if record else {}
+            rows, value = _columns(value)
+            near, far, place = [], {}, {k: i for i, k in enumerate(value)}
+            for k, v in value.items():
+                if not record or _width(_said(v)) > VALUE_WIDTH:
+                    far[k] = v
+                elif near and _width(_said({**near[-1], k: v})) <= width:
+                    near[-1][k] = v
+                else:
+                    near.append({**names, k: v})
+            for row in near:
+                if not far or any(names.get(k) != row[k] for k in row):
+                    put({k: row[k] for k in sorted(row, key=place.get)}, path)
+            kinds = Counter(type(v) for v in far.values() if not
+                            isinstance(v, list) and _width(_said(v)) > width)
+            for k, v in far.items():
+                walk(v, path + ((names, k),), record or kinds[type(v)] > 1)
+            for row in rows:
+                walk({**names, **row}, path, True)
+
+    parts = _documents(text)
+    try:
+        # whether the texts are pieces of web pages is asked of all of them
+        piece = sum(len(_CLOSING_RE.findall(_said(part)))
+                    for part in parts[1::2]) >= PAGE_TAGS
+        for i, part in enumerate(parts):
+            if i % 2:
+                walk(_plain(part, piece), record=len(parts) > 3)
+            elif part.strip() or len(parts) == 1:
+                out.append((False, part))
+    except RecursionError:
+        return [(False, text)]
+    # half a character, which a server leaves where it cut a text, is no text
+    return [(record, part.encode("utf-8", "replace").decode())
+            for record, part in out]
+
+
+def by_record(text, split):
+    """The units of a text: a line of JSON as it is, whatever its texts say,
+    and all else the way `split` cuts it."""
+    return [unit for record, part in _pieces(text)
+            for unit in ([part] if record else split(part))]
+
+
+def unfolded(text):
+    """The JSON in a text with every record on a line of its own, and any
+    other text as it is."""
+    pieces = _pieces(text)
+    return ("\n".join(part.strip("\n") for _, part in pieces)
+            if len(pieces) > 1 else pieces[0][1])
 
 
 def _odd(words):
@@ -178,32 +456,90 @@ def cut_long(sentence, tokenizer, size=250):
             for part in _chunk_by_tokens(piece, tokenizer)]
 
 
-def prepare_text(text, tokenizer):
-    """The units a selection picks from, in their order: every line and
-    sentence with a letter or a digit in it. A link becomes <url> and
-    leaves the sentence around it.
+def _beside(line):
+    """The words beside the link in a line that is little more than one,
+    None for any other line."""
+    bare, links = _LINK_RE.subn("", line)
+    return (re.sub(r"\d", "", bare).split()
+            if links and len(bare.split()) < 3 else None)
 
-    Returns (units, the number of words that came in).
+
+def _headed(text):
+    """An address that opens a paragraph is about the lines below it, and
+    goes to the first of them. So do those of the same paragraph that are
+    written like it."""
+    lines, first, opens = text.split("\n"), None, True
+    for i, line in enumerate(lines[:-1]):
+        if not any(map(str.isalnum, line)):
+            opens = True
+            continue
+        beside = _beside(line)
+        if opens:
+            first, opens = beside, False
+        below = lines[i + 1]
+        if (beside is not None and beside == first and _beside(below) is None
+                and any(map(str.isalnum, below))):
+            lines[i], lines[i + 1] = None, f"{line.rstrip()} {below.lstrip()}"
+    return "\n".join(line for line in lines if line is not None)
+
+
+def _with_links(units):
+    """A line that is little more than a link goes to the line before it,
+    which says what it leads to."""
+    out = []
+    for u in units:
+        if (out and _beside(u) is not None
+                and len(out[-1]) + len(u) < 2 * LINK_WIDTH):
+            out[-1] += f" {u}"
+        else:
+            out.append(u)
+    return out
+
+
+def prepare_text(text, tokenizer, links=False):
+    """The units a selection picks from, in their order: every line and
+    sentence with a letter or a digit in it, and every record of a JSON
+    document. A link becomes <url> and leaves the sentence around it, unless
+    `links` are wanted.
+
+    Returns (units, the number of words that came in, those of the units
+    that stand beside the records of a JSON document).
     """
     from salt.chat.pdfio import _split_block_sentences
     from salt.engine.chat_text import (clean_chat_text, is_protected_chat_unit,
                                        join_short_units)
     from salt.engine.sentence_filter import _url_placeholder
 
-    text = _LINK_RE.sub(_url_placeholder, clean_chat_text(page_text(text)))
-    text = _RUN_RE.sub(_open_run, _DATA_RE.sub("<data>", text))
-    units = []
-    for line in _unwrap(text.splitlines()):
-        for sentence in _split_block_sentences(line, tags=False):
-            for part in _STOP_RE.sub(r"\g<0>\n", sentence).splitlines():
-                for unit in (_END_RE.split(part)
-                             if len(part.split()) > 40 else [part.strip()]):
-                    if any(c.isalnum() for c in unit.replace("<url>", "")):
-                        units += cut_long(unit, tokenizer)
-    units = join_short_units(
-        units, lambda u: is_protected_chat_unit(u) or u.startswith("```"))
+    units, words, read, beside = [], 0, False, set()
+    for record, part in _pieces(text):
+        read = read or record is not False
+        part = _LINK_RE.sub(
+            lambda m: (m[0] if links and len(m[0]) < LINK_WIDTH
+                       else _url_placeholder(m)),
+            clean_chat_text(page_text(part) if record is False else part))
+        part = _RUN_RE.sub(_open_run, _DATA_RE.sub("<data>", part))
+        part = _headed(part) if links and not record else part
+        words += len(part.split())
+        found = [part.replace("\n", " ")] if record else [
+            unit for line in _unwrap(part.splitlines())
+            for sentence in _split_block_sentences(line, tags=False)
+            for piece in _STOP_RE.sub(r"\g<0>\n", sentence).splitlines()
+            for unit in (_END_RE.split(piece)
+                         if len(piece.split()) > 40 else [piece.strip()])]
+        found = [bit for unit in found
+                 if any(c.isalnum() for c in unit.replace("<url>", ""))
+                 for bit in cut_long(unit, tokenizer)]
+        if not record:
+            found = join_short_units(found, lambda u: is_protected_chat_unit(
+                u) or u.startswith("```"))
+            found = _with_links(found) if links else found
+        units += found
+        if record in (HEAD, False):
+            beside.update(found)
+    if read:    # a name that stands on many lines came in once
+        return units, max(len(_told(text).split()), len(units)), beside
     # a paragraph without spaces has as many words as sentences
-    return units, max(len(text.split()), sum(len(u.split()) for u in units))
+    return units, max(words, sum(len(u.split()) for u in units)), set()
 
 
 def asked_for(engine, question):
