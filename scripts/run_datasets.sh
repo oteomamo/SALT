@@ -154,7 +154,9 @@ for ds in "${LONGBENCH_EN[@]}"; do
     --data "$data" --output "$OUT_DIR/$ds.jsonl" \
     --selector "$SELECTOR" \
     --device "$SALT_DEVICE" --token-budget-pct "$BUDGET" \
-    ${flags[@]+"${flags[@]}"} ${samples_flag[@]+"${samples_flag[@]}"}
+    ${flags[@]+"${flags[@]}"} ${samples_flag[@]+"${samples_flag[@]}"} || {
+    echo "ERROR: stopped at $ds, which did not come out whole. The datasets after it are not compressed." >&2
+    exit 1; }
   n_run=$((n_run + 1))
 done
 

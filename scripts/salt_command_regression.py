@@ -14,7 +14,8 @@ Asserts:
      it, every line of a page of notes is there.
   4. The batch script runs with what is there: the conda environment or
      the python on the PATH, the CPU without a GPU, the HF backend without
-     vLLM. What it cannot do it says before compressing.
+     vLLM. What it cannot do it says before compressing, and a dataset
+     that fails is named where it stops.
   5. Without a GPU the command runs on the CPU and says so in a line. A
      device that was named is the one that is used.
   6. Every sentence of a document reaches the output in every alphabet,
@@ -29,6 +30,13 @@ Asserts:
      a text that looks like a list of examples is read like any other.
   9. A text that mentions a "Paragraph" often is no list of examples, and
      its question is looked at. Lines numbered "Paragraph 12:" are one.
+ 10. A line that holds no record, or a record that fails, is named and
+     left out, and the exit status is 1. The others come out as if they
+     were alone, and an _id may be a number or have letters the terminal
+     lacks. Half a character, as a broken font in a PDF leaves it, becomes
+     a question mark. A run that is stopped leaves its finished records in
+     <output>.partial. An earlier output stays when a file holds no record
+     at all or when every record fails.
 
 Needs the BGE encoder (downloaded to the HF cache on first use). CPU is
 the default device.
@@ -108,12 +116,16 @@ LANGUAGES = {
                "Is the cellar locked at night?", "Yes, at ten.")}
 
 
-def run(*argv):
-    """The command, which has to end well: what it said on each stream."""
+def run(*argv, status=0):
+    """The command, with the exit status it has to end with: what it said
+    on each stream."""
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-        code = salt(list(argv))
-    assert not code, out.getvalue() + err.getvalue()
+        try:
+            code = salt(list(argv)) or 0
+        except SystemExit as exc:
+            code = exc.code
+    assert code == status, (code, out.getvalue() + err.getvalue())
     return out.getvalue(), err.getvalue()
 
 
@@ -185,7 +197,10 @@ case "$*" in
   *find_spec*) case "$0" in $NO_TORCH) exit 1 ;; esac; exit 0 ;;
 esac
 echo "$0 $*" >> "$CALLS"
-case "$*" in *eval.py*) exit "$NO_MODEL" ;; esac
+case "$*" in
+  *eval.py*) exit "$NO_MODEL" ;;
+  *salt.compress*) exit "$BAD_DATA" ;;
+esac
 """
 STUB_CONDA = '#!/bin/sh\necho "$CONDA_BASE"\n'
 
@@ -217,7 +232,7 @@ def check_batch_script(tmp):
                "CONDA_BASE": str(base), "DATA_DIR": str(data),
                "OUT_DIR": str(tmp / "batch_out"), "NO_CARD": "0",
                "NO_VLLM": "0", "BAD_VLLM": "0", "NO_TORCH": "none",
-               "NO_MODEL": "0", **env}
+               "NO_MODEL": "0", "BAD_DATA": "0", **env}
         done = subprocess.run(["bash", str(script)], env=env, text=True,
                               capture_output=True, timeout=60)
         said = done.stdout + done.stderr
@@ -267,6 +282,8 @@ def check_batch_script(tmp):
     said, ran = batch(NO_MODEL="1", code=1)
     assert len(ran) == 2 and "are kept" in said, (ran, said)
     assert f"eval.py --backend vllm --data-dir {tmp / 'batch_out'} " in said
+    said, ran = batch(BAD_DATA="1", code=1)
+    assert len(ran) == 1 and "stopped at hotpotqa" in said, (ran, said)
     print("4. the batch script finds its python in the conda environment or "
           "on the PATH, compresses without a GPU, scores without vLLM, and "
           "refuses what it cannot do before it starts")
@@ -452,6 +469,98 @@ def check_paragraphs(tmp, device):
           f"answer to its question, and {len(topics)} numbered ones are a list")
 
 
+def check_failures(tmp, device):
+    data, out = tmp / "mixed.jsonl", tmp / "mixed_out.jsonl"
+    partial = Path(f"{out}.partial")
+    argv = ("--data", str(data), "--output", str(out), "--device", device)
+    good = [{"_id": 17, "context": STORY, "input": "Who dried the volumes?"},
+            {"_id": "no question", "context": STORY, "input": None},
+            {"_id": None, "context": STORY + " Half a sign: \ud83d",
+             "answers": ["\ud83d"]},
+            {"_id": "last", "context": STORY, "input": "What came in 1994?"}]
+    good = [json.dumps(r) for r in good]
+    data.write_text("\n".join(good), encoding="utf-8")
+    assert "records failed" not in run(*argv)[1]
+    want = out.read_bytes()
+    assert [r["_id"] for r in rows(out)] == [17, "no question", "sample_2",
+                                             "last"]
+    assert not partial.exists()
+
+    bad = (good[3][:90], '{"context": ["one", "two"]}', "[1, 2]", "\udcff")
+    lines = [good[0], bad[0], good[1], "", *bad[1:], *good[2:]]
+    data.write_text("\ufeff" + "\n".join(lines), encoding="utf-8",
+                    errors="surrogateescape")
+    said = run(*argv, status=1)[1]
+    assert rows(out) == [
+        {**r, "_id": "sample_6"} if r["_id"] == "sample_2" else r
+        for r in map(json.loads, want.decode("utf-8").splitlines())]
+    for line in ("[2/8] line 2 is left out: not JSON (Unterminated string",
+                 '[4/8] line 5 is left out: a record whose "context" is not',
+                 "[5/8] line 6 is left out: not a JSON object",
+                 "[6/8] line 7 is left out: not UTF-8 text",
+                 "4 of 8 records failed and are not in the output: line 2, "
+                 "line 5, line 6, line 7\n"):
+        assert line in said, said
+
+    data.write_text("\n".join(good), encoding="utf-8")
+    out.unlink()
+    embed, calls = compressor.build_prose_sent_data, []
+    for error, status, line in (
+            (RuntimeError("no room\nfor it"), 1,
+             "[2/4] line 2 is left out: RuntimeError (no room)\n"),
+            (KeyboardInterrupt(), 130,
+             f"Stopped.\nThe finished records, 1 of 4, are in {partial}\n")):
+        def fail(*args):
+            calls.append(args)
+            if len(calls) == 2:
+                raise error
+            return embed(*args)
+
+        calls.clear()
+        with mock.patch.object(compressor, "build_prose_sent_data", fail):
+            said = run(*argv, status=status)[1]
+        assert line in said, said
+        if status == 1:
+            assert [r["_id"] for r in rows(out)] == [17, "sample_2", "last"]
+            assert not partial.exists()
+            out.unlink()
+    assert not out.exists() and rows(partial)[0]["_id"] == 17
+
+    out.write_bytes(want)
+    with mock.patch.object(compressor, "build_prose_sent_data",
+                           side_effect=RuntimeError("no room " * 99)):
+        said = run(*argv, status=1)[1]
+    assert "4 of 4 records failed and nothing is written: line 1" in said, said
+    assert max(map(len, said.splitlines())) < 250, said
+    assert out.read_bytes() == want and not partial.exists()
+
+    for text in ("name,context\nstation,open\n", json.dumps([1]), "\ufeff{"):
+        data.write_text(text, encoding="utf-8")
+        said = run(*argv, status=1)[1]
+        assert f"No record in {data}: line 1 is not " in said, said
+        assert out.read_bytes() == want
+    assert "No such file" in run("--data", str(tmp / "none.jsonl"),
+                                 "--output", str(out), status=1)[1]
+    data.write_text(good[0], encoding="utf-8")
+    for place in (tmp, data / "out.jsonl"):   # a folder, and in a file
+        assert "Cannot write" in run("--data", str(data), "--output",
+                                     str(place), "--device", device,
+                                     status=1)[1]
+    data.write_text(json.dumps({"_id": "Straße", "context": STORY}),
+                    encoding="utf-8")
+    with contextlib.redirect_stdout(
+            io.TextIOWrapper(io.BytesIO(), encoding="ascii")):
+        assert salt(list(argv)) == 0
+    assert [r["_id"] for r in rows(out)] == ["Straße"]
+    with mock.patch("salt.chat.pdfio.read_document",
+                    return_value=(STORY + " Half a sign: \ud835", 1)):
+        run("--doc", "caf\udce9.txt", "--query", "\udce9?", "--output",
+            str(out), "--device", device)
+    assert [(r["_id"], r["input"]) for r in rows(out)] == [("caf?.txt", "??")]
+    print(f"10. {len(bad)} bad lines of 8 are named and cost none of the "
+          f"other {len(good)} records, and a run that stops keeps the finished")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--device", default="cpu")
@@ -467,6 +576,7 @@ def main():
         check_left_out(tmp, args.device)
         check_whole_text(tmp, args.device)
         check_paragraphs(tmp, args.device)
+        check_failures(tmp, args.device)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("PASS")

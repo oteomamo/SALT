@@ -35,6 +35,13 @@ or text in another language:
 salt --data tickets.jsonl --output out/tickets.jsonl --whole-text
 ```
 
+A record that cannot be read or compressed is named with its line, the others
+are written, and the exit status is 1. When every record fails, nothing is
+written and an earlier output stays as it was. While a run is going, the
+finished records are also in `<output>.partial`. A run that is stopped leaves
+that file behind, and one that ends removes it. The next run with the same
+output starts over and replaces it, so move the file first to keep it.
+
 ## Compress a single file
 
 `--doc` compresses one `.pdf`, `.txt`, or `.md` instead of a dataset. The file

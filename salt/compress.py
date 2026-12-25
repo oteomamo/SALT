@@ -36,6 +36,7 @@ biases it. The --data dataset path is untouched by this mode.
     salt --doc paper.pdf --query "average accuracy?" --output OUT.jsonl
 """
 import argparse
+import sys
 import time
 
 from salt.engine import compressor, dataset_modes
@@ -146,6 +147,8 @@ def build_parser():
 def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):   # a sign it lacks ends no run
+        sys.stdout.reconfigure(errors="replace")
     if args.code and args.selector != "coverage":
         parser.error("--code is coverage-only; drop --selector legacy "
                      "(or drop --code).")
@@ -170,13 +173,18 @@ def main(argv=None):
         except (ExtractionError, OSError) as exc:
             print(exc)
             return 1
-        samples = [{"context": text, "input": args.query,
-                    "dataset": "doc", "_id": Path(args.doc).name}]
+        samples = [(args.doc, {"context": text,
+                               "input": compressor.encodable(args.query),
+                               "dataset": "doc", "_id": Path(args.doc).name})]
         print(f"Loaded 1 document ({n_pages} pages)" if n_pages
               else "Loaded 1 document")
     else:
         print(f"Loading: {args.data}")
-        samples = compressor.load_samples(args.data, args.max_samples)
+        try:
+            samples = compressor.load_samples(args.data, args.max_samples)
+        except (OSError, ValueError) as exc:
+            print(exc, file=sys.stderr)
+            return 1
         print(f"Loaded {len(samples)} samples")
 
     print(f"Loading {args.model}...")
@@ -245,7 +253,8 @@ def main(argv=None):
     results, metadata, cleaned = [], [], []
     total_raw, total_kept = 0, 0
 
-    for si, sample in enumerate(samples):
+    def compress_record(si, sample):
+        nonlocal total_raw, total_kept
         t0 = time.time()
         context = sample.get("context", "")
         sample_id = sample.get("_id", f"sample_{si}")
@@ -272,12 +281,12 @@ def main(argv=None):
                 detail = (f"full={info['n_full_units']}/{info['n_units']}"
                           if info['n_full_units'] is not None
                           else f"K={info['prefix_words']}")
-                print(f"  [{si+1}/{len(samples)}] {sample_id[:20]}..."
+                print(f"  [{si+1}/{len(samples)}] {str(sample_id)[:20]}..."
                       f" [SYNTH:{info['method'].split('_', 1)[1]}] | {detail} "
                       f"| {orig_words}->{info['used_words']} ({info['final_pct']:.1%}) "
                       f"| {time.time()-t0:.1f}s")
-                continue
-            print(f"  [{si+1}/{len(samples)}] {sample_id[:20]}..."
+                return
+            print(f"  [{si+1}/{len(samples)}] {str(sample_id)[:20]}..."
                   f" [SYNTH:no-units] falling through to standard pipeline")
 
         # --- Few-shot exemplars (skipped for code and whole texts): uniform
@@ -300,10 +309,10 @@ def main(argv=None):
             results.append(result); metadata.append(meta_rec)
             total_raw += orig_words; total_kept += info["used_words"]
             tag = "FEWSHOT-UNIT" if args.fewshot else "FEWSHOT"
-            print(f"  [{si+1}/{len(samples)}] {sample_id[:20]}..."
+            print(f"  [{si+1}/{len(samples)}] {str(sample_id)[:20]}..."
                   f" [{tag}:{info['pattern_name']}] | {info['n_sel']}/{info['n_total']} blocks "
                   f"| {orig_words}->{info['used_words']} ({info['final_pct']:.1%}) | {time.time()-t0:.1f}s")
-            continue
+            return
 
         # --- Standard path: doc, prose or code sentence building ---
         if whole:
@@ -322,8 +331,7 @@ def main(argv=None):
         if not sentences:
             results.append(compressor.empty_result_record(
                 sample, sample_id, dataset_name, all_classes, orig_words))
-            continue
-        total_raw += orig_words
+            return
 
         n_code_units = None
         code_extra = None
@@ -379,7 +387,7 @@ def main(argv=None):
             sel_stats["tail_words"] = code_extra["tail_words"]
             sel_stats["n_struct_anchored"] = code_extra["n_struct_anchored"]
             sel_stats["n_code_units"] = n_code_units
-        total_kept += used_words
+        total_raw += orig_words; total_kept += used_words
 
         result, meta_rec = compressor.build_standard_records(
             sample, sample_id, args, dataset_name=dataset_name,
@@ -403,7 +411,7 @@ def main(argv=None):
         qt = " [Q]" if query_text else ""
         md = f" [{args.mode}]" if args.mode else ""
         tk_str = f" tok={actual_tokens}" if actual_tokens is not None else ""
-        print(f"  [{si+1}/{len(samples)}] {sample_id[:20]}...{qt}{md} "
+        print(f"  [{si+1}/{len(samples)}] {str(sample_id)[:20]}...{qt}{md} "
               f"| {nb} branches | p1={p1} p2={p2}"
               f"{f' anc={na}' if na else ''} (avg {avg_w}w) "
               f"| util={util:.0%} | {orig_words}->{used_words}{tk_str} "
@@ -415,11 +423,14 @@ def main(argv=None):
             print(f"    Themes ({len(theme_keywords)}): "
                   f"{', '.join(f'{k}(df={v})' for k, v in top_themes)}")
 
-    meta_path = compressor.write_outputs(args.output, results, metadata)
-    compressor.print_summary(results, metadata, args, total_raw, total_kept,
-                             args.output, meta_path)
-    compressor.print_left_out(cleaned, results)
+    meta_path, failed = compressor.compress_all(
+        samples, compress_record, results, metadata, args)
+    if results or not failed:
+        compressor.print_summary(results, metadata, args, total_raw,
+                                 total_kept, args.output, meta_path)
+    compressor.print_left_out(cleaned, results, failed)
+    return int(bool(failed))
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

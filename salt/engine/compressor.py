@@ -17,8 +17,10 @@ import json
 import os
 import sys
 import time
+import traceback
 from functools import lru_cache
 from pathlib import Path
+from textwrap import shorten
 
 import numpy as np
 import torch
@@ -121,11 +123,50 @@ def usable_device(asked=None):
     return asked
 
 
+def encodable(text):
+    """The text with a ? for half a character, which a broken font in a PDF
+    leaves and the tokenizer refuses."""
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
+def _parse_record(line):
+    """The record in a line of a dataset, or a ValueError that says what
+    the line is instead."""
+    try:
+        line.encode("utf-8")
+        record = json.loads(line.strip())
+    except UnicodeError:
+        return ValueError("not UTF-8 text")
+    except json.JSONDecodeError as exc:
+        return ValueError(f"not JSON ({exc.msg}: character {exc.pos + 1})")
+    except (ValueError, RecursionError) as exc:
+        return ValueError(f"not JSON ({exc})")
+    if not isinstance(record, dict):
+        return ValueError("not a JSON object")
+    if record.get("_id", "") is None:
+        del record["_id"]
+    for key in ("context", "input"):
+        text = "" if record.get(key) is None else record[key]
+        if not isinstance(text, str):
+            return ValueError(f'a record whose "{key}" is not text')
+        record[key] = encodable(text)
+    return record
+
+
 def load_samples(path, max_samples=None):
-    with open(path, "r", encoding="utf-8") as f:
-        samples = [json.loads(line) for line in f if line.strip()]
+    """(which line, record) for the lines of a JSONL file. A line that
+    holds no record has a ValueError in its place, and a file with nothing
+    but those raises one."""
+    with open(path, "r", encoding="utf-8-sig",
+              errors="surrogateescape") as f:
+        samples = [(f"line {n}", _parse_record(line))
+                   for n, line in enumerate(f, 1) if line.strip()]
     if max_samples:
         samples = samples[:max_samples]
+    if samples and all(isinstance(r, ValueError) for _, r in samples):
+        raise ValueError(f"No record in {path}: {samples[0][0]} is "
+                         f"{samples[0][1]}. A dataset has one JSON object on "
+                         f"each line.")
     return samples
 
 
@@ -182,10 +223,69 @@ def write_outputs(output_path, results, metadata):
     if meta_path == output_path:
         files = {output_path: [*results, *metadata]}
     for path, records in files.items():
-        with open(path, "w", encoding="utf-8") as f:
+        with open(path, "w", encoding="utf-8", errors="replace") as f:
             for r in records:
                 f.write(json.dumps(r, ensure_ascii=False) + "\n")
     return meta_path
+
+
+def compress_all(samples, compress_record, results, metadata, args):
+    """Call `compress_record` on every sample and write what it adds to
+    `results` and `metadata`. A sample that fails is named and left out,
+    and nothing is written when all of them fail. Until the end the finished
+    ones are in `<output>.partial` too, which a run that is stopped leaves
+    behind. Returns (metadata path, failed)."""
+    output, partial = Path(args.output), Path(f"{args.output}.partial")
+    meta_path = metadata_path(args.output)
+    if (meta_path == args.output
+            or output.exists() and not output.is_file()):
+        partial = None   # a device or a pipe has no file beside it
+    done, failed = 0, []
+    try:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        if output.exists() and not output.is_fifo():
+            open(output, "a").close()   # now, not after all the work
+        with open(partial or os.devnull, "w", encoding="utf-8",
+                  errors="replace") as f:
+            for i, (where, sample) in enumerate(samples):
+                n, m = len(results), len(metadata)
+                try:
+                    if isinstance(sample, ValueError):
+                        raise sample
+                    compress_record(i, sample)
+                    for r in results[n:]:
+                        f.write(json.dumps(r, ensure_ascii=False) + "\n")
+                    f.flush()
+                    done = len(results)
+                except OSError:
+                    raise
+                except Exception as exc:
+                    del results[n:], metadata[m:]
+                    failed.append(where)
+                    why = shorten(str(exc).partition("\n")[0], 150,
+                                  placeholder=" ...")
+                    if exc is not sample:
+                        why = f"{type(exc).__name__} ({why})"
+                    print(f"  [{i+1}/{len(samples)}] {where} is left out: "
+                          f"{why}", file=sys.stderr)
+                    if args.verbose and exc is not sample:
+                        traceback.print_exc()
+        if results or not failed:   # else an earlier output stays
+            write_outputs(args.output, results, metadata)
+    except (KeyboardInterrupt, OSError) as exc:
+        stopped = isinstance(exc, (KeyboardInterrupt, BrokenPipeError))
+        print("\nStopped." if stopped else
+              f"\nCannot write {args.output}: {exc.strerror or exc}",
+              file=sys.stderr)
+        if partial and done:
+            print(f"The finished records, {done} of {len(samples)}, are in "
+                  f"{partial}", file=sys.stderr)
+        elif partial and partial.exists():
+            partial.unlink()
+        raise SystemExit(130 if stopped else 1)
+    if partial:
+        partial.unlink(missing_ok=True)
+    return meta_path, failed
 
 
 def select_anchors(sent_data, anchor_re, word_budget, max_anchor_frac=0.6):
@@ -245,7 +345,7 @@ def prep_doc_sentences(text, tokenizer, token_budget_pct, page=False):
 
     all_texts = []
     for unit in split_document_sentences(page_text(text) if page else text):
-        unit = _DATA_RE.sub("<data>", " ".join(unit.split()))
+        unit = _DATA_RE.sub("<data>", " ".join(encodable(unit).split()))
         unit = _LINK_RE.sub(_url_placeholder, unit)
         for part in _STOP_RE.sub(r"\g<0>\n", unit).splitlines():
             if any(c.isalnum() for c in part.replace("<url>", "")):
@@ -680,12 +780,17 @@ def count_cleaned(context, sentences):
             max(0, words - sum(len(s.split()) for s in sentences)))
 
 
-def print_left_out(cleaned, results):
+def _some(names):
+    more = f" and {len(names) - 5} more" if len(names) > 5 else ""
+    return ", ".join(names[:5]) + more
+
+
+def print_left_out(cleaned, results, failed):
     """What a run did not use, on the error stream: how much the cleaning
-    dropped, summed over the counts of `count_cleaned`, and which records
-    came out empty."""
+    dropped, summed over the counts of `count_cleaned`, which records came
+    out empty and which are missing because they failed."""
     n, words, n_out, w_out = map(sum, zip(*cleaned)) if cleaned else [0] * 4
-    if n_out or w_out:
+    if results and (n_out or w_out):
         print(f"\nThe cleaning, made for English prose, left out {n_out:,} of "
               f"{n:,} different sentences and {w_out:,} of {words:,} words "
               f"before the selection: short lines, sentences with a link, "
@@ -698,7 +803,9 @@ def print_left_out(cleaned, results):
         ids = [str(r["_id"]) for r in empty
                if ("word_budget" in r["compression_stats"]) == budgeted]
         if ids:
-            more = f" and {len(ids) - 5} more" if len(ids) > 5 else ""
             print(f"\nNo text in the output for {len(ids)} of {len(results)} "
-                  f"records, {why}: {', '.join(ids[:5])}{more}",
-                  file=sys.stderr)
+                  f"records, {why}: {_some(ids)}", file=sys.stderr)
+    if failed:
+        what = "are not in the output" if results else "nothing is written"
+        print(f"\n{len(failed)} of {len(results) + len(failed)} records "
+              f"failed and {what}: {_some(failed)}", file=sys.stderr)
