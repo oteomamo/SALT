@@ -36,6 +36,8 @@ import signal
 import sys
 import threading
 import time
+from contextlib import suppress
+from contextvars import ContextVar
 from typing import Annotated, Any
 
 from salt.mcp.errors import (DEFAULT_MAX_CHARS, MISNAMED, ToolError, guarded,
@@ -178,7 +180,22 @@ class Engine:
                   f"take it ({str(exc).splitlines()[0]})", file=sys.stderr)
             self.device = "cpu"
             return self.ready()
+        self.model.register_forward_pre_hook(stop_when_told)
         return self
+
+
+# set by the call that stores a document. That one is finished also when
+# its client stops waiting: sent again, it finds the document there
+STORING = ContextVar("storing", default=False)
+
+
+def stop_when_told(*_):
+    """Before each pass of the encoder: end a call that its client has
+    stopped. A thread that stores messages is none of these calls."""
+    from anyio.from_thread import check_cancelled
+    if not STORING.get():
+        with suppress(RuntimeError):
+            check_cancelled()
 
 
 def compress_text(engine, text, budget_pct=None, query=None,
@@ -918,6 +935,7 @@ def build_server(engine, pool=None, roster=None,
             source_name: says(str, "The name its excerpts are shown under. "
                               "Left out, it is the name of the file.") = ""
             ) -> dict[str, Any]:
+        STORING.set(True)
         return guarded(ingest_document, engine, pool, conversation_id,
                        path=path or None, text=text or None,
                        source_name=source_name, max_chars=max_chars,

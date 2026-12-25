@@ -107,6 +107,10 @@ server's environment sets another number. `--gpu`, `--device` and
 `--bge-device` put the encoder on a card when there is one. Reading a long
 document takes up to two gigabytes there, which are given back after it.
 
+When a client stops a call, the work on it ends at once. Only a document
+that is being stored is stored to its end, and the calls after it wait
+for that.
+
 ## Server flags
 
 | Flag | Effect |

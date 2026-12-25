@@ -94,6 +94,8 @@ client does, and covers the surface a client depends on:
      the next question reads nothing again, and a changed file is read
      anew.
  26. Full card: the encoder loads on the CPU, unless a card was named.
+ 27. Stopped: a call its client stops ends before the next pass of the
+     encoder, and a document is stored to its end.
 
 Skips with exit 0 when the mcp extra is not installed, so a plain
 install stays green. CPU only, no GPU and no model.
@@ -1384,6 +1386,45 @@ def check_full_card():
           "and one that was asked for by name is an error")
 
 
+def check_stopped(root):
+    import anyio
+    from salt.mcp.pool import SessionPool
+    from salt.mcp.server import (Engine, build_server, create_session,
+                                 session_stats_payload)
+    engine, pool = Engine("cpu").ready(), SessionPool(root)
+    pool.engine, cid = engine, "mcp-stopped"
+    create_session(pool, cid)
+    server = build_server(engine, pool)
+    text = " ".join(f"Berth {n} is let to the {who} of {town} until May."
+                    for n in range(12) for who in ("ferry", "tug", "museum")
+                    for town in ("Arco", "Bari", "Como"))
+
+    async def stopped(tool, **args):
+        """How often the encoder ran when the client stopped the call
+        during its second run."""
+        runs = []
+        with anyio.CancelScope() as scope:
+            def count(*_):
+                runs.append(1)
+                if len(runs) == 2:
+                    anyio.from_thread.run_sync(scope.cancel)
+            hook = engine.model.register_forward_pre_hook(count)
+            try:
+                await server.call_tool(tool, dict(args, text=text))
+            finally:
+                hook.remove()
+        return len(runs)
+
+    assert anyio.run(lambda: stopped("salt_compress")) == 2
+    runs = anyio.run(lambda: stopped("salt_ingest_document",
+                                     conversation_id=cid))
+    kept = session_stats_payload(pool, cid)["n_sentences"]
+    assert runs > 2 and kept == 108, (runs, kept)
+    pool.close_all()
+    print("27. stopped: a call its client stops ends before the next pass "
+          "of the encoder, and a document is stored to its end")
+
+
 START_CHILD = """
 import asyncio, sys
 from mcp.server import MCPServer
@@ -2433,6 +2474,7 @@ def main():
         check_hub_logging()
         check_threads()
         check_full_card()
+        check_stopped(sessions)
         check_start(sessions)
         check_shutdown_signal()
         check_killed(sessions)
