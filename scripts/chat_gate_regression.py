@@ -51,6 +51,7 @@ import json
 import math
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -407,7 +408,8 @@ def check_command_census(tmp, tok, mdl, device):
     assert st.last_gate is None and st.gate_stats["asked"] == 2
     assert cli.build_stats(st)["gate_census"] == st.gate_stats
     st.gate_mode = "auto"
-    with redirect_stdout(io.StringIO()):
+    with redirect_stdout(io.StringIO()), \
+            patch.object(cli, "SESSIONS_DIR", tmp / "other"):
         st.new_trie("gate_other")
     assert st.gate_mode == "off" and st.gate_stats["asked"] == 0 and st.last_gate is None
     assert "/gate" in cli.COMMANDS and "/gate" in cli.HELP

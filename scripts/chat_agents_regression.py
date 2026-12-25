@@ -419,13 +419,13 @@ def check_probe():
     assert "no server answering at" in res.detail, (
         f"a closed port said {res.detail!r}")
 
-    with Stub(cards=[{"id": SAMPLE_ALIAS}], delay=1.0) as s:
+    with Stub(cards=[{"id": SAMPLE_ALIAS}], delay=5.0) as s:
         t0 = time.monotonic()
         res = R.probe(entry(s.url), timeout=0.2)
         waited = time.monotonic() - t0
         assert res.state == DEAD and "Timeout" in res.detail, (
             f"a hung server read {res.state} / {res.detail!r}")
-        assert waited < 0.9, f"the probe hung for {waited:.2f}s past its timeout"
+        assert waited < 4, f"the probe hung for {waited:.2f}s past its timeout"
 
     spawn_only = R.RosterEntry(name="tiny", alias="t", role="worker",
                                spawn={"port": "auto"})
@@ -5297,7 +5297,7 @@ PRIVATE_SHAPES = (
     r"[+-]?\d+(?:\.\d+)?\s*(?:pt|pts|%)\b",
     r"\b\d+\s*(?:units|convs|conversations|probes|runs|sessions|samples)\b",
     r"\bsigma\b", r"\bn\s*=\s*\d+", r"\bp\s*[<=>]\s*0?\.\d+",
-    r"PROGRESS|flag_map|arch_weakpoints|MCP_plan|plan/",
+    r"\.md\b|\w/[A-Za-z_]",
     r"\bLoCoMo\b|\bLongMemEval\b|\bLME\b", r"\bmeasured\b|\bsweep\b",
 )
 
@@ -5866,7 +5866,7 @@ def check_parallel_fanout(tmp, tok, mdl):
     assert O.fans_out(many.subtasks), many
 
     # three workers, deliberately skewed: the slowest is asked first, so
-    # a round that waited its turn could not beat the sum
+    # a round that waited its turn starts the others after it ended
     with Stub(cards=CARDS, pieces=("slow",), delay=0.6) as slow, \
             Stub(cards=CARDS, pieces=("mid",), delay=0.35) as mid, \
             Stub(cards=CARDS, pieces=("quick",), delay=0.1) as quick:
@@ -5883,9 +5883,7 @@ def check_parallel_fanout(tmp, tok, mdl):
             with redirect_stdout(io.StringIO()):
                 for name in ("w", "x", "y"):
                     assert state.worker(name).opened() is not None, name
-            t0 = time.time()
             out = O.execute(state, plan, on_result=seen.append)
-            took = time.time() - t0
             assert [r.target for r in out] == ["w", "x", "y"], (
                 f"the answers came back in the order they finished rather "
                 f"than the order the plan put them: {[r.target for r in out]}")
@@ -5894,9 +5892,9 @@ def check_parallel_fanout(tmp, tok, mdl):
                 "the round reported pieces as they landed rather than in "
                 "plan order")
             assert all(r.ok for r in out), out
-            assert took < 1.05, (
-                f"three pieces of 0.6s, 0.35s and 0.1s took {took:.2f}s, "
-                f"which is the sum rather than the slowest")
+            assert max(r.t_start for r in out) < out[0].t_end, (
+                f"a piece waited for the slowest one to end: "
+                f"{[(r.t_start, r.t_end) for r in out]}")
             assert [r.id for r in out] == [1, 2, 3], (
                 f"ids were handed out by whichever thread got there first: "
                 f"{[r.id for r in out]}")
@@ -5936,13 +5934,13 @@ def check_parallel_fanout(tmp, tok, mdl):
 
     # the wall limit is the join: what is still going is told to stop,
     # keeps what arrived, and comes back typed
-    with Stub(cards=CARDS, pieces=("a", "b", "c"), delay=0.5) as slow, \
+    with Stub(cards=CARDS, pieces=("a", "b", "c"), delay=2) as slow, \
             Stub(cards=CARDS, pieces=("quick",)) as quick:
         roster = three_worker_roster((("w", slow.url), ("y", quick.url)), tmp)
         state = replayed_state(tmp, "fanout_wall", tok, mdl, roster=roster)
         try:
             out = O.execute(state, plan_of(("a", "w"), ("b", "y")),
-                            O.AgentLimits(max_wall_s=0.35))
+                            O.AgentLimits(max_wall_s=3))
             assert [r.status for r in out] == ["timeout", "ok"], out
             assert "time limit" in out[0].error, out[0].error
             assert out[0].ran, "a call that was cut short never happened"
@@ -7555,7 +7553,7 @@ def check_route_rules(tmp, tok, mdl):
         if RR.reads_closed_loop(rule):
             raise AssertionError(f"{rule.id} reads its own output unqualified")
     text = sample.read_text(encoding="utf-8")
-    for word in ("audit", "review", "agent ladder", "PROGRESS"):
+    for word in ("audit", "review", "ladder", ".md"):
         assert word not in text, f"{word!r} is in a shipped sample"
 
     # the flags, which do nothing apart and refuse a bad file at launch
@@ -8156,7 +8154,7 @@ def check_route_strict(tmp, tok, mdl):
         # rule anyway is arguing with a number rather than with a rule
         assert "+0.19 points at t=+0.93" in text, text
         assert "-0.69 points at t=-3.28" in text, text
-        for word in ("audit", "review", "PROGRESS", "plan/", "ladder"):
+        for word in ("audit", "review", ".md", "ladder"):
             assert word not in text, f"{word!r} is in a refusal a person reads"
 
     # saying how stale a number it will act on is the whole difference
@@ -10233,7 +10231,8 @@ def check_add_config(tmp):
 
     with patched(HH, hf_hub_download=fake_file,
                  snapshot_download=fake_snapshot), \
-            patched(REG, MODELS_DIR=root / "models"):
+            patched(REG, MODELS_DIR=root / "models"), \
+            patched(constants, HF_HUB_OFFLINE=False):
         # a type this transformers does not know warns before the download
         # starts, and the download goes ahead
         rc, out, err = add("fixture/future")

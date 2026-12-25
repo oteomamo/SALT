@@ -313,9 +313,9 @@ class WorkerHandle:
     def start(self, workers_dir):
         """Launch this entry's own saltServe as a child process and
         return it. The server is not up yet when this returns: it holds
-        the port and writes its startup to the log, and S012's readiness
-        poll is what turns that into a usable worker. Calling it again
-        while the child lives is a no-op."""
+        the port and writes its startup to the log, and polling it until
+        it answers makes a usable worker of it. Calling it again while the
+        child lives is a no-op."""
         if self.entry.attach:
             raise WorkerError(
                 f"worker {self.name!r} attaches to {self.entry.server_url}, "
