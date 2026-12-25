@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.146
+## 3.0.0 - 3.0.147
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -469,6 +469,9 @@ the details, and the 2.11 section below lists each step.
   machine does not have, a server that went away and a `--max-model-len`
   that is ignored each get a plain sentence, and `--server-url` also
   takes an address without `http://` or with `/v1` at its end.
+- **3.0.147** In a scripted run whose items carry timestamps, how long
+  ago something was said is now counted from the turn's own time instead
+  of the day the run is made.
 
 ## 2.11.0 - 2.11.123
 

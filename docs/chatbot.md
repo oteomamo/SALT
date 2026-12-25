@@ -252,7 +252,8 @@ An object item can also carry a `timestamp`, either epoch seconds or an
 ISO 8601 string like `2026-03-14T09:30`. The exchange is then filed in
 memory at that time instead of the moment of the replay, so a
 conversation that really happened across days keeps its true gaps even
-when the file replays in minutes. A timestamp belongs on plain chat
+when the file replays in minutes, and the model reads how long ago
+something was said as of that turn. A timestamp belongs on plain chat
 turns only.
 
 Launched with `--agent`, a scripted run plans every plain line out over

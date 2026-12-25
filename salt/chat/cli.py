@@ -670,7 +670,7 @@ def parse_memory_floor(val):
     return n
 
 
-def conversation_sections(trie, idxs, turn_labels=True):
+def conversation_sections(trie, idxs, turn_labels=True, now=None):
     """The conversation excerpts, cut into one section per contiguous
     (turn, role, origin) run so the model can tell who said what and when
     instead of reading one anonymous block. Origin joins the key so two
@@ -680,11 +680,12 @@ def conversation_sections(trie, idxs, turn_labels=True):
     run is exactly one speaker's turn, and higher turn numbers are later.
     A run whose role is unreadable (a session resumed from a build that
     stored something else) keeps the unlabeled header rather than
-    inventing provenance."""
+    inventing provenance. ``now`` is when the turn asks, this moment when
+    it does not say."""
     if not turn_labels:
         return [CONVERSATION_LABEL + "\n"
                 + " ".join(trie.texts[i] for i in idxs)]
-    now = time.time()
+    now = time.time() if now is None else now
     sections = []
     for (turn, role, origin), run in groupby(
             idxs, key=lambda i: (trie.turns[i], trie.roles[i],
@@ -777,7 +778,8 @@ def conversation_map(trie, n_turns=20, char_cap=600, top_k=3):
     return lines, len(entries)
 
 
-def format_memory_block(trie, sel_idx, turn_labels=True, conv_map=False):
+def format_memory_block(trie, sel_idx, turn_labels=True, conv_map=False,
+                        now=None):
     """The selected sentences as a labeled memory block: grouped by origin
     (attached files first, then conversation), each section headed with its
     source and per-file selected/total counts so the model knows both where
@@ -790,7 +792,8 @@ def format_memory_block(trie, sel_idx, turn_labels=True, conv_map=False):
     on a turn none of its sentences were selected. It adds pointers only -
     selection is untouched, so the map is a signal and never a gate. The
     memory block is the only correct home for it, since it changes every
-    turn and the system prompt has to stay a byte-stable KV prefix."""
+    turn and the system prompt has to stay a byte-stable KV prefix. ``now``
+    is when the turn asks, which the ages in the labels run up to."""
     if not sel_idx:
         return ""
     by_src = {}
@@ -816,7 +819,8 @@ def format_memory_block(trie, sel_idx, turn_labels=True, conv_map=False):
                         f"{totals[src]} indexed sentences]\n"
                         + " ".join(trie.texts[i] for i in idxs))
     if None in by_src:
-        sections.extend(conversation_sections(trie, by_src[None], turn_labels))
+        sections.extend(conversation_sections(trie, by_src[None], turn_labels,
+                                              now))
     return MEMORY_BLOCK.format(body="\n\n".join(sections))
 
 
@@ -3506,8 +3510,10 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
     different thing for that turn. ``filed_at`` (epoch seconds) is
     stamped on both sides of the exchange in memory in place of the
     ingest moment, for replays of conversations that really happened
-    at another time. ``reply_runner`` is the runner behind ``reply_fn``,
-    whose template decides whether the reply began inside a think block.
+    at another time, and is the turn's own time for the window it
+    searches and the ages it is shown. ``reply_runner`` is the runner
+    behind ``reply_fn``, whose template decides whether the reply began
+    inside a think block.
     """
     if state.runner is None:
         print("No chat model loaded - /model <name> to load one.")
@@ -3515,6 +3521,7 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
     # barrier: this turn's trie reads need the previous turn's ingest done
     settle(state)
     ts_start = datetime.now().isoformat(timespec="seconds")
+    asked_at = time.time() if filed_at is None else filed_at
     # trie holds turns 1..N-1 here (this message is added after generation):
     # the verbatim tail covers recent turns, the trie covers older ones
     # (selection honors that division while a sentence still rides in
@@ -3558,8 +3565,7 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
         # a summary of a time wants that time alone
         strict = state.summary_next or summary_module.is_summary_ask(asked)
         held, when_rec = when_module.decide(
-            state.when_mode, dated_part(line), state.trie,
-            anchor=filed_at if filed_at is not None else time.time(),
+            state.when_mode, dated_part(line), state.trie, anchor=asked_at,
             pinned=state.when_pinned, vector=None if strict else q_vec,
             hidden=excl or (), budget=block_words(state, line, scope_sources))
         if held:
@@ -3597,7 +3603,7 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
             summary_module.count(state.summary_stats, state.last_summary)
         memory_block = format_memory_block(state.trie, selected_idx,
                                            state.turn_labels,
-                                           state.conversation_map)
+                                           state.conversation_map, asked_at)
         n_blk = state.count_tokens(memory_block)
         if n_blk:
             tpw = n_blk / max(1, count_words(memory_block))

@@ -41,8 +41,11 @@ the conversation rows a window holds out. Groups:
      window holds out under off and clears on a mode; a time that does
      not read is refused; the census counts every turn looked at; and
      /stats prints the window and the census.
+  E. THE TURN'S OWN TIME - a scripted run whose items carry timestamps
+     tells the model how long ago a row was said counted from the
+     item's time and not from the day the run is made.
 
-Groups A and B need no encoder; C and D need the BGE encoder
+Groups A and B need no encoder; the others need the BGE encoder
 (downloaded to the HF cache on first use). CPU is the default device;
 the run takes about a minute.
 
@@ -53,8 +56,9 @@ Usage:
 import argparse
 import io
 import json
+import re
 import sys
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -569,6 +573,27 @@ def check_command_census(tmp, tok, mdl, device):
           "the window and the census")
 
 
+def labels_of(prompt):
+    return re.findall(r"^\[from the earlier conversation — (.*)\]$",
+                      block_of(prompt), re.M)
+
+
+def check_own_time(tmp, tok, mdl, device):
+    from salt.chat import cli
+    st = chat_session(tmp / "e", tok, mdl, device, ["--when", "off"])
+    path = tmp / "turns.json"
+    path.write_text(json.dumps([
+        {"question": UNDATED, "timestamp": "2023-05-25T15:20"}]))
+    with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+        cli.run_turns(st, cli.load_turns(str(path)))
+    ages = {int(t): age for t, age in re.findall(
+        r"turn (\d+), \w+, (.*)", "\n".join(labels_of(st.runner.prompts[-1])))}
+    assert {ages[t] for t in ages if t < 6} == {"17d ago"}, ages
+    assert {ages[t] for t in ages if t >= 6} == {"2h ago"}, ages
+    print("E. own time: a scripted item with a timestamp counts the age of "
+          "every row from that time")
+
+
 def main():
     import shutil
     import tempfile
@@ -584,6 +609,7 @@ def main():
         tok, mdl = load_bge(BGE_MODEL, args.device)
         check_flag(tmp, tok, mdl, args.device)
         check_command_census(tmp, tok, mdl, args.device)
+        check_own_time(tmp, tok, mdl, args.device)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("PASS")
