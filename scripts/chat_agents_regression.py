@@ -5851,6 +5851,134 @@ def boss_roster(url, tmp, **kw):
                     entries=(worker, boss))
 
 
+def check_lost_planner(tmp, tok, mdl):
+    """An orchestrator that stops in the middle of a turn: the session's
+    own model goes on from the step that failed."""
+    from salt.agents import protocol as P
+
+    def directive(**said):
+        return json.dumps({"version": P.SCHEMA, **said})
+
+    plan = directive(action="delegate", subtasks=[
+        {"id": "1", "task": "size it", "target": "w"}])
+    enough = directive(action="answer", answer="enough")
+    ask = "what size battery does that argue for"
+    final = "A 9 kWh bank covers the evening."
+    note = "note: boss gave no answer{}, so fake goes on with this turn\n"
+
+    def session(cid, boss, w_url, ours, *flags, **kw):
+        roster = boss_roster(boss.url, tmp, **kw)
+        roster = R.Roster(path=roster.path, entries=(
+            delegation_roster(w_url, tmp).entries[0], roster.entries[1]))
+        state = replayed_state(tmp, cid, tok, mdl, turns=(), roster=roster,
+                               flags=flags)
+        state.runner.canned = CannedReplies(ours)
+        return measured_runner(state, iter(range(111, 999)))
+
+    def gone_after(calls, boss, state):
+        runner = state.worker("boss").ready()
+        answer, made = runner.stream_chat, []
+
+        def stream_chat(messages, **over):
+            if len(made) == calls:
+                boss.stop()
+            made.append(1)
+            return answer(messages, **over)
+
+        runner.stream_chat = stream_chat
+
+    def stamped(state, cid):
+        assert state.tail[-1]["content"] == final, (cid, state.tail[-1])
+        assert events_of(state)[-1]["model"] == "test/fake", (
+            f"{cid}: the reply of the session's own model was stamped "
+            f"{events_of(state)[-1]['model']!r}")
+
+    with Stub(cards=CARDS, pieces=("Nine kilowatt hours.",)) as w:
+        for cid, calls, ours, planned, flags in (
+                ("lost_plan", 0, [plan, final], 1, ("--agent",)),
+                ("lost_answer", 0, [directive(action="answer",
+                                              answer=final)], 1, ()),
+                ("lost_round", 1, [enough, final], 2,
+                 ("--agent-rounds", "2")),
+                ("lost_write_up", 1, [final], 1, ())):
+            with Stub(cards=CARDS, guided=HONOR, usage=True,
+                      canned=CannedReplies([plan] * calls)) as boss:
+                state = session(cid, boss, w.url, ours, *flags)
+                gone_after(calls, boss, state)
+                try:
+                    out = typed_line(
+                        state, ask if state.agent_mode else f"/agent {ask}")
+                    assert out.count(note.format("")) == 1, out
+                    assert final in out, (cid, out)
+                    assert len(state.runner.prompts) == len(ours), (
+                        cid, len(state.runner.prompts))
+                    stamped(state, cid)
+                    cost = TRACE.read(state.trie.cache_dir).rounds[-1][
+                        "planning"]
+                    assert cost["calls"] == planned, (cid, cost)
+                    assert (cost["prompt_tokens"] == 111) == (calls == 0), (
+                        cid, cost)
+                finally:
+                    with redirect_stdout(io.StringIO()):
+                        cli.close_ingest(state)
+
+        # one that stays down is given up on until a probe finds it back
+        with Stub(cards=CARDS, guided=HONOR, canned=CannedReplies(
+                [plan, final, directive(action="answer",
+                                        answer=final)])) as boss:
+            state = session("lost_and_back", boss, w.url, [plan, final] * 4)
+            gone_after(0, boss, state)
+            try:
+                heard = [agent_line(state, f"/agent {ask}") for _ in range(3)]
+                assert all(final in out for out in heard), heard
+                assert ["note: boss" in out for out in heard] == [
+                    True, True, False], heard
+                assert "planning with fake ..." in heard[2], heard[2]
+                boss.start()
+                assert "planning with fake" in agent_line(state,
+                                                          f"/agent {ask}")
+                agent_line(state, "/worker probe boss")
+                out = agent_line(state, f"/agent {ask}")
+                assert "planning with boss ..." in out and final in out, out
+                assert events_of(state)[-1]["model"] == "some/model", out
+                out = agent_line(state, f"/agent {ask}")
+                assert "to hand out" not in out and final in out, out
+                assert events_of(state)[-1]["model"] == "some/model", (
+                    "an answer it gave itself lost its name")
+            finally:
+                with redirect_stdout(io.StringIO()):
+                    cli.close_ingest(state)
+
+        # one that goes quiet is waited for as long as its entry says
+        with Stub(cards=CARDS, guided=HONOR, pieces=(), stall=0.8) as boss:
+            state = session("quiet_boss", boss, w.url, [plan, final],
+                            timeout_s=0.3)
+            try:
+                out = agent_line(state, f"/agent {ask}")
+                assert note.format(" (worker 'boss' sent nothing for 0.3s, "
+                                   "so the call was given up on)") in out, out
+                assert final in out, out
+                stamped(state, "quiet_boss")
+            finally:
+                with redirect_stdout(io.StringIO()):
+                    cli.close_ingest(state)
+
+    # a round nobody could help with is answered by the session's own
+    # model, whoever planned it
+    with Stub(cards=CARDS, guided=HONOR,
+              canned=CannedReplies([plan])) as boss:
+        state = session("no_help", boss, f"http://127.0.0.1:{closed_port()}",
+                        [final])
+        try:
+            out = agent_line(state, f"/agent {ask}")
+            assert "planning with boss ..." in out, out
+            assert "nothing came back" in out and "note:" not in out, out
+            stamped(state, "no_help")
+        finally:
+            with redirect_stdout(io.StringIO()):
+                cli.close_ingest(state)
+
+
 def check_roster_orchestrator(tmp, tok, mdl):
     """Which model plans a turn when the roster names one for it."""
     from salt.agents import orchestrator as O
@@ -5970,11 +6098,14 @@ def check_roster_orchestrator(tmp, tok, mdl):
     finally:
         with redirect_stdout(io.StringIO()):
             cli.close_ingest(state)
+    check_lost_planner(tmp, tok, mdl)
     print("53. the roster orchestrator: a turn plans with the model the "
           "roster names for it, under that entry's own settings and a "
           "schema its server accepts, and the reply is stamped with it; "
           "one that is not answering falls back to the session's own "
-          "model and says which planned")
+          "model and says which planned; one that stops during the plan, "
+          "the second round or the write-up costs the turn a note, not "
+          "its reply, and plans again once a probe finds it back")
 
 
 def three_worker_roster(urls, tmp):
@@ -6246,11 +6377,34 @@ def check_partial_failure(tmp, tok, mdl):
         finally:
             with redirect_stdout(io.StringIO()):
                 cli.close_ingest(state)
+
+    # a piece for a worker that was never up is answered by one that is,
+    # alone in its plan or beside others
+    with Stub(cards=CARDS, pieces=(said,)) as w:
+        roster = R.Roster(path="r.json", entries=(
+            attach_entry("gone", f"http://{HOST}:{free_port()}"),
+            spawn_entry(tmp, "idle")) + delegation_roster(w.url, tmp).entries)
+        for targets in (("gone",), ("gone", "idle", "w")):
+            plan_json = json.dumps(
+                {"version": P.SCHEMA, "action": "delegate",
+                 "subtasks": [{"id": str(i), "task": f"part {i}",
+                               "target": t} for i, t in enumerate(targets)]})
+            state = canned_state(tmp, f"never_up_{len(targets)}", tok, mdl,
+                                 [plan_json, final], roster)
+            try:
+                out = agent_line(state, f"/agent {ask}")
+                rec = T.read(state.trie.cache_dir).rounds[0]
+                assert [(p["target"], p["status"]) for p in rec["pieces"]] \
+                    == [("w", "ok")] * len(targets), (rec["pieces"], out)
+            finally:
+                with redirect_stdout(io.StringIO()):
+                    cli.close_ingest(state)
     print("55. partial failure: the write-up is told how many pieces "
           "answered before it reads any of them, a round where none did "
           "answers the turn from its own memory instead of writing up "
-          "nothing, and the trace and /stats both say which turns those "
-          "were")
+          "nothing, the trace and /stats both say which turns those "
+          "were, and a piece for a worker that was never up is answered by "
+          "one that is")
 
 
 def plain_line(state, line):
@@ -9495,6 +9649,21 @@ def check_retarget(tmp):
     assert failure_status(Cold(), WorkerError("refused the request")) == \
         "error", "a server that answered with an error read as unreachable"
 
+    # the same for a worker that was never up: the client that could not
+    # open reports the refusal two causes deep, and a spawn entry nobody
+    # started has no address to refuse. One that answers with another
+    # model is up
+    with Stub(cards=[{"id": "another/model"}]) as s:
+        st = _FakeState(tmp, [
+            attach_entry("gone", f"http://{HOST}:{free_port()}"),
+            spawn_entry(tmp, "idle"), attach_entry("other", s.url)])
+        st.delegation_seq = 0
+        for name, status in (("gone", "dead"), ("idle", "dead"),
+                             ("other", "error")):
+            got = D.delegate(st, D.DelegationRequest(task="t", target=name),
+                             context=D.DelegationContext())
+            assert got.status == status, (name, got.status, got.error)
+
     class Handle:
         def __init__(self, entry, open_=True):
             self.entry = entry
@@ -9592,7 +9761,8 @@ def check_retarget(tmp):
     finally:
         O.delegate, O.build_context = real, select
     print("84. re-targeting: a piece that went quiet, found its worker "
-          "dead or could not connect at all is re-run once on different "
+          "dead or never started or could not connect at all is re-run "
+          "once on different "
           "weights with the first attempt's fate written on the answer, "
           "personas on the same worker never count as different, a spent "
           "turn buys no retry, and the plan's order and length hold")

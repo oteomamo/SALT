@@ -23,8 +23,8 @@ from pathlib import Path
 from salt.agents.policy import selection_kwargs
 from salt.agents.protocol import reply_text
 from salt.agents.thinking import ThinkGuard, gen_kwargs, settle
-from salt.agents.worker import (DEAD, WorkerError, is_connection_error,
-                                is_read_timeout)
+from salt.agents.worker import (DEAD, NotRunning, WorkerError,
+                                is_connection_error, is_read_timeout)
 
 INSTRUCTIONS_PATH = Path(__file__).resolve().parent / "worker_instructions.md"
 FALLBACK_INSTRUCTIONS = (
@@ -342,13 +342,15 @@ def failure_status(handle, exc):
     a round that can offer it to somebody else should: the first
     casualty of a worker that vanished is the safest thing there is to
     ask again, for the same reason a refused connection is the one
-    shape a call retries by itself.
+    shape a call retries by itself. The refusal can be several causes
+    deep, and a worker nobody started has no address to refuse at all.
     """
-    cause = getattr(exc, "__cause__", None)
-    if is_read_timeout(cause):
-        return "timeout"
-    if is_connection_error(exc) or is_connection_error(cause):
-        return "dead"
+    while exc is not None:
+        if is_read_timeout(exc):
+            return "timeout"
+        if is_connection_error(exc) or isinstance(exc, NotRunning):
+            return "dead"
+        exc = exc.__cause__
     return "dead" if handle.state == DEAD else "error"
 
 
@@ -385,7 +387,7 @@ def delegate(state, req, context=None, seq=None, off_thread=False,
     # opened here rather than left to handle.call, because the window and
     # the tokenizer that size this call live on the runner. A worker that
     # will not open is left to call() below, which reports why
-    runner = handle.opened()
+    runner = handle.opened() or handle.runner
     overrides = call_overrides(handle.entry, req, runner)
     if runner is not None:
         messages, note = fit_messages(runner, messages, req, overrides)

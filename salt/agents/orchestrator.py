@@ -1222,9 +1222,9 @@ def round_record(ask, directive, results, text, outcome=None, started=None,
                  t_end=time.time())
 
 
-def writing_endpoint(state, endpoint=None):
-    endpoint = (orchestrator_endpoint(state, SYNTHESIS_GEN,
-                                      thinking.WRITEUP)
+def writing_endpoint(state, endpoint=None, own=False):
+    pick = main_endpoint if own else orchestrator_endpoint
+    endpoint = (pick(state, SYNTHESIS_GEN, thinking.WRITEUP)
                 if endpoint is None else endpoint)
     if endpoint is None:
         raise OrchestratorError(

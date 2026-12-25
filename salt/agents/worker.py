@@ -72,6 +72,10 @@ class WorkerError(Exception):
     """A worker could not be reached, opened, or used."""
 
 
+class NotRunning(WorkerError):
+    """A spawn entry whose server nobody has started."""
+
+
 def on_main_thread():
     """Whether this is the thread a session dispatches on."""
     return threading.current_thread() is threading.main_thread()
@@ -623,6 +627,9 @@ class WorkerHandle:
         then calls, and counting both halves would spend the whole
         two-failure allowance on a single attempt.
         """
+        if self.state == DEAD and self.runner is not None:
+            # the client of a server that was given up on is no sign of life
+            return None
         try:
             with self._lock:
                 return self._open(note=False)
@@ -784,7 +791,7 @@ class WorkerHandle:
         if self.runner is not None:
             return self.runner
         if self.url is None:
-            raise WorkerError(
+            raise NotRunning(
                 f"worker {self.name!r} is a spawn entry and nothing is "
                 f"running for it yet")
         if not self.cfg:

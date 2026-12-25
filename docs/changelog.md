@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.164
+## 3.0.0 - 3.0.165
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -544,6 +544,10 @@ the details, and the 2.11 section below lists each step.
   `@coder` and `@chat`, now work when typed, with or without a roster.
   They answer a turn or take an `/offload` task, and `/worker` says
   whose weights they run on.
+- **3.0.165** In a planned turn, a piece given to a worker that was
+  never started or never answered is re-run on another worker instead of
+  being lost. When the model a roster names to plan the turns stops, the
+  session's own model takes over in the same turn and says so.
 
 ## 2.11.0 - 2.11.123
 

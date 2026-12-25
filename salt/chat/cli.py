@@ -36,7 +36,7 @@ import time
 import weakref
 from collections import Counter, namedtuple
 from datetime import datetime
-from itertools import groupby
+from itertools import chain, groupby
 from pathlib import Path
 
 import torch
@@ -55,7 +55,8 @@ from salt.agents.personas import (CHAT_WORKER, PersonaError, bind,
                                   load_personas, sample_dir)
 from salt.agents.worker import (BUSY, ChatHandle, DEAD, PersonaHandle,
                                 WorkerError, WorkerHandle, capability_line,
-                                check_records, schema_smoke)
+                                check_records, is_connection_error,
+                                schema_smoke)
 from salt.chat.folder import (BGE_MODEL, SESSIONS_DIR, fresh_conversation_id,
                               parse_memory_cap, valid_session_id)
 from salt.chat.ingest import IngestWorker, failure_note, left_behind
@@ -1409,7 +1410,7 @@ def worker_turn(state, line):
     except RosterError as exc:
         print(exc)
         return
-    runner = handle.opened()
+    runner = handle.opened() or handle.runner
     if runner is None and state.runner is not None:
         print(f"worker {handle.name!r} is not reachable: "
               f"{handle.last_error or 'nothing is serving it yet'}")
@@ -1690,6 +1691,9 @@ class AgentRound:
         # of a later call would stand where these are
         self.writer = None
         self.written = {}
+        # whose words the reply is, which the turn is stamped with. None
+        # is the session's own model
+        self.author = None
         self.calls = []
         self.planning = {}
         # how many rounds of delegating this turn took, and what asking
@@ -1729,6 +1733,24 @@ class AgentRound:
         """What a call to this endpoint carries of the conversation."""
         return round_context(state, endpoint.runner, endpoint.reply_tokens,
                              base, self.recent, memory_block)
+
+    def ask(self, state, call):
+        """What ``call`` gets from the model that plans this turn. One
+        from the roster that fails is given up on for the rest of the
+        turn, and the session's own model is asked the same."""
+        answered = tuple(getattr(self.endpoint.send, "usage", ()))
+        try:
+            return call(self.endpoint)
+        except Exception as exc:
+            lost = self.endpoint
+            if lost.main:
+                raise
+            self.calls.extend(answered)
+            self.endpoint = orchestrator.main_endpoint(state)
+            why = "" if is_connection_error(exc) else f" ({exc})"
+            print(printable(f"  note: {lost.label} gave no answer{why}, so "
+                            f"{self.endpoint.label} goes on with this turn"))
+            return call(self.endpoint)
 
     def check(self, state, draft, material):
         """One verification call after the write-up, when this session
@@ -1775,7 +1797,7 @@ class AgentRound:
                   for issue in got.issues]
         print(printable("\n" + "\n".join(lines)), end="", flush=True)
 
-    def take_another(self, state, endpoint, started):
+    def take_another(self, state, started):
         """One more round, if the turn is allowed one and the
         orchestrator wants it.
 
@@ -1795,18 +1817,22 @@ class AgentRound:
         if orchestrator.charged(self.results) >= limit:
             return
 
-        def asked(pieces):
-            return orchestrator.follow_up_messages(
-                self.task, pieces, endpoint.capability,
-                orchestrator.targets_for(state, self.allowed), limit=limit)
-        shown = fit_results(endpoint.runner, endpoint.reply_tokens,
-                            self.results, asked)
-        recent, attached, _ = self.context(state, endpoint, asked(shown))
-        more = orchestrator.follow_up(state, self.task, shown,
-                                      endpoint, allowed=self.allowed,
-                                      recent=recent, attached=attached,
-                                      limit=limit)
-        self.note_cost(state, endpoint)
+        def follow_up(endpoint):
+            def asked(pieces):
+                return orchestrator.follow_up_messages(
+                    self.task, pieces, endpoint.capability,
+                    orchestrator.targets_for(state, self.allowed),
+                    limit=limit)
+            shown = fit_results(endpoint.runner, endpoint.reply_tokens,
+                                self.results, asked)
+            recent, attached, _ = self.context(state, endpoint, asked(shown))
+            return orchestrator.follow_up(state, self.task, shown, endpoint,
+                                          allowed=self.allowed,
+                                          recent=recent, attached=attached,
+                                          limit=limit)
+
+        more = self.ask(state, follow_up)
+        self.note_cost(state, self.endpoint)
         self.extra_failures = more.failures
         if not more.directive.delegates:
             return
@@ -1837,29 +1863,34 @@ class AgentRound:
 
     def __call__(self, state, messages, memory_block):
         started = time.time()
-        endpoint = (orchestrator.orchestrator_endpoint(state)
-                    if self.endpoint is None else self.endpoint)
+        if self.endpoint is None:
+            self.endpoint = orchestrator.orchestrator_endpoint(state)
         # named out loud: with a roster orchestrator down, the round
         # falls back to the session's own model, and which model made
         # the plan is the first thing anybody reading this wants
-        self.say(f"planning with {endpoint.label} ...")
+        self.say(f"planning with {self.endpoint.label} ...")
         self.recent = messages[1:-1]
-        recent, attached, block = self.context(
-            state, endpoint, orchestrator.planning_messages(
-                endpoint.capability, self.task,
-                targets=orchestrator.targets_for(state, self.allowed)),
-            memory_block)
-        outcome = orchestrator.plan(state, self.task, block,
-                                    endpoint=endpoint, allowed=self.allowed,
-                                    recent=recent, attached=attached,
-                                    limit=self.limits.max_delegations_per_turn)
-        self.note_cost(state, endpoint)
+
+        def plan(endpoint):
+            recent, attached, block = self.context(
+                state, endpoint, orchestrator.planning_messages(
+                    endpoint.capability, self.task,
+                    targets=orchestrator.targets_for(state, self.allowed)),
+                memory_block)
+            return orchestrator.plan(
+                state, self.task, block, endpoint=endpoint,
+                allowed=self.allowed, recent=recent, attached=attached,
+                limit=self.limits.max_delegations_per_turn)
+
+        outcome = self.ask(state, plan)
+        self.note_cost(state, self.endpoint)
         directive = outcome.directive
         pieces = []
         try:
             if not directive.subtasks:
                 said = protocol.reply_text(directive.answer or "")
                 if said:
+                    self.author = self.endpoint
                     pieces.append(said)
                     yield said
                 else:
@@ -1872,7 +1903,7 @@ class AgentRound:
                 state, directive, self.limits, self.note,
                 switches=turn_switch_values(state), allowed=self.allowed)
             file_round(state, self.results)
-            self.take_another(state, endpoint, started)
+            self.take_another(state, started)
             if any(r.status == "aborted" for r in self.results):
                 raise KeyboardInterrupt  # it ends the turn, not one piece
             if not orchestrator.usable(self.results):
@@ -1880,23 +1911,29 @@ class AgentRound:
                                                 "nothing came back")
                 return
             self.say("  writing it up ...")
-            writer = self.writer = orchestrator.writing_endpoint(state)
-            shown = fit_results(
-                writer.runner, writer.reply_tokens, self.results,
-                lambda pieces: orchestrator.synthesis_messages(self.task,
-                                                               pieces))
-            if shown is not self.results:
-                print("  note: the helpers' answers do not fit the write-up "
-                      "whole, so the longest were cut")
-            recent, attached, material = self.context(
-                state, writer,
-                orchestrator.synthesis_messages(self.task, shown),
-                memory_block)
-            stream = orchestrator.synthesis_stream(
-                state, self.task, shown, material, endpoint=writer,
-                recent=recent, attached=attached)
+
+            def write(planner):
+                writer = self.writer = self.author = (
+                    orchestrator.writing_endpoint(state, own=planner.main))
+                shown = fit_results(
+                    writer.runner, writer.reply_tokens, self.results,
+                    lambda pieces: orchestrator.synthesis_messages(self.task,
+                                                                   pieces))
+                if shown is not self.results:
+                    print("  note: the helpers' answers do not fit the "
+                          "write-up whole, so the longest were cut")
+                recent, attached, material = self.context(
+                    state, writer,
+                    orchestrator.synthesis_messages(self.task, shown),
+                    memory_block)
+                stream = orchestrator.synthesis_stream(
+                    state, self.task, shown, material, endpoint=writer,
+                    recent=recent, attached=attached)
+                return next(stream, ""), stream, material
+
+            first, stream, material = self.ask(state, write)
             try:
-                for piece in stream:
+                for piece in chain((first,), stream):
                     pieces.append(piece)
                     yield piece
             finally:
@@ -1905,8 +1942,9 @@ class AgentRound:
                 # one holds its own numbers, and the session's own model
                 # leaves them on the runner it streamed through
                 self.written = round_cost(
-                    writer, [getattr(state.runner, "last_engine_stats", None)]
-                    if writer.main else ())
+                    self.writer,
+                    [getattr(state.runner, "last_engine_stats", None)]
+                    if self.writer.main else ())
             # the reply is out; an interrupt above skips this whole call
             self.check(state, "".join(pieces), material)
         finally:
@@ -1917,7 +1955,7 @@ class AgentRound:
             # what this turn kept rather than what streamed past. A
             # reasoning orchestrator's working is most of the stream and
             # none of the reply
-            self.planning = round_cost(endpoint, self.calls)
+            self.planning = round_cost(self.endpoint, self.calls)
             self.record = orchestrator.round_record(
                 self.task, directive, self.results,
                 protocol.reply_text("".join(pieces)),
@@ -2047,10 +2085,7 @@ def run_agent_turn(state, task, quiet=False, decision=None):
                         quiet=quiet,
                         allowed=None if decision is None else decision.targets)
     routed = route_record(state) if decision is not None else {}
-    reply = chat_turn(state, task, reply_fn=round_,
-                      reply_model_id=getattr(endpoint, "model_id", None),
-                      reply_tokenizer=getattr(endpoint, "tokenizer", None),
-                      reply_label=AGENT_LABEL)
+    reply = chat_turn(state, task, reply_fn=round_, reply_label=AGENT_LABEL)
     file_trace(state, round_.record, routed, round_.planning)
     if (reply == "" and state.last_end != "interrupted"
             and thinking.opens_thinking(state.last_reply_raw)):
@@ -3924,6 +3959,9 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
     extra.update(hold_extra(state))
     if state.last_end in ("length", "interrupted"):
         extra["reply_end"] = state.last_end
+    author = getattr(reply_fn, "author", None)
+    if author is not None:
+        reply_model_id, reply_tokenizer = author.model_id, author.tokenizer
     try:
         state.kvtrace.record_turn(
             tokenizer=reply_tokenizer or state.runner.tokenizer,

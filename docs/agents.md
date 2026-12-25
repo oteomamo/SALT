@@ -372,7 +372,8 @@ gets one more try, on a different set of weights: another worker, or a
 persona riding one, whichever opens right now. A call that could not
 connect at all counts as dead here from the first one, before the two
 failures that condemn the worker, because nothing arrived and so nothing
-is duplicated by asking somebody else. Two personas on one
+is duplicated by asking somebody else. So does a spawn entry whose
+server nobody has started. Two personas on one
 worker never count as different, since they are one queue under two
 names, and a turn whose route named its helpers asks only those. The
 re-run's answer stands in the piece's place with the first attempt's
@@ -432,14 +433,14 @@ you to the prompt with the worker ready for the next task. Whatever the
 worker had said by then is still shown.
 
 A delegation ends in one of five ways, and the status line says which:
-`ok` when the worker answered, `timeout` when it went quiet mid-reply and
-is still usable, `dead` when nothing was reached at all, whether the
-worker was already given up on or the connection was refused outright,
-`aborted` when you interrupted it, and `error` for everything else,
-including a server that answered the request with an error. Only `ok` leaves anything behind. A
-delegation that ended any other way never touches the conversation's
-memory, even with `--offload-ingest` on, because there is no answer to
-remember.
+`ok` when the worker answered, `timeout` when it went quiet mid-reply
+and is still usable, `dead` when nothing was reached at all, whether the
+worker was already given up on, was never started, or refused the
+connection outright, `aborted` when you interrupted it, and `error` for
+everything else, including a server that answered the request with an
+error. Only `ok` leaves anything behind. A delegation that ended any
+other way never touches the conversation's memory, even with
+`--offload-ingest` on, because there is no answer to remember.
 
 Every delegation is written to `delegations.jsonl` in the session folder,
 one line each: which worker it went to, the task, how much context it was
@@ -577,7 +578,11 @@ orchestrator is an endpoint, not a change of chat model: `/model` is
 untouched and the conversation still belongs to the model it started
 with. A roster can name at most one, and one that is not running costs
 the round nothing, since the session's own model plans instead and the
-turn says which one did.
+turn says which one did. One that stops before the reply has begun costs
+the turn a note and nothing more: the session's own model goes on from
+the step that failed, and the reply is stamped with the model that wrote
+it. One that stops halfway through the reply ends the turn with an
+error, as the chat model itself would.
 
 Either way, whether a schema can be used is a question about the wire
 and is asked of it. A model served over HTTP, which is the chat model
