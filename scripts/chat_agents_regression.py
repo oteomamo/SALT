@@ -9915,6 +9915,9 @@ ALWAYS_TEMPLATE = CHATML + "<think>\n{% endif %}"
 TOGGLE_TEMPLATE = CHATML + ("{% if enable_thinking is defined and "
                             "enable_thinking is false %}<think>\n\n</think>"
                             "\n\n{% else %}<think>\n{% endif %}{% endif %}")
+OPT_IN_TEMPLATE = CHATML + ("{% if enable_thinking is defined and "
+                            "enable_thinking is true %}<think>\n{% endif %}"
+                            "{% endif %}")
 
 
 def templated(template, t=None):
@@ -9953,7 +9956,12 @@ def check_template_opened(tmp, tok, mdl):
                    "gen": {runner_mod.TEMPLATE_KEY: {"enable_thinking":
                                                      False}}})
         roster = delegation_roster(s.url, tmp)
-        roster = R.Roster(path=roster.path, entries=roster.entries + (kept,))
+        spoken = tuple(R.RosterEntry(
+            name=name, alias="stub", role="worker", server_url=s.url,
+            model=roster.entries[0].model, think=think)
+            for name, think in (("w3", False), ("w4", True)))
+        roster = R.Roster(path=roster.path,
+                          entries=roster.entries + (kept,) + spoken)
         state = canned_state(tmp, "opened_agent", tok, mdl, [answer_json],
                              roster)
         try:
@@ -9974,6 +9982,33 @@ def check_template_opened(tmp, tok, mdl):
             assert state.tail[-1]["content"] == capped, (
                 "the worker's own template settings were not the ones read")
 
+            # what the entry says about thinking goes out with a turn as
+            # it does with a task, and decides how the reply is read
+            def prompt_end(name):
+                sent = state.worker(name).runner.tokenizer.decode(
+                    s.httpd.last_payload["prompt"])
+                return sent.replace(" ", "").rpartition("assistant")[2]
+
+            for name, template, end, content in (
+                    ("w3", TOGGLE_TEMPLATE, "<think></think>", capped),
+                    ("w4", OPT_IN_TEMPLATE, "<think>", None)):
+                templated(template, state.worker(name).opened().tokenizer)
+                offload_line(state, f"@{name} size the bank")
+                assert prompt_end(name) == end, prompt_end(name)
+                tail = list(state.tail)
+                said = worker_turn_line(state, f"@{name} and for the autumn")
+                assert prompt_end(name) == end, (
+                    f"@{name} asked {prompt_end(name)!r} where /offload "
+                    f"asks {end!r}")
+                if content is None:
+                    assert state.tail == tail, state.tail[-1]
+                    assert said.count(cli.THINK_HINT.format(
+                        knob=cli.limit_knob(name),
+                        toggle=cli.WORKER_THINK_TOGGLE)) == 1, said
+                else:
+                    assert state.tail[-1]["content"] == content, said
+                    assert "inside its reasoning" not in said, said
+
             state.runner.tokenizer = templated(ALWAYS_TEMPLATE)
             said = agent_line(state, f"/agent {ask}")
             assert state.tail[-1]["content"] == "about 9 kWh", (
@@ -9989,7 +10024,8 @@ def check_template_opened(tmp, tok, mdl):
                 cli.close_ingest(state)
     print("91. template-opened replies: a worker whose template opens the "
           "block has a capped reply kept out of the tail and memory with "
-          "one hint, its own template settings decide, a plan with no "
+          "one hint, its own template settings decide, @NAME sends the "
+          "think setting of its roster entry as /offload does, a plan with no "
           "closer still parses and an /agent answer stays whole on a chat "
           "model whose template opens the block")
 @contextmanager

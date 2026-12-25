@@ -235,7 +235,9 @@ Some models write their working before their answer, and a few of those
 let a caller decide per call whether to. An entry can say which it wants
 with `"think": true` or `"think": false`. Leaving the key out is the
 default and means the entry sends no thinking setting at all, which is
-the same prompt it has always sent.
+the same prompt it has always sent. The setting holds for everything the
+model is asked here: a task you hand over, a piece of a plan, and a line
+that starts with `@name`.
 
 The key is a request, not a promise. A model whose chat template has no
 such setting is unaffected by it, and one that always reasons keeps
@@ -249,7 +251,8 @@ window size the call. A smaller number is refused when the roster loads,
 with the entry named and the fix in the message. The reason is that a
 model writing its working into a reply sized for a chat answer spends
 the whole of it on the working, and what comes back never reaches the
-answer.
+answer. A line that starts with `@name` is an ordinary chat reply and is
+not sized from the window, so name the number if you use such lines.
 
 An entry that names no `max_tokens` at all is sized from the window the
 endpoint is actually serving. A helper's answer may take a quarter of

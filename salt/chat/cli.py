@@ -46,7 +46,8 @@ from salt.agents import (ledger, orchestrator, policy, protocol, provision,
 from salt.agents import snapshot as snapshot_module
 from salt.agents.snapshot import snapshot
 from salt.agents.delegate import (DelegationRequest, build_context,
-                                  close_quietly, count_tokens, delegate)
+                                  call_overrides, close_quietly,
+                                  count_tokens, delegate)
 from salt.agents.roster import (SCHEMA_CAPABLE, UNPROBED, RosterError,
                                 check_placement, entry_cards,
                                 gpu_free_fractions, load_roster)
@@ -1331,19 +1332,15 @@ def offload_command(state, rest, again=False):
         print(exc)
 
 
-def worker_stream(handle):
-    """A reply_fn that answers this turn from a worker.
+def worker_stream(handle, over):
+    """A reply_fn that answers this turn from a worker, under the
+    settings in ``over``.
 
     The prompt is the turn's own, assembled for the chat model and sent
     unchanged, because what makes this a turn rather than a delegation
     is that the session did not rearrange itself for the answerer.
     """
     def reply(state, messages, memory_block):
-        over = {}
-        if handle.entry.max_tokens is not None:
-            over["max_new_tokens"] = int(handle.entry.max_tokens)
-        if handle.entry.temperature is not None:
-            over["temperature"] = float(handle.entry.temperature)
         for piece in handle.call(messages, **over):
             yield piece
     return reply
@@ -1373,10 +1370,12 @@ def worker_turn(state, line):
         print(f"worker {handle.name!r} is not reachable: "
               f"{handle.last_error or 'nothing is serving it yet'}")
         return
-    return chat_turn(state, question, reply_fn=worker_stream(handle),
+    over = call_overrides(handle.entry, DelegationRequest(task=question))
+    return chat_turn(state, question, reply_fn=worker_stream(handle, over),
                      reply_model_id=handle.cfg.get("hf_id"),
                      reply_tokenizer=getattr(runner, "tokenizer", None),
-                     reply_label=handle.name, reply_runner=runner)
+                     reply_label=handle.name, reply_runner=runner,
+                     reply_gen=over)
 
 
 def ingest_result(state, req, result):
@@ -3595,6 +3594,7 @@ THINK_HINT = ("note: the reply ended inside its reasoning, so it was not "
               "kept - raise {knob}{toggle}")
 THINK_TOGGLE = (" or set gen.chat_template_kwargs {{\"enable_thinking\": "
                 "false}} in the {alias} registry entry")
+WORKER_THINK_TOGGLE = ' or say "think": false there'
 LIMIT_HINT = ("note: the reply stopped at its limit of {limit} tokens - ask "
               "for the rest, or raise {knob}")
 
@@ -3613,15 +3613,15 @@ def with_reply_limit(cfg, limit):
     return {**cfg, "gen": {**(cfg.get("gen") or {}), "max_new_tokens": limit}}
 
 
-def template_render(state, runner, off=False):
+def template_render(state, runner, off=False, gen=None):
     """The fixed probe as this runner's template renders it, with
-    thinking asked off when ``off``. Rendered once per tokenizer and
-    settings."""
+    thinking asked off when ``off``. ``gen`` is what the call itself
+    asked for. Rendered once per tokenizer and settings."""
     tok = getattr(runner, "tokenizer", None)
     if tok is None:
         return None
-    kwargs = ((getattr(runner, "cfg", None) or {}).get("gen")
-              or {}).get(TEMPLATE_KEY)
+    kwargs = {**((getattr(runner, "cfg", None) or {}).get("gen") or {}),
+              **(gen or {})}.get(TEMPLATE_KEY)
     if off:
         kwargs = dict(kwargs or {}, **{thinking.KEY: False})
     try:
@@ -3634,10 +3634,10 @@ def template_render(state, runner, off=False):
     return seen[key]
 
 
-def template_opened(state, runner):
+def template_opened(state, runner, gen=None):
     """Whether this runner's template opens a think block in front of
     the reply."""
-    text = template_render(state, runner)
+    text = template_render(state, runner, gen=gen)
     return text is not None and thinking.opens_thinking(text)
 
 
@@ -3653,7 +3653,7 @@ def printable(text):
 
 def chat_turn(state, line, reply_fn=None, reply_model_id=None,
               reply_tokenizer=None, reply_label=None, filed_at=None,
-              reply_runner=None):
+              reply_runner=None, reply_gen=None):
     """One turn of the conversation, from the question to what is kept.
 
     ``reply_fn(state, messages, memory_block)`` yields the answer's text
@@ -3666,8 +3666,9 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
     ingest moment, for replays of conversations that really happened
     at another time, and is the turn's own time for the window it
     searches and the ages it is shown. ``reply_runner`` is the runner
-    behind ``reply_fn``, whose template decides whether the reply began
-    inside a think block.
+    behind ``reply_fn``, whose template decides, under the call's own
+    settings in ``reply_gen``, whether the reply began inside a think
+    block.
     """
     if state.runner is None:
         print("No chat model loaded - /model <name> to load one.")
@@ -3846,7 +3847,7 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
     # writing an /agent turn up
     raw = "".join(pieces)
     source = state.runner if reply_fn is None else reply_runner
-    opened = template_opened(state, source)
+    opened = template_opened(state, source, reply_gen)
     state.last_reply_raw = thinking.reopened(raw) if opened else raw
     reply = protocol.reply_text(state.last_reply_raw)
     state.last_end = ("interrupted" if interrupted
@@ -3855,11 +3856,11 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
     if (source is not None and not reply and raw.strip()
             and not interrupted
             and thinking.opens_thinking(state.last_reply_raw)):
-        switch = (template_render(state, source)
-                  != template_render(state, source, off=True))
-        print(THINK_HINT.format(
-            knob=knob, toggle=THINK_TOGGLE.format(alias=source.alias)
-            if switch else ""))
+        switch = (template_render(state, source, gen=reply_gen)
+                  != template_render(state, source, off=True, gen=reply_gen))
+        toggle = (THINK_TOGGLE.format(alias=source.alias)
+                  if source is state.runner else WORKER_THINK_TOGGLE)
+        print(THINK_HINT.format(knob=knob, toggle=toggle if switch else ""))
     elif state.last_end == "length":
         print(LIMIT_HINT.format(limit=source.reply_limit, knob=knob))
     # no drain here (it would put a big paste's leftover encode back on

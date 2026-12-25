@@ -64,6 +64,7 @@ sys.path.insert(0, str(REPO))
 
 import numpy as np
 
+from salt.agents.roster import RosterEntry
 from salt.chat.asked import (LONG_WORDS, asked_part, dated_part,
                              search_part)
 from salt.engine.session_trie import SessionTrie
@@ -325,7 +326,9 @@ def check_inputs():
 
     def handle(state, name):
         got.append(name)
-        return SimpleNamespace(name=name, cfg={}, opened=lambda: SimpleNamespace())
+        return SimpleNamespace(
+            name=name, cfg={}, opened=lambda: SimpleNamespace(),
+            entry=RosterEntry(name=name, alias="coder", role="worker"))
 
     with mock.patch.multiple(cli, offload_handle=handle, chat_turn=files()):
         for line, want in (("@coder fix\nthis", ["coder", ("fix\nthis",)]),
