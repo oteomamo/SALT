@@ -372,6 +372,10 @@ file counts as the one of that name when it still has at least half of its
 sentences, and is kept apart from it otherwise. A file attached in full
 takes the place of the one of its name there.
 
+What a file says stays inside your message. The words that open and close
+a message in the model's own chat format, such as `<|im_end|>`, are
+broken up with a space wherever a file, a paste or a tool brings them.
+
 `--branch-stats` shows how each branch relates to the question. After
 every query turn, `/stats` lists the conversation and each attached file
 of at least three indexed sentences (a shorter one counts with the

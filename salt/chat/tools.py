@@ -25,6 +25,7 @@ from pathlib import Path
 
 from salt.agents import protocol
 from salt.chat.kvtrace import torn_line
+from salt.chat.runner import control_words, harmless
 
 HERMES, XML, MISTRAL, LLAMA = "hermes", "xml", "mistral", "llama"
 MARKS = {HERMES: "<tool_call>", XML: "<tool_call>", MISTRAL: "[TOOL_CALLS]",
@@ -531,35 +532,8 @@ def misfit(arguments, schema):
 
 
 # ── what a prompt and a screen may carry of text from outside ────────────
-_CONTROL_WORD = re.compile(r"^(<.*>|\[.*\])$", re.S)
-_ROLE_WORD = re.compile(r"tool|think|turn|im_|channel|start|end|system|user")
-
-
-def control_words(tokenizer):
-    """The words this tokenizer turns into control tokens."""
-    words = set()
-    for tok in getattr(tokenizer, "added_tokens_decoder", {}).values():
-        text = str(getattr(tok, "content", tok))
-        if len(text) > 2 and _CONTROL_WORD.match(text) and (
-                getattr(tok, "special", False) or _ROLE_WORD.search(text)):
-            words.add(text)
-    return words
-
-
-def harmless(text, words):
-    """Text from outside with every control word broken by a space, so
-    that nothing in it can end a message or open one."""
-    if not words:
-        return text
-    found = re.compile("|".join(re.escape(w) for w in
-                                sorted(words, key=len, reverse=True)))
-    while found.search(text):
-        text = found.sub(lambda m: m.group(0)[0] + " " + m.group(0)[1:], text)
-    return text
-
-
 def harmless_in(value, words):
-    """The same for every text inside a JSON value."""
+    """A JSON value with the control words in all its texts broken up."""
     if isinstance(value, str):
         return harmless(value, words)
     if isinstance(value, list):

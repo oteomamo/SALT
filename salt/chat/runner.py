@@ -15,7 +15,9 @@ backend renders identical prompts and honors the same reply headroom.
 """
 
 import gc
+import re
 import threading
+import weakref
 
 import torch
 import transformers
@@ -80,9 +82,58 @@ def _system_in_user(messages):
     return [{"role": "user", "content": text}] + rest
 
 
+_CONTROL_WORD = re.compile(r"^(<.*>|\[.*\])$", re.S)
+_ROLE_WORD = re.compile(r"tool|think|turn|im_|channel|start|end|system|user")
+_control_words = weakref.WeakKeyDictionary()
+
+
+def control_words(tokenizer):
+    """The words this tokenizer turns into control tokens."""
+    try:
+        return _control_words[tokenizer]
+    except (KeyError, TypeError):
+        pass
+    words = set()
+    for tok in getattr(tokenizer, "added_tokens_decoder", {}).values():
+        text = str(getattr(tok, "content", tok))
+        if len(text) > 2 and _CONTROL_WORD.match(text) and (
+                getattr(tok, "special", False) or _ROLE_WORD.search(text)):
+            words.add(text)
+    try:
+        _control_words[tokenizer] = words
+    except TypeError:
+        pass
+    return words
+
+
+def harmless(text, words):
+    """Text from outside with every control word broken by a space, so
+    that nothing in it can end a message or open one."""
+    if not any(w in text for w in words):
+        return text
+    found = re.compile("|".join(re.escape(w) for w in
+                                sorted(words, key=len, reverse=True)))
+    while found.search(text):
+        text = found.sub(lambda m: m.group(0)[0] + " " + m.group(0)[1:], text)
+    return text
+
+
+def quoted(tokenizer, messages):
+    """The messages with the control words in them broken up. A file, a page
+    or a pasted text rides in all of them but the model's own replies."""
+    words = control_words(tokenizer)
+    return [m if m["role"] == "assistant" or not isinstance(
+                m.get("content"), str)
+            else {**m, "content": harmless(m["content"], words)}
+            for m in messages] if words else messages
+
+
 def render_prompt(tokenizer, messages, template_kwargs=None):
     """Chat-template the messages; plain-concat fallback for models without
     a template (mirrors eval.apply_chat). Returns (text, used_chat_template).
+
+    A control word of the template in what the user, a file or a tool wrote
+    is broken up first: whatever a text says, it stays inside its message.
 
     ``template_kwargs`` are handed to the template itself, for the few
     settings a model exposes there rather than through sampling. Empty is
@@ -100,6 +151,7 @@ def render_prompt(tokenizer, messages, template_kwargs=None):
     gets that text at the top of the first user message, and for one that
     leaves it out once a tool has answered.
     """
+    messages = quoted(tokenizer, messages)
     template_kwargs = dict(template_kwargs or {})
     begun = template_kwargs.pop(BEGIN_KEY, "")
     chats, needed = [messages], ""
