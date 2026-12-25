@@ -355,7 +355,7 @@ def failure_status(handle, exc):
 
 
 def delegate(state, req, context=None, seq=None, off_thread=False,
-             stop=None, meter=None):
+             stop=None, meter=None, on_piece=None):
     """Send `req` to its worker and wait for the whole reply.
 
     Blocking: the stream is consumed to completion before this returns,
@@ -375,7 +375,8 @@ def delegate(state, req, context=None, seq=None, off_thread=False,
     same way.
     `meter` counts what this call's worker generates into the round's
     shared allowance as it streams, and it is the meter that trips
-    `stop` when the round as a whole has generated enough.
+    `stop` when the round as a whole has generated enough. `on_piece` is
+    handed the answer as it arrives.
     """
     if not req.target:
         raise DelegationError(
@@ -416,6 +417,8 @@ def delegate(state, req, context=None, seq=None, off_thread=False,
     try:
         for piece in () if cut else stream:
             pieces.append(piece)
+            if on_piece is not None:
+                on_piece(piece)
             if meter is not None:
                 meter.add(piece)
             if guard.add(piece):

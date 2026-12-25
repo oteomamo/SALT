@@ -112,8 +112,8 @@ def load_persona(path):
     PersonaError with the file, the field, and the fix."""
     p = Path(path)
     try:
-        text = p.read_text(encoding="utf-8")
-    except OSError as exc:
+        text = p.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as exc:
         raise PersonaError(f"Cannot read persona {p}: {exc}") from exc
     facts, at = _facts(p, text.splitlines())
     name = facts.get("name")

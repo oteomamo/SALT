@@ -739,11 +739,14 @@ def check_control_codes(tmp, tok, mdl, device):
     worker = SimpleNamespace(name="w", opened=lambda: None,
                              entry=SimpleNamespace(alias="w", timeout_s=9))
     said = io.StringIO()
+
+    def delegate(state, req, context, on_piece):
+        on_piece(codes)
+        return DelegationResult(1, "w", req.task, "error", codes, codes)
+
     with mock.patch.multiple(
             cli, SESSIONS_DIR=root, offload_handle=lambda *a: worker,
-            delegate=lambda state, req, context: DelegationResult(
-                1, "w", req.task, "error", codes, codes),
-            round_context=lambda *a: ((), "", "")), \
+            delegate=delegate, round_context=lambda *a: ((), "", "")), \
             mock.patch.multiple(
                 cli.orchestrator, verifier=lambda state: worker,
                 verify=lambda *a: Verdict("revise", [

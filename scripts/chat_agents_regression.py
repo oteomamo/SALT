@@ -28,15 +28,16 @@ on, so every check runs on CPU with no vLLM, no GPU and no chat model.
      and the next call still works.
  13. Retry policy: what is retried, what never is, and when a worker is
      given up on for good.
- 14. The /worker commands: start, stop, start --all, and the flag that
-     starts the roster with the session.
+ 14. The /worker commands: start, stop, start --all, the flag that
+     starts the roster with the session, and a server that a killed
+     session left up.
  15. Delegation context: the memory a worker is handed is the same
      selection the chat model would get, and building it commits
      nothing.
  16. Executing a delegation: what the worker answered, what it cost,
      and how each way of failing is named.
- 17. The /offload command: who a task goes to, what is printed, and
-     what interrupting one leaves behind.
+ 17. The /offload command: who a task goes to, what is printed and
+     when, and what interrupting one leaves behind.
  18. The delegation ledger: what one delegation leaves on disk, where a
      resumed session picks its ids up, and what a damaged line costs.
  19. Worker rows: a remembered answer's role, origin and gating, and
@@ -48,12 +49,14 @@ on, so every check runs on CPU with no vLLM, no GPU and no chat model.
  22. Tail and template integrity: what delegating leaves the verbatim
      tail, the prompt and the kv indices looking like.
  23. Delegation budgets: what bounds the context handed over, the
-     reply asked for, a prompt too big for the worker, and how long a
-     quiet one is waited for.
+     reply asked for, a prompt too big for the worker, how long a
+     quiet one is waited for, and the launch flags that are refused or
+     do nothing by themselves.
  24. Scripted delegations: an offload item in a --turns file, what it
      writes to --turns-out, and the item shapes that are refused.
  25. Resuming a session: what carries over, what is retired as a
-     claim nobody can honour, and what is deliberately not restarted.
+     claim nobody can honour, what is deliberately not restarted, and
+     what /new and /clear forget.
  26. Delegation identity: a scripted run with delegated answers ends
      in the same memory inline as on the ingest thread, and a
      delegation raised mid-encode waits for the row rather than
@@ -96,6 +99,7 @@ import threading
 import time
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
@@ -110,6 +114,7 @@ from salt.agents import ledger as L                              # noqa: E402
 from salt.agents import roster as R                              # noqa: E402
 from salt.agents import trace as TRACE                           # noqa: E402
 from salt.agents import worker as W                              # noqa: E402
+from salt.agents.provision import note_overlaps                  # noqa: E402
 from salt.agents.roster import (BGE_CARD_MB, PLACEMENT_CEILING,   # noqa: E402
                                 check_placement)
 from salt.agents.worker import (BUSY, CALL_RETRIES, CALL_TIMEOUT,  # noqa: E402
@@ -285,8 +290,9 @@ def check_validation(tmp):
 
     bad.write_text("{not json")
     refuses(bad, "is not valid JSON")
-    bad.write_text("[]")
-    refuses(bad, "must be a JSON object")
+    for mark in ("", "\ufeff"):     # some editors put one in front
+        bad.write_text(f"{mark}[]", encoding="utf-8")
+        refuses(bad, "must be a JSON object")
     write_roster(bad, [])
     refuses(bad, "needs a non-empty 'models' list")
     write_roster(bad, [good], version="salt-roster/99")
@@ -361,6 +367,8 @@ def check_loading():
     raw = json.loads(SAMPLE.read_text())
     assert raw["version"] == R.ROSTER_SCHEMA, "the sample carries a stale schema"
     assert raw["models"], "the shipped sample names no models"
+    alike = note_overlaps([(m["name"], m["notes"]) for m in raw["models"]])
+    assert not alike, f"the shipped sample draws a warning: {alike}"
     try:
         cfg = resolve_model(SAMPLE_ALIAS)
         registered = bool(cfg["downloaded"])
@@ -1746,6 +1754,23 @@ def check_offload_command(tmp, tok, mdl):
             offload_line(state, "one more question")
             assert trie_snapshot(state.trie) == before, (
                 "delegating through /offload moved the session's memory")
+
+            # each piece is on the screen before the next one is asked for
+            handle, buf, shown = state.worker("w"), io.StringIO(), []
+            call = handle.call
+
+            def watched(messages, **kw):
+                for piece in call(messages, **kw):
+                    yield piece
+                    shown.append(buf.getvalue().endswith(piece))
+
+            handle.call = watched
+            with redirect_stdout(buf):
+                cli.offload_command(state, ["what", "size", "battery"])
+            assert shown == [True, True], (
+                f"the reply was held back until its end: {shown}")
+            assert "] ...\na battery\n  [w] ok," in buf.getvalue(), (
+                buf.getvalue())
         finally:
             with redirect_stdout(io.StringIO()):
                 cli.close_ingest(state)
@@ -1895,7 +1920,8 @@ def check_offload_command(tmp, tok, mdl):
                 cli.close_ingest(state)
 
     print("17. /offload: one worker needs no naming and several refuse "
-          "without @NAME, the reply and one status line are printed, Ctrl-C "
+          "without @NAME, the reply is printed piece by piece as it arrives "
+          "and one status line after it, Ctrl-C "
           "comes back as an aborted delegation with the worker still ready, "
           "and a second one during the cleanup loses neither the abort nor "
           "the record")
@@ -2499,6 +2525,46 @@ class _WindowRunner:
                                            max_new_tokens)
 
 
+def check_launch_flags(tmp, tok, mdl):
+    """Numbers a session cannot work with are refused before a model
+    loads, and a flag that does nothing by itself says so."""
+    for flag, value in (("--agent-max-delegations", "-1"),
+                        ("--offload-context-cap", "-5"),
+                        ("--offload-ingest-cap", "-3"),
+                        ("--agent-max-wall", "-5"),
+                        ("--agent-max-wall", "nan"),
+                        ("--offload-budget-pct", "-0.2"),
+                        ("--offload-budget-pct", "130")):
+        err = io.StringIO()
+        with redirect_stderr(err), redirect_stdout(io.StringIO()):
+            rc = cli.main(["--device", "cpu", flag, value])
+        assert rc == 1 and f"{flag} must be" in err.getvalue(), (
+            f"{flag} {value} was accepted: {err.getvalue()}")
+
+    def launch(*flags):
+        out, states = io.StringIO(), []
+        with patched(cli, SESSIONS_DIR=tmp / "launched", LEAVE_SIGNALS=(),
+                     load_bge=lambda *a: (tok, mdl), repl=states.append,
+                     make_runner=lambda *a, **kw: _FakeRunner(tok, REPLIES),
+                     leave_on_signals=lambda: None,
+                     resolve_model=lambda name: {
+                         "alias": name, "downloaded": True}), \
+                redirect_stdout(out):
+            assert cli.main(["--device", "cpu", "--model", "m", *flags]) == 0
+        return states[0], out.getvalue()
+
+    for typed, share in (("30", 0.3), ("0.3", 0.3), ("0", 0)):
+        state, out = launch("--offload-budget-pct", typed)
+        assert state.offload_budget_pct == share, state.offload_budget_pct
+    assert "--workers-autostart" not in out and "-rules" not in out, out
+    _, out = launch("--workers-autostart", "--switch-rules", "no.json",
+                    "--route-rules", "no.json")
+    for line in ("--workers-autostart starts the workers of a --roster",
+                 "--switch-rules is only read with --switch-agent",
+                 "--route-rules is only read with --agent --route-agent"):
+        assert out.count(line) == 1, (line, out)
+
+
 def check_delegation_budgets(tmp, tok, mdl):
     entry = R.RosterEntry(name="w", alias="stub", role="worker",
                           server_url="http://127.0.0.1:1", model=None)
@@ -2617,11 +2683,13 @@ def check_delegation_budgets(tmp, tok, mdl):
         finally:
             with redirect_stdout(io.StringIO()):
                 cli.close_ingest(state)
+    check_launch_flags(tmp, tok, mdl)
     print(f"23. delegation budgets: the word cap held a {full.words_used} "
           f"word context to {cut.words_used}, the worker's window backstops "
           f"the reply length, an over-window prompt loses context head "
-          f"rather than its task, and a quiet worker is given up on at the "
-          f"session's limit")
+          f"rather than its task, a quiet worker is given up on at the "
+          f"session's limit, an impossible launch value is refused, and a "
+          f"flag that does nothing by itself says so")
 
 
 def turns_file(tmp, name, items):
@@ -2775,6 +2843,49 @@ def write_record(d, name, pid, port=9999):
         encoding="utf-8")
 
 
+def check_new_and_clear(tmp, tok, mdl):
+    """What another conversation or a wiped one keeps: no task from
+    before, and the two files of a server that still runs."""
+    with patched(cli, SESSIONS_DIR=Path(tmp)), \
+            Stub(cards=CARDS, pieces=("nine kWh",)) as s:
+        roster = R.Roster(path="r.json", entries=(
+            spawn_entry(tmp, "own"), *delegation_roster(s.url, tmp).entries))
+        state = replayed_state(tmp, "cleared", tok, mdl, turns=TRANSCRIPT[:1],
+                               roster=roster)
+        folder, own = state.trie.cache_dir, state.worker("own")
+
+        def files():
+            return sorted(str(p.relative_to(folder))
+                          for p in folder.rglob("*") if p.is_file())
+
+        try:
+            assert "ready, serving" in worker_line(state, "start own")
+            server = own.process
+            for command in ("/new another", "/new cleared", "/clear"):
+                assert "[w] ok," in offload_line(state, "@w size the bank")
+                typed_line(state, command)
+                assert "Nothing has been delegated" in offload_again(
+                    state, "@w"), f"{command} kept the task from before"
+            (state.workers_dir() / "gone.log").write_text("an older worker")
+            (folder / "old").mkdir()
+            (folder / "old/notes.txt").write_text("in the way")
+            with patched(shutil, rmtree=lambda *a, **kw: None):
+                said = typed_line(state, "/clear")
+            assert "'cleared' was not wiped: 1 file(s) in" in said, said
+            said = typed_line(state, "/clear")
+            assert "Session 'cleared' wiped." in said, said
+            assert files() == ["workers/own.json", "workers/own.log"], files()
+            assert state.trie.n_sentences == 0, state.trie.n_sentences
+            assert own.process is server and server.poll() is None
+            assert "own: stopped, exit code" in worker_line(state, "stop own")
+            typed_line(state, "/clear")
+            assert not files(), files()
+        finally:
+            with redirect_stdout(io.StringIO()):
+                own.stop()
+                cli.close_ingest(state)
+
+
 def check_resume(tmp, tok, mdl):
     with Stub(cards=CARDS, pieces=("A battery of about 9 kWh ",
                                    "covers the evening draw.")) as s:
@@ -2865,9 +2976,12 @@ def check_resume(tmp, tok, mdl):
         holder.communicate()
         with redirect_stdout(io.StringIO()):
             cli.close_ingest(state)
+    check_new_and_clear(tmp, tok, mdl)
     print("25. resuming a session: ids, totals and origins all continue "
           "where they stopped, a dead worker record is archived rather "
-          "than believed, and nothing is restarted unasked")
+          "than believed, nothing is restarted unasked, a new or a wiped "
+          "conversation has no last task, and /clear keeps the record and "
+          "the log of a server that still runs")
 
 
 MIXED_SCRIPT = [
@@ -4617,6 +4731,37 @@ def check_agent_turn(tmp, tok, mdl):
             with redirect_stdout(io.StringIO()):
                 cli.close_ingest(state)
 
+        # a reply that filled its limit says so, planned or answered
+        # directly, whatever was asked of the same model after it
+        lost = json.dumps({"version": P.SCHEMA, "action": "delegate",
+                           "subtasks": [{"id": "1", "task": "check it",
+                                         "target": "nope"}]})
+        for cid, plan in (("agent_cut", plan_json), ("agent_direct", lost)):
+            state = canned_state(tmp, cid, tok, mdl, [plan, final], roster)
+            runner, stream = state.runner, state.runner.stream_chat
+
+            def limited(messages, **over):
+                for piece in stream(messages, **over):
+                    runner.finish_reason = ("length" if piece == final
+                                            else "stop")
+                    runner.reply_limit = 512
+                    yield piece
+
+            def checked(round_, state, *args):
+                state.runner.finish_reason = "stop"
+
+            runner.stream_chat = limited
+            try:
+                with patch.object(cli.AgentRound, "check", checked):
+                    out = agent_line(state, f"/agent {ask}")
+                assert final in out and out.count(
+                    "stopped at its limit of 512 tokens") == 1, out
+                assert "--max-new-tokens" in out, out
+                assert events_of(state)[-1]["reply_end"] == "length", cid
+            finally:
+                with redirect_stdout(io.StringIO()):
+                    cli.close_ingest(state)
+
         # a plan that answers is the turn, with nobody handed anything
         answer_json = json.dumps({"version": P.SCHEMA, "action": "answer",
                                   "answer": "about 9 kWh"})
@@ -5173,15 +5318,16 @@ def check_rules_language(tmp, tok, mdl):
                                              "coverage_gc")}
 
     path = tmp / "rules.json"
-    path.write_text(json.dumps(rules_doc(good)), encoding="utf-8")
+    path.write_text(json.dumps(rules_doc(good)), encoding="utf-8-sig")
     assert [r.id for r in RU.load(path)] == ["attachments"], path
     bad_path = tmp / "broken.json"
-    bad_path.write_text("{oops", encoding="utf-8")
-    try:
-        RU.load(bad_path)
-        raise AssertionError("a broken file loaded")
-    except RU.RuleError as exc:
-        assert "not readable as JSON" in str(exc), exc
+    for text in (b"{oops", '{"caf\u00e9": 1}'.encode("latin-1")):
+        bad_path.write_bytes(text)
+        try:
+            RU.load(bad_path)
+            raise AssertionError("a broken file loaded")
+        except RU.RuleError as exc:
+            assert "not readable as JSON" in str(exc), exc
     # the four things that differ between one kind of rules file and
     # another, held in one value. The switch language IS the module's
     # own constants, so every caller that names none reads as it always
@@ -9152,9 +9298,9 @@ def check_persona_files(tmp):
     d = tmp / "personas"
     d.mkdir(exist_ok=True)
 
-    def write(name, text):
+    def write(name, text, encoding="utf-8"):
         p = d / name
-        p.write_text(textwrap.dedent(text).lstrip(), encoding="utf-8")
+        p.write_text(textwrap.dedent(text).lstrip(), encoding=encoding)
         return p
 
     good = write("finder.md", """
@@ -9172,8 +9318,8 @@ def check_persona_files(tmp):
     assert persona.notes.startswith("short factual"), persona.notes
     assert persona.body.startswith("You are the FINDER"), persona.body
 
-    def refuses(why, text, fragment):
-        p = write("bad.md", text)
+    def refuses(why, text, fragment, **kw):
+        p = write("bad.md", text, **kw)
         try:
             load_persona(p)
         except PersonaError as exc:
@@ -9183,7 +9329,7 @@ def check_persona_files(tmp):
 
     refuses("no opening mark", "name: x\n---\nbody", "opens with")
     refuses("no closing mark", "---\nname: x\nbody here", "never comes")
-    refuses("no facts", "---\n---\nbody", "no facts")
+    refuses("no facts", "\ufeff---\n---\nbody", "no facts")
     refuses("not a fact line", "---\nname x\n---\nbody", "not a 'key: value'")
     refuses("unknown key", "---\nname: x\nworker: chat\ncolor: red\n---\nb",
             "unknown key 'color'")
@@ -9199,6 +9345,9 @@ def check_persona_files(tmp):
             "nothing to choose it by")
     refuses("empty body",
             "---\nname: x\nworker: chat\nnotes: n\n---\n  \n", "empty")
+    refuses("not UTF-8",
+            "---\nname: x\nworker: chat\nnotes: caf\u00e9\n---\nb",
+            "Cannot read persona", encoding="latin-1")
     # a verify persona needs no notes: it is never shown to the planner
     quiet = load_persona(write("q.md",
                                "---\nname: q\nworker: chat\nrole: verify"
@@ -9715,6 +9864,12 @@ def check_verify(tmp):
     assert len(got.issues) == 2, got.issues
     assert got.issues[0]["kind"] == "contradicted", got.issues
     assert got.issues[1]["kind"] == "unsupported", got.issues
+    for issues, n in ('{"claim": "x"}', 1), ('"x"', 0), ("7", 0), ("true", 0):
+        alone = _FakeState(tmp, None)
+        alone.personas = st.personas
+        alone.runner = FakeRunner(
+            f'{{"verdict": "partial", "issues": {issues}}}')
+        assert len(O.verify(alone, "d", results, "").issues) == n, issues
     messages, over = st.runner.seen[0]
     assert over["temperature"] == 0.0, over
     assert over["max_new_tokens"] == O.VERIFY_TOKENS, over

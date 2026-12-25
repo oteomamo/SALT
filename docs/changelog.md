@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.168
+## 3.0.0 - 3.0.169
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -558,6 +558,13 @@ the details, and the 2.11 section below lists each step.
 - **3.0.168** The examples on the agents page work when copied: the
   persona loads, the commands name a model, and the demo says what it
   needs.
+- **3.0.169** `/offload` prints the reply as it arrives. `/new` no
+  longer keeps the last delegated task, and `/clear` leaves the record
+  and log of a worker that is still running. `--offload-budget-pct 30`
+  is read as 30 percent, negative limits are refused, `--switch-rules`,
+  `--route-rules` and `--workers-autostart` say which flag they need,
+  and a roster, persona or rules file saved with a byte order mark is
+  read.
 
 ## 2.11.0 - 2.11.123
 

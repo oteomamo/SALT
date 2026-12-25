@@ -259,7 +259,7 @@ def load_roster(path):
     RosterError with the file, the entry, and the fix."""
     p = Path(path)
     try:
-        data = json.loads(p.read_text())
+        data = json.loads(p.read_text(encoding="utf-8-sig"))
     except OSError as exc:
         raise RosterError(f"Cannot read roster {p}: {exc}") from exc
     except ValueError as exc:

@@ -70,7 +70,7 @@ and what to do when one stops answering.
       "role": "worker",
       "server_url": "http://127.0.0.1:8081",
       "max_tokens": 512,
-      "notes": "start the server first: saltServe qwen05 --port 8081"
+      "notes": "prose: summaries, rewrites and drafts. Its server has to be up already: saltServe qwen05 --port 8081"
     }
   ]
 }
@@ -334,8 +334,9 @@ Each spawned worker writes to `<session>/workers/<name>.log`, with a
 small `<name>.json` beside it holding its pid and port. A restart
 appends to the log, so the crash that explains it is still there to
 read, and the record is removed when the server is stopped or dies
-during its start. When a server dies during its start, the error says
-why in the words of its log, and the last lines of that log follow.
+during its start. `/clear` keeps both files of a server that is still
+running. When a server dies during its start, the error says why in the
+words of its log, and the last lines of that log follow.
 
 ## Which card a worker lands on
 
@@ -363,8 +364,9 @@ nothing else to fall back to.
 
 A refused connection is retried once, and only before any text has
 arrived, since asking again for a half written reply would duplicate it.
-Two failed calls in a row mark the worker `DEAD` and the session stops
-sending work there. `/worker probe <name>` reconnects it and clears the
+Two failed calls in a row mark the worker `DEAD`, and planned turns leave
+it out. A line that names it is still sent, so it answers as soon as its
+server is back. `/worker probe <name>` reconnects it and clears the
 count, and a server started again with `/worker start` is reached at its
 new address.
 
@@ -397,13 +399,14 @@ is a winter evening drawing for about 4 hours ...
 `/offload <task>` sends one task to a worker together with this
 conversation's memory, selected for that task the same way a chat turn
 selects it. The worker answers from what it was given and its reply is
-printed as it came back. With one worker in the roster it needs no
+printed as it arrives. With one worker in the roster it needs no
 naming, and with several `/offload @NAME <task>` picks the one. Typing
 `@` and pressing TAB completes the worker names the roster holds.
 
 `/offload! @NAME` puts the last task to a second worker, so two models
 answer the same question from the same memory without you typing it
-twice. It takes a name and nothing else.
+twice. It takes a name and nothing else, and it forgets the task when
+you leave the conversation or wipe it.
 
 Asking for a delegation with no roster and no personas loaded prints the
 recipe for enabling one: the `saltServe` command that runs a second
@@ -465,9 +468,9 @@ Two more knobs bound the same exchange from the other side.
 `--offload-budget-pct` sets the memory budget a delegation selects
 under, whether you handed the task over or a planned turn did, so a
 worker can be given more or less of the conversation than a chat turn
-gets, and `--offload-timeout` says how long to wait on a worker that goes
-quiet. A roster entry that names a timeout of its own
-keeps it, because how long a model takes is a fact about that model
+gets, or none of it with `0`. `--offload-timeout` says how long to wait
+on a worker that goes quiet. A roster entry that names a timeout of its
+own keeps it, because how long a model takes is a fact about that model
 rather than about the session asking.
 
 ## How a planning model talks back

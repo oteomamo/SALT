@@ -1354,9 +1354,10 @@ def verify_messages(draft, results, memory_block="", recent=(),
 
 
 def clean_issues(raw):
-    """The checker's issues held to the shape a reader is promised."""
+    """The checker's issues held to the shape a reader is promised. One
+    may come without its list."""
     issues = []
-    for item in (raw or [])[:MAX_ISSUES]:
+    for item in (raw if isinstance(raw, list) else [raw])[:MAX_ISSUES]:
         if not isinstance(item, dict):
             continue
         claim = str(item.get("claim") or "").strip()

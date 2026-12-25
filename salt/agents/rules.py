@@ -401,9 +401,9 @@ def _refuse_constant(word):
 
 
 def load(path, allow_examples=False, lang=None):
-    text = Path(path).read_text(encoding="utf-8")
     try:
-        data = json.loads(text, parse_constant=_refuse_constant)
+        data = json.loads(Path(path).read_text(encoding="utf-8-sig"),
+                          parse_constant=_refuse_constant)
     except RuleError:
         raise
     except (ValueError, RecursionError) as exc:

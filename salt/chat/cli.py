@@ -595,6 +595,7 @@ class ChatState:
         self.delegation_seq, self.delegation_stats = resume_delegations(
             self.trie.cache_dir)
         self.pending_delegations = []
+        self.last_task = None
         self.last_round = self.pending_round = None
         self.last_round_turn = None
         self.last_route = None
@@ -664,6 +665,29 @@ class ChatState:
                 text, add_special_tokens=False).input_ids)
         except Exception:
             return None
+
+
+def wipe_session(folder):
+    """Delete a session's folder and return the files that would not
+    go. A server that is still running keeps its record and its log,
+    which are all that is known about it."""
+    workers = folder / "workers"
+    running, _ = check_records(workers)
+    keep = {workers / f"{rec['name']}.{end}" for rec in running
+            for end in ("json", "log")}
+    if not keep:
+        shutil.rmtree(folder, ignore_errors=True)
+    else:
+        for path in [*folder.iterdir(), *workers.iterdir()]:
+            if path.is_dir() and path != workers:
+                shutil.rmtree(path, ignore_errors=True)
+            elif path.is_file() and path not in keep:
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
+    return [p for p in folder.rglob("*")
+            if not p.is_dir() and p not in keep]
 
 
 def drop_empty_session(folder):
@@ -1346,9 +1370,11 @@ def run_offload(state, task, target=None, ingest=None):
     print(f"  delegating to {handle.name} ({handle.entry.alias}), "
           f"{n} sentence{'' if n == 1 else 's'} of context "
           f"[{context.words_used} words] ...")
-    result = delegate(state, req, context=context)
+    result = delegate(state, req, context=context,
+                      on_piece=lambda piece: print(printable(piece), end="",
+                                                   flush=True))
     if result.text:
-        print(printable(result.text))
+        print()
     print(printable(offload_status_line(result)))
     remembered = False
     try:
@@ -1383,8 +1409,8 @@ def offload_command(state, rest, again=False):
                   "its own.")
             return
         if not state.last_task:
-            print("Nothing has been delegated yet, so there is no task to "
-                  "repeat.")
+            print("Nothing has been delegated since this conversation was "
+                  "opened, so there is no task to repeat.")
             return
         task = state.last_task
         print(f"  again: {task}")
@@ -1655,6 +1681,13 @@ def round_context(state, runner, reply_tokens, base, recent=(),
     return kept, attached, memory_block or day
 
 
+def reply_ended(runner):
+    """Why this model's last reply stopped, and at how many tokens it
+    would have."""
+    return (getattr(runner, "finish_reason", None),
+            getattr(runner, "reply_limit", None))
+
+
 def round_cost(endpoint, kept=()):
     """What a round's own calls to one model cost.
 
@@ -1714,6 +1747,9 @@ class AgentRound:
         # whose words the reply is, which the turn is stamped with. None
         # is the session's own model
         self.author = None
+        # why the reply stopped and at how many tokens it would have,
+        # taken before the checker is asked, which may be the same model
+        self.ended = (None, None)
         self.calls = []
         self.planning = {}
         # how many rounds of delegating this turn took, and what asking
@@ -1725,6 +1761,13 @@ class AgentRound:
         self.checked = {}
         # the latest messages, which every call of the round is given
         self.recent = []
+
+    @property
+    def worker(self):
+        """The roster entry that wrote the reply, None where the
+        session's own model did."""
+        writer = None if self.fell_through else self.writer
+        return None if writer is None or writer.main else writer.label
 
     def say(self, text):
         if not self.quiet:
@@ -1880,6 +1923,7 @@ class AgentRound:
                 yield piece
         finally:
             close_quietly(stream)
+            self.ended = reply_ended(state.runner)
 
     def __call__(self, state, messages, memory_block):
         started = time.time()
@@ -1958,6 +2002,7 @@ class AgentRound:
                     yield piece
             finally:
                 close_quietly(stream)
+                self.ended = reply_ended(self.writer.runner)
                 # what it cost is on whichever endpoint made it: a roster
                 # one holds its own numbers, and the session's own model
                 # leaves them on the runner it streamed through
@@ -2109,9 +2154,7 @@ def run_agent_turn(state, task, quiet=False, decision=None):
     file_trace(state, round_.record, routed, round_.planning)
     if (reply == "" and state.last_end != "interrupted"
             and thinking.opens_thinking(state.last_reply_raw)):
-        writer = round_.writer
-        print(THINK_HINT.format(toggle="", knob=limit_knob(
-            None if writer is None or writer.main else writer.label)))
+        print(THINK_HINT.format(toggle="", knob=limit_knob(round_.worker)))
     if quiet:
         agent_notice(state, round_)
     return reply
@@ -3405,8 +3448,7 @@ def handle_command(line, state):
         if SESSIONS_DIR.resolve() not in target.parents:
             print(f"Refusing to wipe {target}: not under {SESSIONS_DIR}.")
             return True
-        shutil.rmtree(target, ignore_errors=True)
-        left = [p for p in target.rglob("*") if not p.is_dir()]
+        left = wipe_session(target)
         state.new_trie(cid, save_old=False)
         print(f"Session {cid!r} wiped." if not left else
               f"Session {cid!r} was not wiped: {len(left)} file(s) in "
@@ -3422,6 +3464,9 @@ def build_switch_policy(args):
     layer on and the file is what it would decide by, and one without
     the other decides nothing rather than guessing."""
     if not getattr(args, "switch_agent", False):
+        if getattr(args, "switch_rules", None):
+            print("--switch-rules is only read with --switch-agent, so its "
+                  "rules decide nothing in this session.")
         return policy.NullPolicy()
     if getattr(args, "switch_policy", "rule") == "model":
         return orchestrator.ModelPolicy()
@@ -3450,6 +3495,9 @@ def build_route_policy(args):
     decide by. A missing half says so and leaves the session as it
     was, the way the switch policy handles its own."""
     if not getattr(args, "route_agent", False):
+        if getattr(args, "route_rules", None):
+            print("--route-rules is only read with --agent --route-agent, "
+                  "so its rules decide nothing in this session.")
         return route.NullRoute()
     if not getattr(args, "agent", False):
         print("--route-agent decides which of --agent's turns are worth "
@@ -3949,9 +3997,13 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
     opened = template_opened(state, source, reply_gen)
     state.last_reply_raw = thinking.reopened(raw) if opened else raw
     reply = protocol.reply_text(state.last_reply_raw)
-    state.last_end = ("interrupted" if interrupted
-                      else getattr(source, "finish_reason", None))
-    worker = None if reply_fn is None else server_behind(state, reply_label)
+    if isinstance(reply_fn, AgentRound):
+        (ended, limit), worker = reply_fn.ended, reply_fn.worker
+    else:
+        ended, limit = reply_ended(source)
+        worker = (None if reply_fn is None
+                  else server_behind(state, reply_label))
+    state.last_end = "interrupted" if interrupted else ended
     knob = limit_knob(worker)
     if (source is not None and not reply and raw.strip()
             and not interrupted
@@ -3962,7 +4014,7 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
                   if worker is None else WORKER_THINK_TOGGLE)
         print(THINK_HINT.format(knob=knob, toggle=toggle if switch else ""))
     elif state.last_end == "length":
-        print(LIMIT_HINT.format(limit=source.reply_limit, knob=knob))
+        print(LIMIT_HINT.format(limit=limit, knob=knob))
     # no drain here (it would put a big paste's leftover encode back on
     # the prompt path): record_turn reads only pre-turn rows, and
     # appends never move them
@@ -4926,8 +4978,9 @@ def build_parser():
                         "that model (default: the standard call timeout)")
     p.add_argument("--offload-budget-pct", type=float, default=None,
                    help="memory budget for a delegation's context, as a "
-                        "fraction like --budget-pct (default: whatever "
-                        "the session's own budget is)")
+                        "fraction or a percentage like --budget-pct, 0 "
+                        "for none (default: whatever the session's own "
+                        "budget is)")
     p.add_argument("--offload-context-cap", type=int, default=None,
                    metavar="N",
                    help="cap the memory handed to a worker at N words, on "
@@ -5275,6 +5328,12 @@ def main(argv=None):
               file=sys.stderr)
         return 1
     args.budget_pct = budget
+    if args.offload_budget_pct:
+        args.offload_budget_pct = normalize_budget(args.offload_budget_pct)
+        if args.offload_budget_pct is None:
+            print("--offload-budget-pct must be from 0 to 1, or 0-100 as a "
+                  "percentage.", file=sys.stderr)
+            return 1
     # isfinite: argparse's type=float happily parses "nan" and "inf"; nan
     # even passes a <= 0 check and would then show up as enabled in /stats
     if args.coverage_half_life is not None and not (
@@ -5328,6 +5387,17 @@ def main(argv=None):
               f"({orchestrator.MAX_DEPTH} lets the orchestrator ask for "
               f"one more thing, and there is no third round).",
               file=sys.stderr)
+        return 1
+    for flag, limit in (
+            ("--agent-max-delegations", args.agent_max_delegations),
+            ("--offload-context-cap", args.offload_context_cap),
+            ("--offload-ingest-cap", args.offload_ingest_cap)):
+        if (limit or 0) < 0:
+            print(f"{flag} must be 0 or more.", file=sys.stderr)
+            return 1
+    if not (math.isfinite(args.agent_max_wall) and args.agent_max_wall >= 0):
+        print("--agent-max-wall must be a finite number of seconds, 0 or "
+              "more.", file=sys.stderr)
         return 1
     if not (math.isfinite(args.gpu_mem_util) and 0 < args.gpu_mem_util <= 1):
         print("--gpu-mem-util must be a fraction in (0, 1].", file=sys.stderr)
@@ -5411,7 +5481,8 @@ def main(argv=None):
     # say so before a conversation starts selecting under it
     if args.switch_agent and args.switch_rules and args.switch_policy != "model":
         try:
-            build_switch_policy(args)
+            rules.load(args.switch_rules,
+                       allow_examples=args.switch_rules_allow_examples)
         except (OSError, rules.RuleError) as exc:
             print(f"--switch-rules: {exc}", file=sys.stderr)
             return 1
@@ -5419,7 +5490,8 @@ def main(argv=None):
     if (args.route_agent and args.route_rules and args.agent
             and args.route_policy != "model"):
         try:
-            build_route_policy(args)
+            route_rules.load(args.route_rules,
+                             allow_examples=args.route_rules_allow_examples)
         except (OSError, rules.RuleError) as exc:
             print(f"--route-rules: {exc}", file=sys.stderr)
             return 1
@@ -5492,6 +5564,9 @@ def main(argv=None):
     leave_on_signals()
     if args.workers_autostart and state.roster is not None:
         start_all_workers(state)
+    elif args.workers_autostart:
+        print("--workers-autostart starts the workers of a --roster FILE, "
+              "and this session has none.")
 
     for doc in args.doc:
         ingest_doc(state, doc)

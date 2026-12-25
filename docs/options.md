@@ -72,7 +72,7 @@ Agents:
 | `--personas PATH` | none | load persona role files: a directory of `*.md` files, one file, or the word `samples` for the shipped set. Repeatable. Personas ride a roster worker or the chat model itself, so agents work on one GPU or none |
 | `--workers-autostart` | off | start the roster's spawn entries once the chat model is loaded, instead of waiting for `/worker start` |
 | `--offload-timeout SECONDS` | the standard call timeout | how long to wait on a quiet worker during a delegation, for workers whose roster entry names no timeout of its own |
-| `--offload-budget-pct` | the session budget | memory budget for a delegation's context, as a fraction like `--budget-pct` |
+| `--offload-budget-pct` | the session budget | memory budget for a delegation's context, `0.3` or `30` for 30 percent and `0` for none |
 | `--offload-context-cap N` | off | cap the memory handed to a worker at N words, on top of the memory budget that already sizes it |
 | `--offload-ingest-cap CHARS` | 2000 | how much of a worker's answer is remembered, cut at a sentence boundary (0 keeps all of it) |
 | `--offload-ingest` | off | remember what a worker answered, as a turn of its own labeled with the worker it came from |

@@ -7,7 +7,7 @@
       "role": "worker",
       "server_url": "http://127.0.0.1:8081",
       "max_tokens": 512,
-      "notes": "start the server first: saltServe qwen05 --port 8081"
+      "notes": "prose: summaries, rewrites and drafts. Its server has to be up already: saltServe qwen05 --port 8081"
     },
     {
       "name": "qwen05-own",
@@ -19,7 +19,7 @@
         "gpu_mem_util": 0.3
       },
       "max_tokens": 512,
-      "notes": "the same model, started by the session: /worker start qwen05-own. Drop the gpu keys on a one card machine"
+      "notes": "short factual lookups. The session brings it up with /worker start. Drop the gpu keys on a one card machine"
     }
   ]
 }
