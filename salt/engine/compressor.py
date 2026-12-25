@@ -231,6 +231,13 @@ def metadata_path(output_path):
     return str(path.with_name(path.stem + "_metadata.jsonl"))
 
 
+def same_file(source, path):
+    """Whether `path` is the file `source` under any of its names."""
+    source = Path(source).expanduser()
+    return (source.is_file() and Path(path).is_file()
+            and source.samefile(path))
+
+
 def write_outputs(output_path, results, metadata):
     """Write results + metadata JSONL. Returns the metadata path."""
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)

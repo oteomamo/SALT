@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.183
+## 3.0.0 - 3.0.184
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -615,6 +615,7 @@ the details, and the 2.11 section below lists each step.
 - **3.0.183** `--query-mass 16` lets the question weigh sixteen times as
   much as all the themes of a conversation together when the memory of a
   turn is selected. Off by default.
+- **3.0.184** `salt` refuses to write its output over the file it reads.
 
 ## 2.11.0 - 2.11.123
 

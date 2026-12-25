@@ -185,6 +185,10 @@ def run(parser, args):
     if whole and (args.synthetic or args.code or args.fewshot):
         parser.error(f"{'--doc' if args.doc else '--whole-text'} is "
                      f"plain-prose only; drop --synthetic/--code/--fewshot.")
+    for path in (args.output, compressor.metadata_path(args.output)):
+        if compressor.same_file(args.doc or args.data, path):
+            parser.error(f"--output would replace {path}, the file it "
+                         f"reads. Give the output another name.")
     dataset_modes.resolve_mode_defaults(args)   # sets args.mode + mode defaults
     try:
         args.device = compressor.usable_device(args.device)

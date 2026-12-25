@@ -8,7 +8,8 @@ Asserts:
   1. The statistics file sits beside the output and is never the output:
      a .jsonl name keeps the pair it always had, any other name and a
      folder with .jsonl in its own name get one too, and a device such
-     as /dev/null takes both.
+     as /dev/null takes both. A run that would write either over the file
+     it reads is refused.
   2. A run keeps its compressed text and its statistics whatever the
      output is called.
   3. The short lines of a document reach the output: with room for all of
@@ -187,8 +188,15 @@ def check_names(tmp):
         assert metadata_path(str(out)) == str(want), str(out)
     for device in ("/dev/null", "/dev/stdout", "/dev/fd/1"):
         assert metadata_path(device) == device
+    read, link = tmp / "kept_metadata.jsonl", tmp / "link.txt"
+    read.write_text(STORY, encoding="utf-8")
+    link.symlink_to(read)
+    for flag, out in (("--doc", read), ("--doc", link), ("--data", read),
+                      ("--doc", tmp / "kept.jsonl")):
+        said = run(flag, str(read), "--output", str(out), status=2)[1]
+        assert "would replace" in said and read.read_text() == STORY, said
     print(f"1. statistics beside the output for {len(pairs)} names, and in "
-          f"the same place for a device")
+          f"the same place for a device, and the file read is never written")
 
 
 def check_run(tmp, device):
