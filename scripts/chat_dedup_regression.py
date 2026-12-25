@@ -55,6 +55,10 @@ plumbing lives in salt/chat/cli.py, outside this harness). Asserts:
      "gate runs AFTER the model passes" invariant and all three
      keep_rows reindex slices are asserted, not assumed.
 
+ 11. A correction is no restatement: a sentence with another number, day,
+     name or a no for a yes is stored however close it is, and so is the
+     one that goes back to the first, unless it was said in those words.
+
 Needs the BGE encoder (downloaded to the HF cache on first use). CPU is
 the default device; the run takes well under a minute. The checks are
 assert statements: the harness refuses to run under `python -O`.
@@ -134,9 +138,53 @@ PAIRS = [
     (A_ORIG, U_CROSSROLE, True),   # over threshold — only role scoping keeps it
     (B_FIRST, B_SECOND, True),
     (U_ASK, U_CROSSROLE, False),   # the cross-role probe's same-role neighbor
-    (A_ORIG, A_ORIG.replace("ninety minutes", "ninety-five minutes"), True),
+    (A_ORIG, A_ORIG.replace("lasts about", "runs for about"), True),
     (A_ORIG, DOC_NEARCOPY, True),  # over threshold — only the doc exemption keeps it
 ]
+
+
+# (said first, its correction, a restatement of the first)
+CORRECTIONS = [
+    ("The dentist moved my appointment to Monday at nine in the morning.",
+     "The dentist moved my appointment to Tuesday at nine in the morning.",
+     "So the dentist moved my appointment to Monday at nine in the morning."),
+    ("Set the request timeout of the import job to 30 seconds.",
+     "Set the request timeout of the import job to 60 seconds.",
+     "Please set the request timeout of the import job to 30 seconds."),
+    ("Anna Keller will sign the contract for the new warehouse in Leipzig "
+     "before the end of the month.",
+     "Paul Keller will sign the contract for the new warehouse in Leipzig "
+     "before the end of the month.",
+     "Then Anna Keller will sign the contract for the new warehouse in "
+     "Leipzig before the end of the month."),
+    ("We should keep the old database running after the migration.",
+     "We should not keep the old database running after the migration.",
+     "And we should keep the old database running after the migration."),
+]
+
+
+def check_corrections(cache_dir, threshold, tok, mdl, device):
+    kw = dict(tokenizer=tok, model=mdl, device=device, dedup_cos=threshold)
+    trie = SessionTrie("corrections", cache_dir=cache_dir,
+                       model_name=BGE_MODEL)
+    lowest = 1.0
+    for first, other, again in CORRECTIONS:
+        vecs = np.asarray(get_bge_sentence_embeddings(
+            [first, other, again], tok, mdl, device))
+        lowest = min(lowest, *map(float, vecs[1:] @ vecs[0]))
+        assert trie.add_turn(first, "user", **kw)["added"] == 1, first
+        got = trie.add_turn(other, "user", **kw)
+        assert got["added"] == 1 and not got["near_dups"], other
+        got = trie.add_turn(again, "user", **kw)
+        assert got["near_dups"] == 1 and not got["added"], again
+    assert lowest >= threshold, (
+        f"a pair sits below the threshold and tests nothing: {lowest:.4f}")
+    logged = [json.loads(line)["matched"] for line in
+              (trie.cache_dir / "near_dups.jsonl").read_text().splitlines()]
+    assert logged == [first for first, _, _ in CORRECTIONS], logged
+    print(f"corrections: {len(CORRECTIONS)} sentences at cos {lowest:.3f} or "
+          f"more of an earlier one are stored for one changed word, the "
+          f"restatement beside each is not")
 
 
 def run_clean(cache_dir, cid, dedup_cos, tok, mdl, device, budget):
@@ -218,7 +266,7 @@ def main():
               f"gate-on identical to gate-off")
 
         # ── RESTATE transcript, gated and ungated ─────────────────────────
-        A_VARIANT = A_ORIG.replace("ninety minutes", "ninety-five minutes")
+        A_VARIANT = A_ORIG.replace("lasts about", "runs for about")
         expected = []   # (label, role, info, expected near_dups), gated run
         for label, cid, cos in (("ungated", "restate-off", None),
                                 ("gated", "restate-on", args.threshold)):
@@ -402,6 +450,7 @@ def main():
         assert legacy.is_loaded and legacy.n_near_dups == 0, (
             "a pre-feature state.pkl did not backfill n_near_dups = 0")
         print("counter round trip + pre-feature backfill OK")
+        check_corrections(tmp, args.threshold, tok, mdl, args.device)
         print("PASS")
     finally:
         if args.keep:

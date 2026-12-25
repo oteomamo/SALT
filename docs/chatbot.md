@@ -551,12 +551,12 @@ page lists them all with when to reach for each. In concept:
   topic pivot, that turn only, so coming back to an old topic is not
   fought by its own accumulated suppression.
 - **Repetition.** `--dedup-cos` skips near restatements at ingest, so
-  rephrasing does not inflate what counts as a theme. It compares
-  meaning, so a short reversal built from the same words as the answer
-  it corrects ("no, use PostgreSQL" against "yes, use PostgreSQL") can
-  read as a restatement and be skipped. Fused acknowledgements
-  (`--short-turns fuse`) are exempt, and the near-duplicate check stays
-  off by default.
+  rephrasing does not inflate what counts as a theme. A sentence with
+  another number, day or name than the earlier one, or a no for a yes,
+  is a correction and is kept however close the two are. One that
+  changes any other word can still read as a restatement and be skipped.
+  Fused acknowledgements (`--short-turns fuse`) are exempt, and the
+  near-duplicate check stays off by default.
 - **Recent messages.** The last exchanges ride in the prompt verbatim,
   and selection skips those same sentences while they are visible, so
   the budget buys older context instead of repeating what is on

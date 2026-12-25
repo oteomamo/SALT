@@ -236,3 +236,41 @@ def join_short_units(units, stands, heads=None, max_words=0):
             last = "text"
     settle()
     return out
+
+
+# words that make another statement of a sentence when they change, beside
+# its numbers and names
+_FACT_WORDS = frozenset(
+    "monday tuesday wednesday thursday friday saturday sunday january "
+    "february march april may june july august september october november "
+    "december today tomorrow yesterday one two three four five six seven "
+    "eight nine ten eleven twelve twenty thirty forty fifty sixty seventy "
+    "eighty ninety hundred thousand million yes no not never none nobody "
+    "nothing without cannot".split())
+# a capital letter at the start of a sentence makes no name of these
+_NO_NAMES = frozenset(
+    "the a an this that these those it its i we you he she they my our your "
+    "his her their us me and but or so if as in on at to for of by with from "
+    "is are was were do does did has have had will would can could should "
+    "what which who when where why how also then now please remember ok "
+    "okay".split())
+_FACT_TOKEN_RE = re.compile(r"\d[\d.,:/]*\d|\w+")
+
+
+def _facts(text):
+    text = re.sub(r"n['’]t\b", " not", text)
+    words = _FACT_TOKEN_RE.findall(text)
+    low = {w.lower() for w in words}
+    return (low, {w for w in low if w in _FACT_WORDS
+                  or any(c.isdigit() for c in w)},
+            {w.lower() for w in words if w[:1].isupper()} - _NO_NAMES)
+
+
+def restates(new, old):
+    """Whether a sentence close in meaning to an earlier one also says the
+    same. With another number, day, name, or a yes for a no it does not:
+    that is a correction."""
+    words, facts, names = _facts(new)
+    old_words, old_facts, old_names = _facts(old)
+    return facts == old_facts and not (names - old_words
+                                       and old_names - words)

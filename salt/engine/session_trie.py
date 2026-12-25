@@ -61,7 +61,7 @@ from salt.engine.chat_text import (LIST_ROW_WORDS, clean_chat_text,
                                    count_words, is_protected_chat_unit,
                                    join_short_units,
                                    keep_chat_unit, resolve_chat_urls,
-                                   without_small_talk)
+                                   restates, without_small_talk)
 from salt.engine.embedder import split_sentences as embed_split_sentences
 from salt.engine.sentence_filter import filter_texts
 from salt.engine.trie_core import (
@@ -531,7 +531,8 @@ class SessionTrie:
         `dedup_cos` (opt-in, None = off) is a near-duplicate gate for
         conversation ingest: a new sentence in a CONVERSATION_ROLES role
         whose BGE cosine against an earlier sentence of the SAME role reaches
-        the threshold is not appended. Restatements and re-asked questions
+        the threshold is not appended, unless a number, a day, a name or a
+        yes or no differs, which makes it a correction. Restatements and re-asked questions
         otherwise inflate keyword document frequency — the statistic that
         mints themes and orders the trie — so boilerplate phrasing can
         become a theme branch and steal selection budget. Same-role-only
@@ -732,7 +733,8 @@ class SessionTrie:
         """Rows of `fresh` to keep, plus one log record per suppressed
         sentence. A sentence is suppressed when its max BGE cosine against
         prior conversation sentences of the SAME role — or an earlier kept
-        sentence of this same batch — reaches `threshold`. Keep-first inside
+        sentence of this same batch — reaches `threshold` and it says the
+        same, which a changed number, day or name rules out. Keep-first inside
         the batch mirrors the cross-turn direction: the first phrasing wins,
         the restatement is the duplicate. Embeddings are L2-normalized, so
         cosine is a plain dot product."""
@@ -744,16 +746,16 @@ class SessionTrie:
         prior = self.embeddings[prior_idx] if prior_idx else None
         keep_rows, records = [], []
         for i, v in enumerate(bge):
-            best, matched = -1.0, None
+            close = [(float(np.dot(bge[r], v)), fresh[r]) for r in keep_rows]
             if prior is not None:
                 sims = prior @ v
-                j = int(np.argmax(sims))
-                best, matched = float(sims[j]), self.texts[prior_idx[j]]
-            for r in keep_rows:
-                c = float(np.dot(bge[r], v))
-                if c > best:
-                    best, matched = c, fresh[r]
-            if matched is not None and best >= threshold:
+                close += [(float(sims[j]), self.texts[prior_idx[j]])
+                          for j in np.flatnonzero(sims >= threshold)]
+            best, matched = max(
+                (c for c in close
+                 if c[0] >= threshold and restates(fresh[i], c[1])),
+                default=(None, None), key=lambda c: c[0])
+            if matched is not None:
                 records.append({"turn": self._next_turn_index, "role": role,
                                 "cos": round(best, 4), "text": fresh[i],
                                 "matched": matched})
