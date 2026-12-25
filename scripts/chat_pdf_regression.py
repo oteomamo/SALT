@@ -30,6 +30,10 @@ following invariants hold:
             is not lost; a list stays below its introduction; wrapped
             prose and small Markdown tables are not cut up, a long one is
             by its rows; a number on its own and a picture still drop
+  time      a line of any length and a file of any number of lines take
+            time by their length: values with no space between them, long
+            runs of dots, dashes, spaces or digits, a paragraph and a
+            table of thousands of lines
 
 CPU-only (no models); the trie-level path is covered by
 scripts/chat_theme_regression.py. SALT.pdf checks run twice: pypdf line
@@ -37,12 +41,14 @@ extraction is nondeterministic and the assertions must hold on every
 variant.
 """
 
+import signal
 import sys
 import textwrap
 from pathlib import Path
 
-from salt.chat.pdfio import (_restore_math_glyphs, is_protected_unit,
-                             read_document, split_document_sentences)
+from salt.chat.pdfio import (_restore_math_glyphs, clean_pdf_pages,
+                             is_protected_unit, read_document,
+                             split_document_sentences)
 from salt.engine.sentence_filter import filter_texts
 
 PDF = Path(__file__).resolve().parents[1] / "salt" / "files" / "SALT.pdf"
@@ -291,6 +297,42 @@ def line_checks():
           stored("4471\n") == stored("[3]\n") == [])
 
 
+def time_checks():
+    """Each takes a second at most, and minutes or days in a reader that
+    goes over what it has read again for every sign or line it adds."""
+    def late(*_):
+        raise TimeoutError
+
+    line = ("the quick brown fox number {} jumps over the lazy dog and runs "
+            "on and on in it")
+    many = "\n".join(map(line.format, range(9000)))
+    row = "| Ann {} | 0151 {} | Hall three, the door on the left side |"
+    signal.signal(signal.SIGALRM, late)
+    for name, reader, text in (
+            ("values without spaces", stored, "7 " + "12.5," * 4000),
+            ("dots", stored, "Contents" + "." * 200000 + "7"),
+            ("dashes between words", stored, "a-B" * 70000 + " x"),
+            ("spaces", stored, "REFERENCES" + " " * 200000 + "X"),
+            ("spaces of a page", clean_pdf_pages, ["a" + " " * 300000 + "b"]),
+            ("digits", stored, "The first digits of the number pi are 3."
+             + "1415926535" * 12000),
+            ("lines of one paragraph", stored, many),
+            ("lines of a page", clean_pdf_pages, [many * 2]),
+            ("rows of a table", stored, "| Name | Phone | Room |\n|---|---|"
+             "---|\n" + "\n".join(row.format(i, i) for i in range(5000))),
+            ("numbers between lines of text", stored,
+             "\n".join(f"{i} 2 3 4 5 6 7\n{line.format(i)}"
+                       for i in range(9000)))):
+        signal.alarm(20)
+        try:
+            in_time = reader(text) is not None
+        except TimeoutError:
+            in_time = False
+        finally:
+            signal.alarm(0)
+        check(f"read in time: {name}", in_time)
+
+
 def real_pdf_checks():
     if not PDF.is_file():
         print(f"skip  real-PDF checks ({PDF} not staged)")
@@ -345,6 +387,7 @@ def real_pdf_checks():
 def main():
     synthetic_checks()
     line_checks()
+    time_checks()
     real_pdf_checks()
     print(f"PASS ({n_checks} checks)")
 

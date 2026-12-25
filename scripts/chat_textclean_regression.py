@@ -12,7 +12,8 @@ Pure functions only - no encoder, runs in under a second. Asserts:
   3. resolve_chat_urls substitutes <url> inside prose (keeping trailing
      punctuation) and drops only url-dominated lines.
   4. is_protected_chat_unit protects table rows, pipelines, rescued
-     link sentences and code-shaped lines, and nothing else.
+     link sentences and code-shaped lines, and nothing else. It and
+     keep_chat_unit answer at once on long lines too.
   5. join_short_units puts a list number or a label with the unit after
      it, a value with what stands before it, a title with its sentence
      and a lone short unit with its heading. A date goes with what stands
@@ -144,6 +145,11 @@ def main():
     ]
     for t in unprotected:
         assert not is_protected_chat_unit(t), f"over-protected: {t!r}"
+    start = time.perf_counter()
+    for t in ("<a" * 20000, "<" + "a" * 40000, "7" * 40000 + "x"):
+        assert not keep_chat_unit(t), f"kept: {t[:20]!r}..."
+    assert keep_chat_unit("References" + " " * 40000 + "x")
+    assert time.perf_counter() - start < 2, "slow on a long line"
     print(f"is_protected_chat_unit: {len(protected)} protected, "
           f"{len(unprotected)} plain units untouched")
 

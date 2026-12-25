@@ -17,7 +17,7 @@ _MULTISPACE_RE = re.compile(r'[ \t]{2,}')
 _MULTINEWLINE_RE = re.compile(r'\n{3,}')
 
 _CODEISH_RE = re.compile(
-    r'</?[A-Za-z][\w:.-]*[^>]*/?>|::|=>|->|\)\s*\{'
+    r'</?[A-Za-z][^>]{0,2000}>|::|=>|->|\)\s*\{'
     r'|\b(?:def|function|class|fn|impl)\s+\w+\s*[(<]|^\s{4,}\S')
 
 # the short lines of a list in a reply share rows of up to this many
@@ -106,8 +106,10 @@ def _junk_ignoring_length(text):
     sub-threshold unit the JUNK_CONTAINS branch of is_junk always drops it
     (clean_wiki_markup never grows text past MIN_CHAR_LENGTH), so a plain
     True is faithful; the lenient gate needs 8+ words and cannot fire."""
-    return (contains_url(text) or is_aggressive_junk(text)
-            or bool(_FENCE_RE.match(text)) or bool(_BLOB_RE.search(text))
+    text = " ".join(text.split())
+    return (bool(_BLOB_RE.search(text))
+            or contains_url(text) or is_aggressive_junk(text)
+            or bool(_FENCE_RE.match(text))
             or any(re.match(p, text, re.IGNORECASE) for p in JUNK_PATTERNS)
             or any(re.search(p, text, re.IGNORECASE) for p in JUNK_CONTAINS))
 

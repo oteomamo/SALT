@@ -66,6 +66,8 @@ _LIG_TABLE = str.maketrans({
 })
 _CID_RE = re.compile(r"\(cid:\d+\)")
 _CTRL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\u200b\u200c\u200d\ufeff]")
+# the junk filter takes time by the square of a number's length
+_LONG_NUMBER_RE = re.compile(r"(\d{40})\d{960,}")
 _ODD_SPACE_RE = re.compile(r"[\u00a0\u2000-\u200a\u202f\u205f\u3000]")
 _PUNCT_GAP_RE = re.compile(r"\s+([,;:.!?)\]])")
 
@@ -75,9 +77,8 @@ def _scrub_line(line):
     line = _CID_RE.sub(" ", line)
     line = line.replace("\u00ad", "")  # soft hyphen
     line = _ODD_SPACE_RE.sub(" ", line)
-    line = _CTRL_RE.sub(" ", line)
-    line = _PUNCT_GAP_RE.sub(r"\1", line)
-    return re.sub(r"\s+", " ", line).strip()
+    line = re.sub(r"\s+", " ", _CTRL_RE.sub(" ", line))
+    return _PUNCT_GAP_RE.sub(r"\1", line).strip()
 
 
 # ── repeated header/footer furniture ────────────────────────────────────────
@@ -262,18 +263,25 @@ def _is_table_line(line):
     return numish / len(toks) >= 0.5
 
 
-_TERMINAL_RE = re.compile(r"[.!?][\"'”’)\]]*$")
 _FOOTNOTE_RE = re.compile(r"^\d{1,2}[A-Z][a-z]")
 _ALGO_STEP_RE = re.compile(
-    r"^\d{1,2}\s+(?:return\b|(?:\S+,\s*)*\S+\s*←|(?:if|for|while|else|end)\b)")
+    r"^\d{1,2}\s+(?:return\b|(?:\S+,\s+)*\S+\s*←|(?:if|for|while|else|end)\b)")
 
 
 def _next_nonblank(lines, i):
-    for l in lines[i + 1:]:
-        s = l.strip()
+    for k in range(i + 1, len(lines)):
+        s = lines[k].strip()
         if s:
             return s
     return ""
+
+
+def _ends_sentence(text):
+    return text.rstrip("\"'”’)]")[-1:] in {".", "!", "?"}
+
+
+def _ends_in_hyphen(text):
+    return bool(re.search(r"[A-Za-z]-$", text[-2:]))
 
 
 def _reflow_blocks(lines):
@@ -305,8 +313,8 @@ def _reflow_blocks(lines):
         # paragraph evicts a stale held one, which is emitted as-is.
         nonlocal held, kind, buf
         if (buf and (kind or "body") == "body"
-                and len(buf.split()) >= 4
-                and not _TERMINAL_RE.search(buf)):
+                and len(buf.split(None, 3)) >= 4
+                and not _ends_sentence(buf)):
             release_held()
             held, kind, buf = buf, None, ""
         else:
@@ -321,7 +329,7 @@ def _reflow_blocks(lines):
 
     def join(line):
         nonlocal buf
-        if re.search(r"[A-Za-z]-$", buf[-2:]) and line[:1].isalpha():
+        if _ends_in_hyphen(buf) and line[:1].isalpha():
             # wrapped at a hyphen: lowercase continuation is a broken word
             # (re-join), capitalized is a hyphenated compound (keep hyphen)
             buf = (buf[:-1] + line) if line[:1].islower() else (buf + line)
@@ -375,7 +383,8 @@ def _reflow_blocks(lines):
         # Only with a table row directly below — on ordinary text the same
         # shape is a hyphenated wrap ("...Long-Context Compression") and
         # splitting it scrambles titles and headings
-        m = re.match(r"^(.*[a-z]-)((?:[A-Z(][\w()%.-]*(?:\s+|$)){2,6})$", line)
+        m = re.match(
+            r"^(.*[a-z]-)((?:[A-Z(][\w()%.-]{0,40}(?:\s+|$)){2,6})$", line)
         if (m and (kind or "body") == "body"
                 and _is_table_line(_next_nonblank(lines, i))):
             label = m.group(2).strip()
@@ -388,7 +397,7 @@ def _reflow_blocks(lines):
             blocks.append(("body", label))
             continue
         if (kind in ("caption", "footnote") and buf
-                and _TERMINAL_RE.search(buf) and line[:1].islower()):
+                and _ends_sentence(buf) and line[:1].islower()):
             flush()  # float text is complete; this line resumes a paragraph
         if not buf and held:
             # a bare title-case label line (a table section header pypdf
@@ -398,13 +407,13 @@ def _reflow_blocks(lines):
                 blocks.append(("body", line))
                 continue
             if (line[:1].islower() or held[-1:] in ",;:"
-                    or re.search(r"[A-Za-z]-$", held)):
+                    or _ends_in_hyphen(held)):
                 # pypdf sometimes glues a short title-case label (a table
                 # section header) onto the line resuming BELOW table rows;
                 # split it off so the hyphen-broken word underneath can
                 # re-join. Only right after a table row — elsewhere the
                 # title-case prefix is real sentence content
-                if (re.search(r"[A-Za-z]-$", held) and not line[:1].islower()
+                if (_ends_in_hyphen(held) and not line[:1].islower()
                         and blocks and blocks[-1][0] == "table"):
                     m = re.match(r"((?:[A-Z(][\w().%-]*\s+){1,6})([a-z].*)$",
                                  line)
@@ -446,7 +455,7 @@ _INITIAL_RE = re.compile(r"\b([A-ZÀ-ÖØ-ÞΑ-ΩА-ЯЁ]|[гдклмпрстч]
                          r"|ул|кв|пл|пр|стр|тел|им|см|руб)\.(?=\s)")
 _PH = "\x00"  # placeholder for protected periods; never appears in text
 _BOUND_RE = re.compile(
-    r"([.!?…؟]+[\"'”’»)\]]*)\s+(?=[\"'“‘«¿¡(\[*_`]*(\w))")
+    r"(?<![.!?…؟])([.!?…؟]+[\"'”’»)\]]*)\s+(?=[\"'“‘«¿¡(\[*_`]*(\w))")
 # pypdf writes a spurious space inside decimals ("16. 70 GB"); suppress the
 # false sentence boundary (years like "2019. 40 people" stay boundaries)
 _SPLIT_DECIMAL_RE = re.compile(r"(?<=\d)(?<!19\d\d)(?<!20\d\d)\.(?=\s+\d)")
@@ -520,7 +529,7 @@ def _split_block_sentences(text, tags=True):
 
 _REFS_HEAD_RE = re.compile(
     r"^(?:(?:\d+(?:\.\d+)*|[IVXLC]+|[A-Z])[.)]?\s+)?"
-    r"(?:references|bibliography|works cited)\s*:?\s*$", re.IGNORECASE)
+    r"(?:references|bibliography|works cited)\s*(?::\s*)?$", re.IGNORECASE)
 _CITATION_HINT_RE = re.compile(
     r"arXiv|In Proceedings|pages? \d+[-–]\d+|doi:|vol\.\s*\d+|[A-Z][a-z]+, [A-Z]\.")
 # unambiguous section/appendix numbering: exits the refs zone regardless of
@@ -762,7 +771,7 @@ def _part_lines(lines):
         if is_when(para[0]):
             return is_when(b) and not is_when(a)
         if a[0] == b[0] == "|":
-            return b not in seen and _n_words(para) > _ENTRY_WORDS
+            return b not in seen and long
         return (apart and b not in seen and a[-1] not in ",-"
                 and (": " in b or not b[0].islower())
                 and b[0] not in "(,;:.)|")
@@ -784,7 +793,7 @@ def _part_lines(lines):
             paras += _entries(para)
             para = []
     for para in _join_entries(paras):
-        apart = _is_list(para)
+        apart, long = _is_list(para), _n_words(para) > _ENTRY_WORDS
         for a, b in zip([""] + para, para):
             if a and starts(a, b):
                 out.append("")
@@ -806,7 +815,8 @@ def split_document_sentences(text):
     caption block is consumed by the table units instead of being emitted
     twice. Stray single numeric rows, and tables inside the reference zone,
     are still dropped."""
-    blocks = _reflow_blocks(_part_lines(_CTRL_RE.sub(" ", text).splitlines()))
+    text = _LONG_NUMBER_RE.sub(r"\1…", _CTRL_RE.sub(" ", text))
+    blocks = _reflow_blocks(_part_lines(text.splitlines()))
     runs = {start: (idx, cap, "[table]")
             for start, _, idx, cap in _table_runs(blocks)}
     for start, _, idx, cap in _algo_runs(blocks):
