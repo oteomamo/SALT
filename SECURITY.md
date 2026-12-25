@@ -69,6 +69,12 @@ Reports about these areas are especially valuable:
   `--read-only` refuses every change. A way around either flag is a
   vulnerability. The server talks to the program that started it and opens
   no port.
+- **`saltChat --mcp`.** The file names programs, and saltChat starts them
+  with your rights, so read a file somebody else wrote before you use it.
+  A tool runs after a yes at the prompt, or without one when the `allow`
+  list of that file names it. What a tool returns is text from outside.
+  Anything in it that starts a tool you did not allow, or that passes for a
+  message of yours, is a vulnerability.
 - **Roster files.** An entry of a roster can name any command to start
   (`spawn.command`), and `/worker start` or `--workers-autostart` runs it.
   Read a roster somebody else wrote before you pass it to `--roster`, as
@@ -76,10 +82,11 @@ Reports about these areas are especially valuable:
 - **Model replies.** What a model says is printed without the control codes
   a terminal obeys, such as the ones that clear the screen or fill the
   clipboard.
-- **File access.** A conversation folder holds what was said and the text
-  of the attached files. SALT creates it for your account alone. Folders
-  made by earlier versions keep the rights they had, and
-  `chmod 700 salt/chat/sessions` closes them all to other accounts.
+- **File access.** A conversation folder holds what was said, the text of
+  the attached files and what the tools of `--mcp` returned. SALT creates
+  it for your account alone. Folders made by earlier versions keep the
+  rights they had, and `chmod 700 salt/chat/sessions` closes them all to
+  other accounts.
 - **Model loading.** Model weights are fetched from Hugging Face and run
   locally through transformers or vLLM. Python code that a model repository
   brings along runs only when you pass `--trust-remote-code`.

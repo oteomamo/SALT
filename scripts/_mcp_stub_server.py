@@ -17,12 +17,14 @@ if sys.argv[1:2] == ["refuse"]:
 
 from mcp import MCPError                                      # noqa: E402
 from mcp.server import MCPServer                              # noqa: E402
+from mcp.types import ToolAnnotations                         # noqa: E402
 
 server = MCPServer(name="stub", version="1.0")
 denied = []
 
 
-@server.tool(description="Look up a word.")
+@server.tool(description="Look up a word.",
+             annotations=ToolAnnotations(read_only_hint=True))
 def look_up(word: str, limit: int = 3) -> str:
     return f"{word} means thing number {limit}"
 
@@ -44,7 +46,8 @@ def wait(seconds: float) -> str:
     return "waited"
 
 
-@server.tool(description="End the server.")
+@server.tool(description="End the server.",
+             annotations=ToolAnnotations(destructive_hint=True))
 def end() -> str:
     print("the disk is full", file=sys.stderr, flush=True)
     os._exit(9)

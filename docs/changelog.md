@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.190
+## 3.0.0 - 3.0.193
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -632,6 +632,11 @@ the details, and the 2.11 section below lists each step.
 - **3.0.188** `scripts/run_datasets.sh` takes the first card that
   `CUDA_VISIBLE_DEVICES` allows. `GPU=1` in front of the command still
   picks one by hand.
+- **3.0.193** `saltChat --mcp FILE` gives the chat model the tools of
+  MCP servers, from the same JSON file that other clients read. A tool
+  runs after your yes, or without a question when the file's `allow`
+  list names it. A long result is read as an excerpt chosen for your
+  question, and the whole of it stays on disk.
 
 ## 2.11.0 - 2.11.123
 

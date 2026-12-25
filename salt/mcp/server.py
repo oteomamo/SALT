@@ -199,9 +199,10 @@ def stop_when_told(*_):
 
 
 def compress_text(engine, text, budget_pct=None, query=None,
-                  max_chars=DEFAULT_MAX_CHARS, least=0, most=None):
+                  max_chars=DEFAULT_MAX_CHARS, least=0, most=None, delim=" "):
     """One text compressed under a token budget, optionally biased to a
-    query. Returns {"compressed": str, "stats": dict}.
+    query. Returns {"compressed": str, "stats": dict}. ``delim`` stands
+    between the sentences kept.
 
     A budget too small for any whole sentence is raised to one, so a
     short text comes back as its best sentence rather than as nothing,
@@ -245,7 +246,7 @@ def compress_text(engine, text, budget_pct=None, query=None,
         engine.args.max_keywords_ratio, engine.args.theme_percentile)
     chosen, word_budget, coverage = pick(engine, rows,
                                          asked_for(engine, query), word_budget)
-    compressed = " ".join(sentences[i] for i in chosen)
+    compressed = delim.join(sentences[i] for i in chosen)
     used_words = sum(rows[i]["n_words"] for i in chosen)
 
     return {"compressed": compressed,

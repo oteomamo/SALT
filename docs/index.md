@@ -61,6 +61,16 @@ survive. Any model, plain text out, less compute in.
 
     [Agents](agents.md)
 
+- 🧰 **Tools**
+
+    ---
+
+    `saltChat --mcp` gives a local chat model the tools of MCP servers,
+    such as reading a file or looking up a note. A tool runs after your
+    yes, and a long result is cut down to what answers the question.
+
+    [Tools](tools.md)
+
 - 🔌 **MCP server**
 
     ---

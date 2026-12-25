@@ -39,6 +39,7 @@ STARTING, READY, FAILED, STOPPED, OFF = ("starting", "ready", "failed",
 START_SECONDS = 30.0
 # a server that takes longer is named while it is waited for
 SLOW_SECONDS = 3.0
+READS, REMOVES = "only reads", "can delete or overwrite"
 CLOSE_SECONDS = 8.0
 GIVEN_UP = "given up on with Ctrl-C"
 # what the SDK says of a connection that is gone. The code beside it is one
@@ -50,6 +51,15 @@ _VARIABLE = re.compile(r"\$\{(?:env:)?(\w+)(?::-([^}]*))?\}")
 
 class ConfigError(ValueError):
     """A server file that cannot be used, said in one line."""
+
+
+def installed():
+    """Whether the SDK is here, in a version that can do what this does."""
+    try:
+        from mcp import Client
+    except ImportError:
+        return False
+    return Client is not None
 
 
 @dataclass(frozen=True)
@@ -227,6 +237,16 @@ def result_text(result):
     return "\n".join(parts)
 
 
+def can_do(tool):
+    """What its server says a tool can do, "" where it says nothing."""
+    notes = getattr(tool, "annotations", None)
+    if notes is None:
+        return ""
+    if notes.read_only_hint:
+        return READS
+    return REMOVES if notes.destructive_hint else ""
+
+
 def _log_folder(path):
     """Make the folder of the logs, inside its owner's session alone. A
     wipe of the conversation takes it away while the servers run."""
@@ -243,7 +263,9 @@ class _LogFile(logging.FileHandler):
 class Servers:
     """The session's servers, started together and closed together."""
 
-    def __init__(self, specs, log_dir, start_seconds=START_SECONDS):
+    def __init__(self, specs, log_dir, start_seconds=START_SECONDS,
+                 path=None):
+        self.path = path
         self.start_seconds = start_seconds
         self.log_dir = Path(log_dir)
         self.servers = [Server(s, self.log_dir / f"{i}_{_file_name(s.name)}"
@@ -352,6 +374,20 @@ class Servers:
                 s.why, s.state = why, FAILED
                 s.task.cancel()
         return fresh
+
+    def renew(self, name):
+        """Give a server that was stopped its entry as the file has it now."""
+        try:
+            named = load_config(self.path)
+        except NoServers:
+            named = []
+        spec = next((s for s in named if s.name == name), None)
+        server = self[name]
+        if spec is None:
+            server.why = "the file does not name it any more"
+        else:
+            server.spec, server.why = spec, spec.off
+        server.state = OFF if server.why else STOPPED
 
     def look(self):
         """Notice the servers that ended while nobody used them."""

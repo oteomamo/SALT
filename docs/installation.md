@@ -85,7 +85,8 @@ pip install -e ".[mcp]"
 ```
 
 Then point a client at the `salt-mcp` command, see
-[MCP server](mcp.md). It needs no GPU.
+[MCP server](mcp.md). It needs no GPU. The same extra lets `saltChat` use
+the tools of MCP servers, see [Tools](tools.md).
 
 > `bash scripts/setup_env.sh` does steps 2–3 in one shot (add `WITH_VLLM=1` to
 > include vLLM).

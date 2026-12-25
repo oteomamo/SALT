@@ -124,6 +124,7 @@ conversation for both. The [MCP server](mcp.md) page has the setup.
 | `/summary` | whether a turn that asks for a summary selects as one: `auto` reads the wording, `off` never does, `next` marks the next turn by hand |
 | `/when` | which time a turn searches: `auto` reads a day, month, year or span off the question, `off` searches every row, `<time>` pins a window until the next `/when` |
 | `/gate` | whether a turn searches memory at all: `auto` asks the chat model first and skips the search on a request it can answer alone, `off` always searches |
+| `/mcp` | the servers of `--mcp`, their tools and the tokens they add to a turn: `off` answers without tools, `on` offers them again, `restart NAME` reads the entry of one server again and starts it anew |
 | `/stats` | session, attachments, compression, and GPU-memory stats |
 | `/roster` | list the models `--roster` names, `/roster probe` contacts them, `/roster probe --deep NAME` reports what one serves |
 | `/worker` | show each worker's connection, calls and mean latency |
@@ -212,8 +213,10 @@ backend, the engine's prefix-cache counts. When a thinking model reasoned
 first, its reasoning lands under `think` and the answer holds only what it
 said, which is also all that memory keeps. A reply that was cut short is
 marked: `reply_end` is `length` when it stopped at its token limit and
-`interrupted` after a Ctrl-C. An item's other fields, a dataset's category
-or split for instance, ride along under `item`.
+`interrupted` after a Ctrl-C. With `--mcp`, `tools` lists the calls a turn
+made and `generations` what each reply on the way to the answer cost. An
+item's other fields, a dataset's category or split for instance, ride along
+under `item`.
 
 `--turns-mode` says how the items relate. The default, `conversation`,
 feeds them into one session so the memory builds across them. For a file of
@@ -838,9 +841,10 @@ it opens the session and says how many there were.
 
 ## Who can read a conversation
 
-A conversation holds what was said and the text of the files attached to
-it, so its folder under `salt/chat/sessions/` is created for your account
-alone. Folders made by an earlier version keep the rights they have, and
+A conversation holds what was said, the text of the files attached to it
+and all that the [tools](tools.md) of `--mcp` returned, so its folder under
+`salt/chat/sessions/` is created for your account alone. Folders made by an
+earlier version keep the rights they have, and
 on many machines those let every other account read them. One command
 closes all of them:
 

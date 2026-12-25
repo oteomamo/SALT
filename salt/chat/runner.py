@@ -94,19 +94,24 @@ def render_prompt(tokenizer, messages, template_kwargs=None):
     template over an optional setting would rewrite the whole prompt,
     which is a far larger change than the one that was asked for. The
     same goes for a template with no place for a system message, which
-    gets that text at the top of the first user message.
+    gets that text at the top of the first user message, and for one that
+    leaves it out once a tool has answered.
     """
-    chats = [messages]
+    chats, needed = [messages], ""
     if messages and messages[0]["role"] == "system":
         chats.append(_system_in_user(messages))
+        if messages[-1]["role"] == "tool":
+            needed = messages[0]["content"].strip()
     for chat in chats:
         for kwargs in ([template_kwargs] if template_kwargs else []) + [{}]:
             try:
-                return tokenizer.apply_chat_template(
+                text = tokenizer.apply_chat_template(
                     chat, tokenize=False, add_generation_prompt=True,
-                    **kwargs), True
+                    **kwargs)
             except Exception:
-                pass
+                continue
+            if needed in text or chat is not messages:
+                return text, True
     text = "\n\n".join(f"{m['role']}: {m['content']}" for m in messages)
     return text + "\n\nassistant:", False
 

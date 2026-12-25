@@ -671,5 +671,6 @@ Where each stage lives:
 | Persistent serving (`saltServe`, serve client) | `salt/chat/serve.py`, `salt/chat/runner_serve.py` |
 | MCP server (`salt-mcp`) | `salt/mcp/server.py`, `salt/mcp/memory.py`, `salt/mcp/files.py`, `salt/mcp/text.py`, `salt/mcp/pool.py`, `salt/mcp/agents.py` |
 | Agents (roster, personas, delegation, orchestrator, switch policy) | `salt/agents/` |
+| Tools in the chat (`--mcp`, `/mcp`, reading a model's calls) | `salt/mcp/client.py`, `salt/chat/tools.py`, `salt/chat/toolturn.py` |
 | Multi-GPU placement (`--gpu` list) | `salt/chat/runner.py`, `salt/chat/serve.py` |
 | CLI entry points | `salt` (`salt/compress.py`), `eval.py`, `saltChat`, `saltServe`, `salt-mcp` |

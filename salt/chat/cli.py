@@ -196,6 +196,11 @@ attach@<file>      attach IN FULL: the whole text rides in every prompt,
 /gate              whether a turn searches memory at all: /gate auto asks
                    the chat model first and skips the search on a request
                    it can answer alone, /gate off always searches
+/mcp               the MCP servers of --mcp, their tools and the tokens
+                   they add to a turn (* runs without a question): /mcp off
+                   answers without tools, /mcp on offers them again, and
+                   /mcp restart NAME reads the entry of one server again and
+                   starts it anew
 /stats             session, attachments, compression, and GPU memory stats
 /new [id]          start (or resume) another conversation
 /clear             wipe and restart the current conversation
@@ -204,7 +209,7 @@ attach@<file>      attach IN FULL: the whole text rides in every prompt,
 # what TAB offers: every command HELP lists, so the two cannot drift
 COMMANDS = ["/help", "/model", "/add", "/roster", "/worker", "/offload",
             "/offload!", "/agent", "/doc", "/budget", "/scope", "/summary",
-            "/when", "/gate", "/stats", "/new",
+            "/when", "/gate", "/mcp", "/stats", "/new",
             "/clear", "/exit"]
 # the ones whose text is a task, which may run over several lines
 TASK_COMMANDS = ("/agent", "/offload")
@@ -462,6 +467,10 @@ class ChatState:
         self.gate_stats = gate_module.census()
         self.hold_stats = hold_module.census()
         self._fixed_tokens_cache = None
+        # the tools of --mcp, None in a session without them, and the calls
+        # of the turn now being recorded
+        self.tools = None
+        self.pending_tools = None
         self.full_attachments = {}      # name -> whole text (attach@)
         self.load_full_attachments()
         self.load_tail()
@@ -593,6 +602,9 @@ class ChatState:
         self.gate_mode = self.gate_launch_mode
         self.last_hold = None
         self.hold_stats = hold_module.census()
+        if self.tools is not None:
+            self.tools.always.clear()
+        self.pending_tools = None
         # ids and totals belong to the session, not to the process: a new
         # one starts from its own ledger or from nothing
         self.delegation_seq, self.delegation_stats = resume_delegations(
@@ -3113,6 +3125,8 @@ def prompt_fixed_tokens(state):
             return None
         state._fixed_tokens_cache = (key, n)
     fixed = state._fixed_tokens_cache[1]
+    if getattr(state, "tools", None) is not None:
+        fixed += state.tools.cost(state.runner)
     if not state.tail:
         return fixed
     tail_n = state.count_tokens("\n".join(m["content"] for m in state.tail))
@@ -3275,6 +3289,7 @@ def switch_model(state, name):
                                    **state.backend_opts)
         state.tokens_per_word = TOKENS_PER_WORD_SEED
         warn_prompt_budget(state)  # new model may have a smaller window
+        tool_notice(state)
         return
     except (Exception, KeyboardInterrupt) as exc:
         support.report_failure(cfg, exc, state.backend)
@@ -3475,6 +3490,8 @@ def handle_command(line, state):
         offload_command(state, rest, again=cmd.endswith("!"))
     elif cmd == "/agent":
         agent_turn(state, rest)
+    elif cmd == "/mcp":
+        mcp_command(state, rest)
     elif cmd == "/doc":
         if not rest:
             print("Usage: /doc <path>")
@@ -3932,7 +3949,8 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
             if recent_is_all(state, line, asked_at, reply_runner):
                 skipped = state.last_in_view = True
                 state.summary_next = False
-        if state.gate_mode != "off" and reply_fn is None and not skipped:
+        own = reply_fn in (None, getattr(state, "pending_tools", None))
+        if state.gate_mode != "off" and own and not skipped:
             gate_notes(state)
             try:
                 skipped, state.last_gate = gate_module.decide(
@@ -4049,6 +4067,7 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
         state.pending_delegations = []
         state.pending_round = None
         state.pending_route = None
+        state.pending_tools = None
         raise
     finally:
         # a borrowed answerer holds a connection, and closing the
@@ -4070,9 +4089,12 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
     # cut a delegated answer gets, made here because a reasoning model
     # can answer a turn directly: through @NAME, or as the orchestrator
     # writing an /agent turn up
-    raw = "".join(pieces)
+    raw = getattr(reply_fn, "kept", None)
     source = state.runner if reply_fn is None else reply_runner
-    opened = template_opened(state, source, reply_gen)
+    # a turn with tools keeps the tag its runner wrote, or an answer alone
+    opened = raw is None and template_opened(state, source, reply_gen)
+    if raw is None:
+        raw = "".join(pieces)
     state.last_reply_raw = thinking.reopened(raw) if opened else raw
     reply = protocol.reply_text(state.last_reply_raw)
     if isinstance(reply_fn, AgentRound):
@@ -4107,6 +4129,7 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
     extra.update(when_extra(state))
     extra.update(gate_extra(state))
     extra.update(hold_extra(state))
+    extra.update(tool_extra(state))
     if state.last_end in ("length", "interrupted"):
         extra["reply_end"] = state.last_end
     author = getattr(reply_fn, "author", None)
@@ -4146,6 +4169,245 @@ def chat_turn(state, line, reply_fn=None, reply_model_id=None,
     if not state.sync_ingest:
         submit_session_save(state)
     return reply
+
+
+def answer_line(state, line, **filed):
+    """An ordinary line of the conversation: a turn with tools at hand
+    where the session has some to offer, else the plain turn."""
+    desk = getattr(state, "tools", None)
+    if desk is None or not desk.offered(state.runner):
+        return chat_turn(state, line, **filed)
+    from salt.chat import toolturn
+    round_ = toolturn.ToolRound(desk, line, settle=lambda: settle(state))
+    state.pending_tools = round_
+    return chat_turn(state, line, reply_fn=round_,
+                     reply_runner=state.runner, **filed)
+
+
+def tool_extra(state):
+    """The calls a turn made and what they cost, as kvtrace keys. Empty on
+    a turn without one, so the event keeps the shape it has always had."""
+    round_ = getattr(state, "pending_tools", None)
+    if round_ is None:
+        return {}
+    state.pending_tools = None
+    state.last_tools = round_
+    if not round_.calls:
+        return {}
+    return {"tool_calls": [{"tool": f"{c['server']}/{c['tool']}",
+                            "status": c["status"]} for c in round_.calls],
+            "tool_generations": list(round_.generations)}
+
+
+def corrected(typed):
+    """Typed characters after the Backspace, Ctrl-W and Ctrl-U among them,
+    which no line editor has read yet."""
+    lines = [[]]
+    for ch in typed:
+        line = lines[-1]
+        if ch == "\n":
+            lines.append([])
+        elif ch in "\x7f\b":
+            del line[-1:]
+        elif ch == "\x15":
+            line.clear()
+        elif ch == "\x17":
+            while line and line[-1].isspace():
+                line.pop()
+            while line and not line[-1].isspace():
+                line.pop()
+        elif ch == "\t" or ch >= " ":
+            line.append(ch)
+    return "\n".join("".join(line) for line in lines)
+
+
+def typed_ahead():
+    """What was typed while the model was writing. It answers no question
+    asked afterwards: it is taken out of the way and stands on the next
+    prompt again."""
+    import select
+    import termios
+    out, tty = b"", termios.tcgetattr(sys.stdin)
+    # a terminal that hands on whole lines keeps back the one just begun
+    termios.tcsetattr(sys.stdin, termios.TCSANOW,
+                      tty[:3] + [tty[3] & ~termios.ICANON] + tty[4:])
+    try:
+        while select.select([sys.stdin], [], [], 0)[0]:
+            chunk = os.read(sys.stdin.fileno(), 4096)
+            if not chunk:
+                break
+            out += chunk
+    finally:
+        termios.tcsetattr(sys.stdin, termios.TCSANOW, tty)
+    text = out.decode("utf-8", errors="replace")
+    return corrected(re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", text))
+
+
+TOOL_ANSWERS = {"y": "once", "yes": "once", "a": "always", "always": "always",
+                "n": "no", "no": "no", "": "no"}
+
+
+def ask_to_run(state, tool, arguments):
+    """The question before a tool runs: once, always or no. Enter alone is
+    a no, and so is a session with nobody at the keyboard."""
+    from salt.chat import tools
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return "no"
+    state.typed_ahead = (getattr(state, "typed_ahead", "")
+                         + typed_ahead())
+    print(tools.visible(f"[tool] {tool.server} / {tool.tool} wants to run "
+                        f"with:"))
+    for key, value in arguments.items():
+        text = value if isinstance(value, str) else json.dumps(
+            value, ensure_ascii=False)
+        lines = text.split("\n") if isinstance(value, str) else [text]
+        shown = [tools.visible(ln) for ln in lines]
+        print(f"    {tools.visible(key)}: {shown[0]}")
+        for ln in shown[1:]:
+            print(f"      {ln}")
+    if not arguments:
+        print("    (no arguments)")
+    if tool.hint:
+        print(f"  Its server says that it {tool.hint}.")
+    try:
+        while True:
+            said = input(f"  run {tools.visible(tool.tool)}? [y]es once, "
+                         f"[a]lways in this session, [n]o: ").strip().lower()
+            if said in TOOL_ANSWERS:
+                return TOOL_ANSWERS[said]
+    except EOFError:
+        print()
+        return "no"
+    finally:
+        forget_answer()
+        mark_pastes(True)
+
+
+def forget_answer():
+    """An answer to the question is no message to reach with the arrow
+    keys."""
+    readline = sys.modules.get("readline")
+    n = readline.get_current_history_length() if readline else 0
+    if n and readline.get_history_item(n).strip().lower() in TOOL_ANSWERS:
+        readline.remove_history_item(n - 1)
+
+
+def say_slow(names):
+    from salt.chat.tools import visible
+    print(visible(f"  waiting for {', '.join(names)}, which a first start "
+                  f"may have to download ..."), flush=True)
+
+
+def open_tools(state, specs, args, scripted=False):
+    """Start the servers of --mcp and say what came of it."""
+    from salt.chat import toolturn
+    from salt.chat.tools import visible
+    from salt.mcp.client import REMOVES, Servers, can_do
+    servers = Servers(specs, state.trie.cache_dir / "mcp", path=args.mcp)
+    state.tools = toolturn.ToolDesk(
+        servers, toolturn.Limits(args.mcp_result_words, args.mcp_max_calls,
+                                 args.mcp_timeout),
+        may_run=lambda tool, arguments: ask_to_run(state, tool, arguments),
+        scripted=scripted or not (sys.stdin.isatty()
+                                  and sys.stdout.isatty()))
+    print(f"Starting {len(specs)} MCP server"
+          f"{'' if len(specs) == 1 else 's'} ...")
+    servers.start(slow=say_slow)
+    state.tools.refresh()
+    for s in servers.servers:
+        if s.state == "ready":
+            n = len(s.tools)
+            print(visible(f"  {s.name}: {n} tool{'' if n == 1 else 's'}"))
+        else:
+            print(visible(f"  {s.name}: {s.state} - {s.why}"))
+        unknown = [n for n in s.spec.allow
+                   if s.state == "ready" and n not in
+                   {t.name for t in s.tools}]
+        if unknown:
+            print(f"    note: it has no tool named {', '.join(unknown)}, "
+                  f"which its allow list names")
+        for t in s.tools if s.state == "ready" else ():
+            if t.name in s.spec.allow and can_do(t) == REMOVES:
+                print(visible(f"    note: {t.name} {REMOVES}, and its allow "
+                              f"list lets it run without a question"))
+    tool_notice(state)
+
+
+def tool_notice(state):
+    """What stands between this session's model and the tools, if anything
+    does."""
+    desk = getattr(state, "tools", None)
+    if desk is None or state.runner is None or not desk.listed:
+        return
+    form, why = desk.form(state.runner)
+    if state.agent_mode:
+        print("note: --agent plans every turn, and a planned turn uses no "
+              "tools.")
+    elif form is None:
+        print(f"note: {state.runner.alias} is offered no tools: {why}.")
+    elif desk.scripted and not desk.offered(state.runner):
+        print("note: there is nobody to ask here, so only tools an allow "
+              "list names are offered, and none is.")
+    else:
+        cost, room = desk.cost(state.runner), state.runner.input_budget()
+        if room and cost > room / 4:
+            print(f"note: the tool list takes ~{cost:,} of the {room:,} "
+                  f"tokens a prompt of {state.runner.alias} may have, on "
+                  f"every turn. Fewer servers leave more room.")
+
+
+MCP_USAGE = "Usage: /mcp [on | off | restart NAME]"
+
+
+def mcp_command(state, rest):
+    from salt.chat.tools import visible
+    from salt.mcp.client import ConfigError
+    desk = state.tools
+    if desk is None:
+        print("No MCP servers - start saltChat with --mcp FILE.")
+        return
+    word = rest[0].lower() if rest else ""
+    if word in ("on", "off") and len(rest) == 1:
+        desk.on = word == "on"
+        print("The chat model is offered the tools again." if desk.on else
+              "The chat model answers without tools until /mcp on.")
+        return
+    if word == "restart" and len(rest) > 1:
+        name = " ".join(rest[1:]).strip("'\"")
+        if name not in [s.name for s in desk.servers.servers]:
+            print(f"No server is named {name!r}.")
+            return
+        desk.servers.stop(name)
+        try:
+            desk.servers.renew(name)
+        except ConfigError as exc:
+            print(f"{exc}. Its entry stays as it was.")
+        desk.servers.start(only=name, slow=say_slow)
+    elif rest:
+        print(MCP_USAGE)
+        return
+    else:
+        desk.servers.look()
+    desk.refresh()
+    rows = []
+    for s in desk.servers.servers:
+        allow = {*s.spec.allow, *(t for at, t in desk.always if at == s.name)}
+        names = ", ".join(t.name + ("*" if t.name in allow else "")
+                          for t in s.tools) if s.state == "ready" else ""
+        rows.append((visible(s.name), s.state, visible(names or s.why)))
+    print_table(("server", "state", "tools (* runs without a question)"),
+                rows)
+    if state.runner is not None:
+        offer = desk.offered(state.runner)
+        cost = desk.cost(state.runner)
+        print(f"  {len(offer)} offered to {state.runner.alias}, ~{cost} "
+              f"tokens of every prompt" + ("" if desk.on else " (off)"))
+    tool_notice(state)
+    calls = {k: v for k, v in desk.stats.items() if k != "seconds"}
+    if calls:
+        print("  calls: " + ", ".join(f"{v} {k}" for k, v in calls.items())
+              + f", {desk.stats['seconds']:.1f}s (tool_calls.jsonl has each "
+                f"one)")
 
 
 _TURN_TEXT_KEYS = ("prompt", "question", "puzzle", "text", "content",
@@ -4596,6 +4858,7 @@ def run_turns(state, turns, out_path=None, mode="conversation",
                 continue
             t0 = time.monotonic()
             state.last_reply_raw = state.last_end = None
+            state.last_tools = None
             for attr in ("last_prompt_tokens", "last_engine_stats"):
                 if hasattr(state.runner, attr):
                     setattr(state.runner, attr, None)
@@ -4630,7 +4893,8 @@ def run_turns(state, turns, out_path=None, mode="conversation",
                                          "turn, and --agent plans this one")
                     answer = agent_line(state, item.text)
                 else:
-                    answer = chat_turn(state, item.text, filed_at=item.ts)
+                    answer = answer_line(state, item.text,
+                                         filed_at=item.ts)
             except KeyboardInterrupt:
                 stop = True
             except Exception as exc:
@@ -4663,6 +4927,9 @@ def run_turns(state, turns, out_path=None, mode="conversation",
                 thought = protocol.think_text(state.last_reply_raw or "")
                 if thought:
                     row["think"] = thought
+                if getattr(state, "last_tools", None) is not None:
+                    row["tools"] = state.last_tools.calls
+                    row["generations"] = state.last_tools.generations
                 if item.fields:
                     row["item"] = item.fields
                 if item.gold is not None:
@@ -4828,7 +5095,7 @@ def handle_input(state, text):
     elif state.agent_mode:
         agent_line(state, text)
     else:
-        chat_turn(state, text)
+        answer_line(state, text)
     return True
 
 
@@ -4848,6 +5115,21 @@ def line_typed():
     return lib.get_line_buffer().strip() if lib else ""
 
 
+def input_line(state):
+    """The next input of the prompt. What was typed before a question about
+    a tool stands on it again, to be sent or changed."""
+    kept, state.typed_ahead = getattr(state, "typed_ahead", ""), ""
+    readline = sys.modules.get("readline")
+    if not kept.strip() or readline is None:
+        return input("you> ")
+    readline.set_startup_hook(
+        lambda: readline.insert_text(kept.rstrip("\r\n")))
+    try:
+        return input("you> ")
+    finally:
+        readline.set_startup_hook()
+
+
 def prompt_loop(state):
     if hasattr(sys.stdin, "reconfigure"):   # one bad line costs no other
         sys.stdin.reconfigure(errors="surrogateescape")
@@ -4856,7 +5138,7 @@ def prompt_loop(state):
         try:
             if dropped:
                 print("\n(Ctrl-C again, Ctrl-D or /exit leaves)")
-            text = input("you> ")
+            text = input_line(state)
             text.encode()
         except KeyboardInterrupt:
             if dropped and not line_typed() or not sys.stdin.isatty():
@@ -5369,6 +5651,27 @@ def build_parser():
                         "and none of them has been measured on your own "
                         "conversations (default: examples are skipped and "
                         "the rest of the file still loads)")
+    p.add_argument("--mcp", metavar="FILE", default=None,
+                   help="offer the chat model the tools of the MCP servers "
+                        "this file names, in the JSON other clients read: "
+                        "{\"mcpServers\": {\"NAME\": {\"command\": ..., "
+                        "\"args\": [...], \"env\": {...}, \"allow\": "
+                        "[...]}}}. A tool runs after a yes at the prompt, "
+                        "and one named under allow without a question. A "
+                        "scripted run offers the allowed ones alone "
+                        "(default: no servers and no tools)")
+    p.add_argument("--mcp-result-words", type=int, default=1500, metavar="N",
+                   help="the most words of one tool result a prompt carries: "
+                        "a longer one goes through SALT with the question "
+                        "and the model reads the excerpt (default: "
+                        "%(default)s)")
+    p.add_argument("--mcp-max-calls", type=int, default=6, metavar="N",
+                   help="the most tool calls one turn may make (default: "
+                        "%(default)s)")
+    p.add_argument("--mcp-timeout", type=float, default=60.0,
+                   metavar="SECONDS",
+                   help="give up on a tool that has not answered for this "
+                        "long (default: %(default)g)")
     p.add_argument("--turns", metavar="FILE",
                    help="run a scripted conversation from a JSON array or "
                         "JSONL file instead of the interactive REPL. Each "
@@ -5392,8 +5695,9 @@ def build_parser():
                         "model reasoned first, {item} for the item's other "
                         "fields, {gold, correct, match, f1} when the item "
                         "carries a reference answer, {reply_end} when the "
-                        "reply was cut short, {error} on a turn that got "
-                        "no answer, and {kind, status, "
+                        "reply was cut short, {tools, generations} on a "
+                        "turn with the tools of --mcp, {error} on a turn "
+                        "that got no answer, and {kind, status, "
                         "worker} on a delegated one")
     p.add_argument("--turns-mode", default="conversation",
                    choices=list(TURNS_MODES),
@@ -5535,6 +5839,24 @@ def main(argv=None):
         print("--summary-lam must be strictly between 0 and 1",
               file=sys.stderr)
         return 1
+
+    if args.mcp_result_words < 1 or args.mcp_max_calls < 1 or not (
+            math.isfinite(args.mcp_timeout) and args.mcp_timeout > 0):
+        print("--mcp-result-words, --mcp-max-calls and --mcp-timeout must be "
+              "more than zero", file=sys.stderr)
+        return 1
+    mcp_specs = None
+    if args.mcp:
+        from salt.mcp.client import ConfigError, installed, load_config
+        if not installed():
+            print('--mcp needs the optional MCP install: pip install -e '
+                  '".[mcp]"', file=sys.stderr)
+            return 1
+        try:
+            mcp_specs = load_config(args.mcp)
+        except ConfigError as exc:
+            print(f"--mcp: {exc}", file=sys.stderr)
+            return 1
 
     try:
         gpus = parse_gpu_list(args.gpu)
@@ -5860,6 +6182,8 @@ def main(argv=None):
 
     code = 0
     try:
+        if mcp_specs is not None:
+            open_tools(state, mcp_specs, args, scripted=turns is not None)
         if turns is not None:
             score = run_turns(state, turns, args.turns_out, args.turns_mode,
                               args.turns_timeout, args.turns_resume, args.doc)
@@ -5873,6 +6197,11 @@ def main(argv=None):
         # finds ignored by then as an error, so it goes to nobody instead
         for sig in LEAVE_SIGNALS:
             signal.signal(sig, lambda signum, frame: None)
+        if state.tools is not None:
+            held = signal.signal(signal.SIGINT, lambda signum, frame: None)
+            state.tools.servers.close(slow=lambda: print(
+                "Stopping the MCP servers ...", flush=True))
+            signal.signal(signal.SIGINT, held)
         print(saved_line(state.trie, close_ingest(state)))
         if state.runner is not None:
             try:

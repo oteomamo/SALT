@@ -3,7 +3,7 @@
 Every flag of `saltChat`, `saltServe` and `salt-mcp`, one line each,
 plus the `salt` flags a normal compression needs. The concepts live on
 the [Chatbot mode](chatbot.md), [Serving](serving.md),
-[Agents](agents.md), [MCP](mcp.md) and [Architecture](architecture.md)
+[Tools](tools.md), [Agents](agents.md), [MCP](mcp.md) and [Architecture](architecture.md)
 pages, and the full detail lives in the code. Defaults shown are what a
 plain run uses.
 
@@ -92,6 +92,15 @@ Agents:
 | `--switch-rules FILE` | none | the rules `--switch-agent` decides by, as sentences about the session and the switch each one changes |
 | `--switch-rules-allow-examples` | off | load the rules a file marks as examples too, which are written down to be read rather than run |
 | `--switch-policy rule\|model` | rule | what decides under `--switch-agent`: the rules file, or the chat model itself (experimental) |
+
+Tools:
+
+| Flag | Default | What it does |
+|---|---|---|
+| `--mcp FILE` | none | offer the chat model the tools of the MCP servers this file names, in the JSON other clients read. A tool runs after a yes at the prompt, or without a question when the file's `allow` list names it. See [Tools](tools.md) |
+| `--mcp-result-words N` | `1500` | the most words of one tool result a prompt carries. A longer one goes through SALT with the question, and the model reads the excerpt |
+| `--mcp-max-calls N` | `6` | the most tool calls one turn may make |
+| `--mcp-timeout SECONDS` | `60` | give up on a tool that has not answered for this long |
 
 Memory sizing:
 

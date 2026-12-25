@@ -58,6 +58,7 @@ nav:
   - Guides:
       - Chatbot mode: chatbot.md
       - Serving: serving.md
+      - Tools: tools.md
       - Agents: agents.md
       - MCP server: mcp.md
       - Options: options.md

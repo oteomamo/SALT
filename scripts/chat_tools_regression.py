@@ -23,9 +23,20 @@ Groups:
      missing and one that never answers say why, a call that errs, takes
      too long or ends its server comes back as that, a server starts
      again, and closing leaves none behind, also while one is starting.
+  H. A TURN - the result reaches the next prompt, the conversation keeps
+     the question and the last reply alone, the calls are on file, a tool
+     runs on a yes, an always or the allow list and on nothing else, the
+     same call runs once and is the last, the limit ends the turn, a turn
+     the model wants no tool for is the plain turn, a scripted run offers
+     the allowed tools alone, and a long result arrives as an excerpt.
+  I. WITHOUT --mcp - nothing of this is imported and a prompt is the same
+     bytes, whether the session has no servers or its tools are off.
+  J. THE QUESTION - at a terminal it shows every argument and what the
+     server says of the tool, only y and a are a yes, and what was typed
+     before it was asked is no answer and is not lost.
 
 Needs the BGE encoder (downloaded to the HF cache on first use), and the
-mcp extra for G, which is skipped without it. CPU is the default
+mcp extra for G and H, which are skipped without it. CPU is the default
 device; the run takes about a minute.
 
 Usage:
@@ -36,8 +47,10 @@ import argparse
 import contextlib
 import copy
 import importlib.util
+import io
 import json
 import os
+import select
 import shutil
 import signal
 import subprocess
@@ -45,6 +58,7 @@ import sys
 import tempfile
 import threading
 import time
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -53,9 +67,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 if not __debug__:
     sys.exit("run without -O: this harness is assert-based")
 
+from salt.agents.thinking import tagged                       # noqa: E402
 from salt.chat import tools as T                               # noqa: E402
-from salt.mcp.client import (ConfigError, Server, ServerSpec,  # noqa: E402
-                             Servers, load_config)
+from salt.chat.runner import GEN_KEYS, render_prompt           # noqa: E402
+from salt.mcp.client import (READS, REMOVES, ConfigError,    # noqa: E402
+                             Server, ServerSpec, Servers, can_do,
+                             load_config)
 
 BGE_MODEL = "BAAI/bge-small-en-v1.5"
 STUB = str(Path(__file__).resolve().parent / "_mcp_stub_server.py")
@@ -90,6 +107,8 @@ MISTRAL_T = HERMES_T.replace(
     "{{ c.function.arguments | tojson }}}\n</tool_call>",
     "[TOOL_CALLS][{\"name\": \"{{ c.function.name }}\", \"arguments\": "
     "{{ c.function.arguments | tojson }}, \"id\": \"{{ c.id }}\"}]")
+OPENS = "<|im_start|>assistant\n{% endif %}"
+ALWAYS_T = HERMES_T.replace(OPENS, "<|im_start|>assistant\n<think>\n{% endif %}")
 OTHER_T = HERMES_T.replace(
     "<tool_call>\n{\"name\": \"{{ c.function.name }}\", \"arguments\": "
     "{{ c.function.arguments | tojson }}}\n</tool_call>",
@@ -97,6 +116,14 @@ OTHER_T = HERMES_T.replace(
 PLAIN_T = ("{% for m in messages %}<|im_start|>{{ m.role }}\n{{ m.content }}"
            "<|im_end|>\n{% endfor %}{% if add_generation_prompt %}"
            "<|im_start|>assistant\n{% endif %}")
+
+# shows the system message only while the user's message is the last one
+LATE_T = (
+    "{% for m in messages if m.role != 'system' %}<|im_start|>"
+    "{{ 'user' if m.role == 'tool' else m.role }}\n{% if loop.last and m.role "
+    "== 'user' and messages[0].role == 'system' %}{{ messages[0].content }}"
+    "\n\n{% endif %}{{ m.content }}<|im_end|>\n{% endfor %}<|im_start|>"
+    "assistant\n")
 
 TOOLS = T.named([
     ("dict", "look_up", "Look up a word.",
@@ -111,6 +138,8 @@ TOOLS = T.named([
 def with_template(tok, template):
     out = copy.deepcopy(tok)
     out.chat_template = template
+    if template == MISTRAL_T:
+        out.eos_token = "</s>"
     return out
 
 
@@ -118,6 +147,7 @@ def check_forms(tok):
     for template, form in ((HERMES_T, T.HERMES), (XML_T, T.XML),
                            (LLAMA_T, T.LLAMA), (MISTRAL_T, T.MISTRAL)):
         assert T.form_of(with_template(tok, template)) == (form, None), form
+    assert "skip_special_tokens" not in GEN_KEYS, "a model's entry sets it"
     form, why = T.form_of(with_template(tok, PLAIN_T))
     assert form is None and "no place for tools" in why
     form, why = T.form_of(with_template(tok, OTHER_T))
@@ -134,8 +164,18 @@ def check_forms(tok):
         ("a", "n" * 70 + "2"), ("a", "n" * 70 + "3"))])
     assert len(many) == 9 and all(len(n) <= 64 for n in many), list(many)
     assert many["d_get"].server == "c" and many["d_get_2"].server == "d"
+    talk = [{"role": "system", "content": "Be brief.\n"},
+            {"role": "user", "content": "And salt?"}]
+    talk += T.call_messages(T.Call("look_up", CALL), 1, "It is a thing.")
+    for template in (LATE_T, HERMES_T):
+        for end in (2, 4):
+            prompt, chat = render_prompt(with_template(tok, template),
+                                         talk[:end])
+            assert chat and prompt.count("Be brief.") == 1, prompt
+            assert prompt.index("Be brief.") < prompt.index("And salt?")
     print("A. forms: a call's form is read off the chat template, a template "
-          "without one is told apart, and no two tools share a name")
+          "without one is told apart, no two tools share a name, and the "
+          "system message stays when a tool has answered")
 
 
 CALL = {"word": "salt", "limit": 2}
@@ -197,6 +237,11 @@ def check_reading():
         got, calls = T.read_calls(reply, form, TOOLS)
         assert len(calls) == 1 and not calls[0].error, (form, reply, calls)
         assert calls[0].arguments == CALL and got == said, (reply, calls)
+        for cut in range(len(reply)):
+            for call in T.finished(T.read_calls(
+                    reply[:cut], form, TOOLS)[1], form):
+                assert call.error or call.arguments == CALL, (reply[:cut],
+                                                              call)
     two = GOOD[0][1] + "\n" + GOOD[0][1].replace("salt", "pepper")
     assert [c.arguments["word"] for c in
             T.read_calls(two, T.HERMES, TOOLS)[1]] == ["salt", "pepper"]
@@ -209,8 +254,8 @@ def check_reading():
         said, calls = T.read_calls(reply, form, TOOLS)
         assert not calls, (form, reply, calls)
     print(f"B. reading: {len(GOOD)} calls of four forms are read back, "
-          f"{len(BROKEN)} broken ones say why, and {len(TEXT)} texts are no "
-          f"call")
+          f"{len(BROKEN)} broken ones say why, {len(TEXT)} texts are no "
+          f"call, and half a call is never taken for a whole one")
 
 
 def check_screen():
@@ -454,6 +499,9 @@ def check_servers(tmp):
     servers.start(slow=slow.extend)
     state = {s.name: (s.state, s.why) for s in servers.servers}
     assert "silent" in slow and "missing" not in slow, slow
+    assert {t.name: can_do(t) for t in servers["stub"].tools} == {
+        "look_up": READS, "fail": "", "deny": "", "wait": "",
+        "end": REMOVES, "read_text": ""}
     assert state["stub"] == ("ready", "")
     assert [t.name for t in servers["part"].tools] == ["look_up"]
     assert state["refuses"][0] == "failed"
@@ -496,6 +544,364 @@ def check_servers(tmp):
           "end each say so, and closing leaves nothing behind")
 
 
+class _FakeRunner:
+    kind = "fake"
+
+    def __init__(self, tokenizer, replies):
+        self.tokenizer = tokenizer
+        self.alias = "fake"
+        self.cfg = {"alias": "fake", "hf_id": "test/fake", "path": "-"}
+        self.max_input_len = 8192
+        self.last_prompt_tokens = None
+        self.last_engine_stats = None
+        self.finish_reason, self.reply_limit = None, 512
+        self.replies = list(replies)
+        self.prompts = []
+
+    def input_budget(self, max_new_tokens=None):
+        return self.max_input_len
+
+    @tagged
+    def stream_chat(self, messages, **overrides):
+        from salt.chat.runner import SPECIAL_KEY, TEMPLATE_KEY
+        self.prompts.append(render_prompt(self.tokenizer, messages,
+                                          overrides.get(TEMPLATE_KEY))[0])
+        reply, self.finish_reason = self.replies.pop(0), "stop"
+        if isinstance(reply, BaseException):
+            raise reply
+        if isinstance(reply, tuple):
+            reply, self.finish_reason = reply
+        for i in range(0, len(reply), 7):
+            yield reply[i:i + 7]
+        if isinstance(self.finish_reason, BaseException):
+            raise self.finish_reason
+        if overrides.get(SPECIAL_KEY) is False:
+            yield self.tokenizer.eos_token
+
+    def unload(self):
+        pass
+
+
+def ask_for(word, limit=2):
+    return ('<tool_call>\n' + json.dumps(
+        {"name": "look_up", "arguments": {"word": word, "limit": limit}})
+        + '\n</tool_call>')
+
+
+def call_of(name, **arguments):
+    return ('<tool_call>' + json.dumps({"name": name, "arguments": arguments})
+            + '</tool_call>')
+
+
+def read_file(path):
+    return call_of("read_text", path=str(path))
+
+
+def make_state(root, tok, mdl, replies, name, template=HERMES_T):
+    from salt.chat import cli
+    from salt.engine.session_trie import SessionTrie
+    args = cli.build_parser().parse_args(
+        ["--device", "cpu", "--sync-ingest", "--conversation-id", name])
+    trie = SessionTrie(name, cache_dir=root, model_name=BGE_MODEL,
+                       budget_pct_default=args.budget_pct)
+    return cli.ChatState(args, tok, mdl, _FakeRunner(
+        with_template(tok, template), replies), trie)
+
+
+def check_turn(tmp, tok, mdl):
+    from salt.chat import cli, toolturn
+    servers = Servers([stub(allow=["read_text"])], tmp / "mcp2")
+    servers.start()
+    made = 0
+
+    def turn(replies, answers=(), lines=("What does salt mean?",),
+             scripted=False, limits=None, template=HERMES_T,
+             servers=servers):
+        nonlocal made
+        made += 1
+        state = make_state(tmp, tok, mdl, replies, f"tools-{made}", template)
+        asked, answers = [], list(answers)
+
+        def ask(tool, arguments):
+            asked.append((tool.tool, arguments))
+            return answers.pop(0)
+
+        state.tools = toolturn.ToolDesk(servers, limits, ask, scripted)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            for line in lines:
+                cli.answer_line(state, line)
+        path = state.trie.cache_dir / T.RECORD_NAME
+        rows = ([json.loads(ln) for ln in path.read_text().splitlines()]
+                if path.exists() else [])
+        return state, asked, rows, out.getvalue()
+
+    state, asked, rows, seen = turn(
+        [ask_for("salt"), "It is thing number 2."], ["once"])
+    first, second = state.runner.prompts
+    assert '"look_up"' in first and T.GUIDE in first
+    assert "salt means thing number 2" in second
+    assert second.startswith(first)
+    assert state.tail == [
+        {"role": "user", "content": "What does salt mean?"},
+        {"role": "assistant", "content": "It is thing number 2."}]
+    assert not any("thing number 2\n" in t or "tool_call" in t
+                   for t in state.trie.texts)
+    assert asked == [("look_up", {"word": "salt", "limit": 2})]
+    assert rows[0]["status"] == "ok" and rows[0]["asked"] == "once"
+    assert rows[0]["result"] == "salt means thing number 2"
+    assert "<tool_call>" not in seen and "It is thing number 2." in seen
+
+    state, asked, rows, _ = turn(
+        [ask_for("salt"), "No.", ask_for("salt"), "Yes."], ["no", "always"],
+        ("One?", "Two?"))
+    assert [r["status"] for r in rows] == ["refused", "ok"]
+    assert T.REFUSED in state.runner.prompts[1]
+    assert ("stub", "look_up") in state.tools.always
+    state.runner.replies = [ask_for("pepper"), "Three."]
+    with redirect_stdout(io.StringIO()):
+        cli.answer_line(state, "Three?")
+    assert len(asked) == 2, "an always asked again"
+
+    state, asked, rows, _ = turn(
+        [ask_for("salt"), ask_for("salt"), "Done."], ["once"])
+    assert [r["status"] for r in rows] == ["ok", "repeated"]
+    assert len(asked) == 1
+    heads = [p.split("<|im_end|>")[0] for p in state.runner.prompts]
+    assert ['"look_up"' in h for h in heads] == [True, True, False]
+
+    half = ask_for("salt").split('salt"')[0]
+    state, asked, rows, seen = turn(
+        [(half, "length"), (half + "sal", "length"), "It is long."])
+    assert [r["status"] for r in rows] == ["broken"] * 2 and not asked
+    assert T.CUT in seen and T.CUT in state.runner.prompts[1]
+    heads = [p.split("<|im_end|>")[0] for p in state.runner.prompts]
+    assert ['"look_up"' in h for h in heads] == [True, True, False]
+    assert state.tail[-1]["content"] == "It is long."
+
+    limits = toolturn.Limits(calls=2)
+    state, _, rows, seen = turn(
+        [ask_for("a"), ask_for("b"), ask_for("c")], ["once"] * 3,
+        limits=limits)
+    assert len(rows) == 2 and "more than the 2 calls" in seen
+    _, _, small, _ = turn([ask_for("a"), ask_for("b"), "Hi."], ["once"] * 2,
+                          limits=toolturn.Limits(result_words=3))
+    assert [r["status"] for r in small] == ["ok"] * 2, "a small limit ends it"
+    assert '"look_up"' not in state.runner.prompts[2].split("<|im_end|>")[0]
+    assert state.tail[-1]["content"] == cli.NO_REPLY
+
+    state, _, rows, seen = turn(
+        [ask_for("a"), f"So:\n{ask_for('b')}\nIt is thing number 2."],
+        ["once"], limits=toolturn.Limits(calls=1))
+    assert len(rows) == 1 and "It is thing number 2." in state.tail[-1][
+        "content"]
+    assert seen.count("So:") == seen.count("It is thing number 2.") == 1, seen
+
+    for template, thought in ((HERMES_T, ""), (ALWAYS_T, "Hm.</think>")):
+        for end in ((f"{thought}It is bl", KeyboardInterrupt()),
+                    f"{thought}It is bl\n{ask_for('b')}"):
+            state, _, _, seen = turn([thought + ask_for("a"), end], ["once"],
+                                     template=template,
+                                     limits=toolturn.Limits(calls=1))
+            assert state.tail[-1]["content"] == "It is bl", (end, state.tail)
+            assert seen.count("It is bl") == 1, seen
+    call = '{"name": "look_up", "parameters": {"word": "salt"}}'
+    for end in ('{"name": "loo', '{"name": "look_up", "para', '{"city": "O'):
+        state, _, _, seen = turn([call, (end, KeyboardInterrupt())], ["once"],
+                                 template=LLAMA_T)
+        assert end not in seen and state.tail[-1]["content"] == cli.NO_REPLY
+
+    _, asked, rows, _ = turn(
+        ['<tool_call>{"name": "nope"}</tool_call>', "Sorry."])
+    assert rows[0]["status"] == "broken" and not asked
+
+    call = '[TOOL_CALLS][{"name": "look_up", "arguments": {"word": "salt"'
+    state, _, rows, seen = turn([call, call + "}}]", "It is thing number 3."],
+                                ["once"], template=MISTRAL_T)
+    assert [r["status"] for r in rows] == ["broken", "ok"]
+    assert "unreadable_call" in state.runner.prompts[1] and "</s>" not in seen
+    assert state.tail[-1]["content"] == "It is thing number 3."
+    torn = tmp / "torn"
+    torn.mkdir()
+    (torn / T.RECORD_NAME).write_text('{"schema": "salt-tool-c')
+    T.file_call(torn, {"tool": "x", "result": "caf\ud83d"})
+    last = (torn / T.RECORD_NAME).read_text().splitlines()[1:]
+    assert [json.loads(ln)["tool"] for ln in last] == ["x"]
+
+    state, asked, rows, _ = turn(["Hello."], scripted=True)
+    assert '"read_text"' in state.runner.prompts[0]
+    assert '"look_up"' not in state.runner.prompts[0]
+
+    long_file = tmp / "long.txt"
+    long_file.write_text("\n".join(
+        [f"The warehouse in hall {i} keeps crates of candles." for i in
+         range(80)] + ["The launch code of the lighthouse is 7731."]
+        + [f"The kitchen on floor {i} serves lentils at noon." for i in
+           range(80)]))
+    read = read_file(long_file)
+    state, asked, rows, _ = turn([read, "It is 7731."], lines=(
+        "What is the launch code of the lighthouse?",),
+        limits=toolturn.Limits(result_words=60))
+    assert not asked and rows[0]["asked"] == "allowed"
+    given = state.runner.prompts[1].split("<tool_response>")[1]
+    assert "7731" in given and "An excerpt" in given
+    assert len(given.split()) < 160 and rows[0]["words"] > 1200
+    assert "7731" in rows[0]["result"]
+
+    state, _, rows, seen = turn([ask_for("a"), KeyboardInterrupt()],
+                                ["once"])
+    assert "[interrupted]" in seen
+    assert state.tail[-1]["content"] == cli.NO_REPLY
+
+    state, _, _, _ = turn(["Fine."], template=PLAIN_T)
+    assert "look_up" not in state.runner.prompts[0]
+    assert T.GUIDE not in state.runner.prompts[0]
+
+    state, _, _, _ = turn(["It is.", "Blue."], lines=(
+        "The boat of my uncle lies in the harbour of Oslo.",))
+    state.gate_mode, state.tail_exclude = "auto", False
+    with redirect_stdout(io.StringIO()):
+        cli.answer_line(state, "What colour is the boat?")
+    assert state.last_gate, "a turn with tools at hand asked no gate"
+    servers.close()
+    check_command(tmp, turn)
+    print("H. a turn: results reach the model and not the conversation, a "
+          "tool runs on a yes alone, and the limits hold")
+
+
+def check_command(tmp, turn):
+    """/mcp, and /mcp restart NAME after the file was changed."""
+    from salt.chat import cli
+    path = tmp / "notes.json"
+
+    def write(*allow):
+        path.write_text(json.dumps({"mcpServers": {"my notes": {
+            "command": sys.executable, "args": [STUB], "allow": allow}}}))
+
+    def said(*words):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            cli.mcp_command(state, list(words))
+        return out.getvalue()
+
+    write("fail")
+    servers = Servers(load_config(path), tmp / "mcp4", path=path)
+    servers.start()
+    state, _, _, _ = turn([ask_for("a"), "Fine."], ["always"],
+                          servers=servers)
+    table = said()
+    assert all(w in table for w in ("look_up*", "fail*", "1 ok")), table
+    assert "wait*" not in table and "tokens of every prompt" in table
+    write("wait")
+    table = said("restart", "my", "notes")
+    assert "wait*" in table and "fail*" not in table, table
+    path.write_text("{")
+    table = said("restart", '"my', 'notes"')
+    assert "not valid JSON" in table and "wait*" in table, table
+    assert "No server is named 'my'" in said("restart", "my")
+    for others in ('"your notes": {"command": "x"}', ""):
+        write("wait")
+        assert "wait*" in said("restart", "my", "notes")
+        path.write_text('{"mcpServers": {%s}}' % others)
+        table = said("restart", "my", "notes")
+        assert "off" in table and "does not name it any more" in table, table
+        assert "wait*" not in table and not state.tools.listed
+    write("wait")
+    assert "wait*" in said("restart", "my", "notes")
+    servers["my notes"].state = "stopped"
+    assert "look_up" not in said() and not state.tools.listed
+    servers["my notes"].state = "ready"
+    subprocess.run(["pkill", "-9", "-P", str(os.getpid()), "-f", STUB])
+    time.sleep(0.5)
+    assert "stopped" in said() and not state.tools.listed
+    servers.close()
+    assert cli.corrected("helo\x7f\x7fllo wrold\x17world\nx\x15ok") == (
+        "hello world\nok")
+
+
+def check_without(tmp, tok, mdl):
+    from salt.chat import cli
+    code = ("import sys, salt.chat.cli\n"
+            "print([m for m in sys.modules if m in ('mcp', "
+            "'salt.chat.tools', 'salt.chat.toolturn', 'salt.mcp.client')])")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True,
+                         text=True, cwd=Path(__file__).resolve().parents[1])
+    assert out.stdout.strip().splitlines()[-1] == "[]", out.stdout
+    prompts = []
+    for i in range(2):
+        state = make_state(tmp, tok, mdl, ["One.", "Two."], f"plain-{i}")
+        with redirect_stdout(io.StringIO()):
+            for line in ("Hello there, how are you today?", "And now?"):
+                (cli.chat_turn if i else cli.answer_line)(state, line)
+        prompts.append(state.runner.prompts)
+        assert not (state.trie.cache_dir / T.RECORD_NAME).exists()
+    assert prompts[0] == prompts[1]
+    print("I. without --mcp: nothing is imported and the prompts are the "
+          "same bytes")
+
+
+ASKING = """
+import sys, time, types
+sys.path.insert(0, sys.argv[1])
+from salt.chat import cli, tools
+tool = tools.Tool("drop", "notes", "drop_note", hint="can delete or overwrite")
+while True:
+    state = types.SimpleNamespace()
+    print("WRITING", flush=True)
+    time.sleep(1)
+    said = cli.ask_to_run(state, tool, {"id": 3, "why": "old\\x1b[2J\\nwrong"})
+    print("SAID", said, repr(state.typed_ahead), "END", flush=True)
+"""
+
+
+def check_question():
+    try:
+        import pty
+        import termios                                       # noqa: F401
+    except ImportError:
+        print("J. skipped: no pseudo terminals here")
+        return
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execve(sys.executable, [
+            sys.executable, "-c", ASKING,
+            str(Path(__file__).resolve().parents[1])],
+            dict(os.environ, TERM="dumb", INPUTRC=os.devnull))
+    seen = b""
+
+    def until(words, seconds=90):
+        nonlocal seen
+        end = time.monotonic() + seconds
+        while words not in seen:
+            assert time.monotonic() < end, (words, seen[-2000:])
+            if select.select([fd], [], [], 0.2)[0]:
+                seen += os.read(fd, 65536)
+        before, _, seen = seen.partition(words)
+        return before.decode().replace("\r", "")
+
+    try:
+        for early, typed, want in (("", "\n", "no ''"), ("", "y\n", "once ''"),
+                                   ("", "maybe\nA\n", "always ''"),
+                                   ("y\n", "n\n", "no 'y\\n'"),
+                                   ("y", "\n", "no 'y'")):
+            until(b"WRITING")
+            os.write(fd, early.encode())
+            asked = until(b"[n]o: ")
+            assert "[tool] notes / drop_note wants to run with:" in asked, asked
+            assert "    id: 3\n" in asked and "\x1b[2J" not in asked, asked
+            assert "      wrong\n" in asked, asked
+            assert "Its server says that it can delete or overwrite.\n" in asked
+            os.write(fd, typed.encode())
+            said = until(b" END").rpartition("SAID ")[2]
+            assert said == want, (typed, said)
+    finally:
+        os.kill(pid, signal.SIGKILL)
+        os.close(fd)
+        os.waitpid(pid, 0)
+    print("J. the question: Enter is a no, only y and a run the tool, and "
+          "what was typed before it is kept for the next prompt")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--device", default="cpu")
@@ -512,8 +918,11 @@ def main():
         check_file(tmp)
         if HAVE_SDK:
             check_servers(tmp)
+            check_turn(tmp, tok, mdl)
         else:
-            print("G. skipped: the mcp extra is not installed")
+            print("G, H. skipped: the mcp extra is not installed")
+        check_without(tmp, tok, mdl)
+    check_question()
     print("all tool checks passed")
 
 

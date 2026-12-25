@@ -302,6 +302,11 @@ ask when the dentist is. The
 line for each of the other programs, and two hooks that save every
 message without waiting for the model to do it.
 
+It works the other way round too: `saltChat --mcp servers.json` lets the
+chat model use the tools of MCP servers, such as one for files or notes,
+and asks you before a tool runs. See
+[Tools](https://oteomamo.github.io/SALT/latest/tools/).
+
 ## 🔬 Results
 
 The full per-dataset tables are on the

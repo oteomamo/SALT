@@ -45,6 +45,8 @@ EXCERPT = ("[An excerpt. The full result has {full:,} words, and SALT picked "
 AGAIN = ("This call was already made in this turn with the same arguments. "
          "Its result is above.")
 REFUSED = "The user did not allow this call. Answer without it."
+UNREADABLE = "it is not valid JSON"
+CUT = "it was cut off at the longest reply this chat may write"
 
 
 @dataclass(frozen=True)
@@ -58,6 +60,7 @@ class Tool:
     description: str = ""
     schema: dict = field(default_factory=dict)
     allowed: bool = False
+    hint: str = ""
     whole: dict = field(default_factory=dict)
 
     @property
@@ -113,7 +116,8 @@ def named(listed):
     """The tools of every server by the name the model gets: the tool's
     own, with its server's in front where two servers share it, and with a
     number behind it where that is taken too. `listed` holds (server, tool,
-    description, schema, allowed)."""
+    description, schema, allowed) and may end in what the server says a
+    tool can do."""
     def clean(text):
         return re.sub(r"[^A-Za-z0-9_-]", "_", text)[:64]
 
@@ -121,7 +125,7 @@ def named(listed):
     for server, tool, *_ in listed:
         seen.setdefault(clean(tool), set()).add(server)
     out = {}
-    for server, tool, description, schema, allowed in listed:
+    for server, tool, description, schema, allowed, *hint in listed:
         name = clean(tool)
         if len(seen[name]) > 1 or name in out:
             name = clean(f"{server}_{tool}")
@@ -130,7 +134,8 @@ def named(listed):
             name, n = f"{first}_{n}", n + 1
         out[name] = Tool(name, server, tool,
                          " ".join((description or "").split()),
-                         trimmed(schema or {}), allowed, whole=schema or {})
+                         trimmed(schema or {}), allowed, *hint,
+                         whole=schema or {})
     return out
 
 
@@ -237,7 +242,7 @@ def _hermes(text, tools):
     for m in _BLOCK.finditer(text):
         obj, _ = _object(m.group(1))
         calls.append(_from_object(obj, m.group(0), tools) if obj is not None
-                     else Call("", {}, m.group(0), "it is not valid JSON"))
+                     else Call("", {}, m.group(0), UNREADABLE))
     return _BLOCK.sub("", text).strip(), calls
 
 
@@ -269,7 +274,7 @@ def _mistral(text, tools):
             try:
                 rows, _ = _DECODER.raw_decode(body)
             except ValueError:
-                calls.append(Call("", {}, part, "it is not valid JSON"))
+                calls.append(Call("", {}, part, UNREADABLE))
                 continue
             calls += [_from_object(o, json.dumps(o), tools) for o in rows
                       if isinstance(o, dict)]
@@ -282,7 +287,7 @@ def _mistral(text, tools):
             calls.append(_call(m.group(1), obj, body[:m.end() + end], tools))
             body = body[m.end() + end:]
         if len(calls) == found:
-            calls.append(Call("", {}, part, "it is not valid JSON"))
+            calls.append(Call("", {}, part, UNREADABLE))
     return said.strip(), calls
 
 
@@ -303,7 +308,7 @@ def _llama(text, tools):
             known = re.search(r'"name"\s*:\s*"([^"]+)"', body[at:])
             if known is None or known.group(1) not in tools:
                 return text, []
-            return "", [Call("", {}, body, "it is not valid JSON")]
+            return "", [Call("", {}, body, UNREADABLE)]
         if (not isinstance(obj.get("name"), str)
                 or not set(obj) <= {"type", "name", "parameters", "arguments"}
                 or not {"parameters", "arguments"} & set(obj)):
@@ -322,6 +327,15 @@ def read_calls(text, form, tools):
     """(what a reply says beside its calls, the calls it asks for). What a
     model wrote while thinking is neither."""
     return _READERS[form](protocol.reply_text(text), tools)
+
+
+def finished(calls, form):
+    """The calls of a reply that was stopped at its token limit. The last
+    one may end in the middle of a value, and half a call is never run."""
+    if calls and (calls[-1].error == UNREADABLE or form == XML
+                  and "</function>" not in calls[-1].raw):
+        return calls[:-1] + [Call("", {}, calls[-1].raw, CUT)]
+    return calls
 
 
 class Screen:
