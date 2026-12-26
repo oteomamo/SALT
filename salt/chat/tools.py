@@ -157,7 +157,7 @@ def trimmed(schema):
     kinds = out.get("anyOf")
     if isinstance(kinds, list):
         kinds = [k for k in kinds if k != {"type": "null"}]
-        if len(kinds) == 1:
+        if len(kinds) == 1 and isinstance(kinds[0], dict):
             del out["anyOf"]
             out = {**kinds[0], **out}
         else:
@@ -324,8 +324,7 @@ def _xml(text, tools):
             calls.append(Call("", {}, m.group(0), "it names no function"))
             continue
         name = found.group(1).strip()
-        props = (tools[name].schema.get("properties") or {}
-                 if name in tools else {})
+        props = _described(tools[name].schema) if name in tools else {}
         arguments = {}
         for key, value in _PARAMETER.findall(found.group(2)):
             key = key.strip()
@@ -471,8 +470,9 @@ def kinds(schema):
     if not isinstance(schema, dict):
         return set()
     own = schema.get("type")
-    out = {own} if isinstance(own, str) else set(own or ())
-    for sub in schema.get("anyOf") or schema.get("oneOf") or ():
+    out = set(_texts([own] if isinstance(own, str) else own))
+    choice = schema.get("anyOf") or schema.get("oneOf")
+    for sub in choice if isinstance(choice, list) else ():
         out |= kinds(sub)
     return out
 
@@ -491,7 +491,7 @@ _KIND_OF = {bool: "boolean", int: "integer", float: "number", str: "string",
 def fitted(arguments, schema):
     """The arguments with the slips of a small model put right: a number or
     a list written as text, and a null for what is optional."""
-    props, required = schema.get("properties") or {}, _required(schema)
+    props, required = _described(schema), _texts(schema.get("required"))
     out = {}
     for key, value in arguments.items():
         allowed = kinds(props.get(key))
@@ -506,21 +506,38 @@ def fitted(arguments, schema):
     return out
 
 
-def _required(schema):
-    named = schema.get("required")
-    return named if isinstance(named, list) else []
+def _described(schema):
+    props = schema.get("properties")
+    return props if isinstance(props, dict) else {}
+
+
+def _texts(value):
+    """The texts of a list. A server may send any JSON in its place."""
+    return [v for v in (value if isinstance(value, list) else ())
+            if isinstance(v, str)]
 
 
 def misfit(arguments, schema):
-    """What is wrong with the arguments, empty when nothing is. No address
-    in the schema is asked: it is text from outside."""
-    missing = [k for k in _required(schema) if k not in arguments]
+    """What is wrong with the arguments, empty when nothing is. One that is
+    described in an odd form is not judged. No address in the schema is
+    asked: it is text from outside."""
+    missing = [k for k in _texts(schema.get("required"))
+               if k not in arguments]
     if missing:
         return "it leaves out " + ", ".join(repr(k) for k in missing)
     try:
-        from jsonschema import exceptions, validators
+        from jsonschema import FormatChecker, exceptions, validators
         from referencing import Registry
-        found = exceptions.best_match(validators.validator_for(schema)(
+        judge = validators.validator_for(schema)
+        sound = judge(judge.META_SCHEMA,
+                      format_checker=FormatChecker(["regex"])).is_valid
+        if not sound(schema):
+            schema = {**schema, "properties": {
+                k: v if sound(v) else True
+                for k, v in _described(schema).items()}}
+            if not sound(schema):
+                return ""
+        found = exceptions.best_match(judge(
             schema, registry=Registry()).iter_errors(arguments))
     except Exception:
         return ""

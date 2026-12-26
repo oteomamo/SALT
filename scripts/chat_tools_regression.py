@@ -12,7 +12,8 @@ Groups:
   C. SCREEN - cut at every position, a streamed reply never shows a call
      and always shows all of a reply without one.
   D. ARGUMENTS - a number written as text and a null for an optional value
-     are put right, and what still misses the schema is named.
+     are put right, what still misses the schema is named, and a schema of
+     an odd form ends nothing.
   E. TEXT FROM OUTSIDE - a control word in a result or in what a server
      says of a tool is broken up, and a control character in an argument
      is spelled out on the screen.
@@ -342,11 +343,29 @@ def check_arguments():
             assert T.misfit({"n": 1}, {"properties": {"n": {
                 "$ref": "http://127.0.0.1:9/n.json"}}}) == ""
         assert not net.called, "a schema had an address asked"
+        for part in ({"type": "string", "required": True}, "a word",
+                     {"pattern": r"\p{L}"}, {"type": [{}, "string"]}):
+            parts = {"additionalProperties": False, "properties": {
+                "a": part, "n": {"type": "integer"}}}
+            assert T.misfit({"a": 1, "n": 2}, parts) == "", part
+            assert "'many'" in T.misfit({"a": 1, "n": "many"}, parts), part
     empty = T.named([("s", "t", "", {"required": ["a"], "properties": {"a": {
         "anyOf": [{"type": "string"}, {"type": "null"}]}}}, False)])
     call = T.read_calls('<tool_call>{"name": "t", "arguments": {"a": null}}'
                         '</tool_call>', T.HERMES, empty)[1][0]
     assert not call.error and call.arguments == {"a": None}, call
+    for odd in ({"properties": {"a": {"anyOf": [True, {"type": "null"}]}}},
+                {"properties": {"a": {"type": [{}, "string"], "oneOf": 5}}},
+                {"properties": [1], "required": [{}, "a"]}, {"required": 1},
+                *({"properties": {"a": odd}} for odd in (
+                    {"enum": "red,green"}, {"enum": {"red": 0}},
+                    {"type": []}, {"anyOf": []}))):
+        listed = T.named([("s", "t", "", odd, False)])
+        for form, text in ((T.HERMES, call_of("t", a="1")), (
+                T.XML, "<tool_call><function=t><parameter=a>\n1\n</parameter>"
+                       "</function></tool_call>")):
+            call = T.read_calls(text, form, listed)[1][0]
+            assert not call.error and str(call.arguments["a"]) == "1", call
     deep = "/home/ada/documents/client-work/northwind/contracts/2026/drafts/"
     names = [T.source_name("read_text_file", {"path": deep + f, "head": 9})
              for f in ("rent-oslo.txt", "rent-bergen.txt")]
