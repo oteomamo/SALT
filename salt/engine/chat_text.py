@@ -109,6 +109,11 @@ def join_links(units):
     return out
 
 
+def without_links(text):
+    """A text with <url> for every link, as earlier versions stored it."""
+    return _URL_PATTERN.sub(_url_placeholder, text)
+
+
 def as_stored(text):
     """A message with its links and code fences the way its rows have
     them, to look a row up in it."""

@@ -517,7 +517,8 @@ def typed_checks():
 
     told = []
     state = SimpleNamespace(
-        trie=SimpleNamespace(name_file=lambda name, *_: name, paths={}),
+        trie=SimpleNamespace(name_file=lambda name, *_: name, paths={},
+                             attached_sources=[]),
         full_attachments={},
         save_full_attachment=lambda name, text: got.append(name),
         count_tokens=len)

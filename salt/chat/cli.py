@@ -2960,9 +2960,11 @@ def ingest_doc(state, path):
     units = split_document_sentences(text)
     if len(units) >= 25:   # half a minute on a busy CPU
         print(f"Indexing {len(units)} sentences of {shown(p)} ...")
+    had = state.trie.attached_sources
     info = add_to_trie(state, text, "doc", source=p.name, sentences=units,
                        keep=keep_rule(text), path=str(p.resolve()))
     name, added, gone = info["source"], info["added"], info["gone"]
+    note_apart(state, had, name)
     if not added + gone:
         if info["kept"]:
             print(f"{name}: nothing has changed since it was attached.")
@@ -2993,6 +2995,15 @@ def note_name(name, path):
     if name.endswith(f"/{shown(path)}"):
         print(f"note: another file named {shown(path)!r} is attached, so "
               f"this one is called {name!r}.")
+
+
+def note_apart(state, had, name):
+    """What an earlier version stored under a name with something else has
+    a name of its own once one of the two is attached again."""
+    apart = f"earlier/{name}"
+    if apart not in had and apart in state.trie.attached_sources:
+        print(f"note: what else was stored as {name!r} is called {apart!r} "
+              f"now.")
 
 
 def staged_files():
@@ -3079,8 +3090,9 @@ def handle_attach_at(state, line):
     except ExtractionError as exc:
         print(exc)
         return
-    path = str(candidate.resolve())
+    path, had = str(candidate.resolve()), state.trie.attached_sources
     name = state.trie.name_file(candidate.name, path, " ".join(text.split()))
+    note_apart(state, had, name)
     replacing = name in state.full_attachments
     state.save_full_attachment(name, text)
     state.trie.paths[name], state.trie.dirty = path, True

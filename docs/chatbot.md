@@ -369,8 +369,12 @@ files is remembered for both.
 Conversations saved by earlier versions do not know where a file came
 from, and no conversation knows where you have moved a file to. There a
 file counts as the one of that name when it still has at least half of its
-sentences, and is kept apart from it otherwise. A file attached in full
-takes the place of the one of its name there.
+sentences, and is kept apart from it otherwise. Earlier versions also put
+together all that was attached under one name, be it another file or a
+newer state of the same one. Attach one of them again, and what it does
+not hold stays in memory under a name of its own, such as
+`earlier/report.txt`. A file attached in full takes the place of the one
+of its name there.
 
 What a file says stays inside your message. The words that open and close
 a message in the model's own chat format, such as `<|im_end|>`, are

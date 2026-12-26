@@ -67,7 +67,12 @@ plumbing lives in salt/chat/cli.py, outside this harness). Asserts:
      its name while most of its text is the same.
  14. In a session saved without paths, a file with half the sentences of
      the one of its name or more takes its place, any other one stays
-     beside it and nothing is masked.
+     beside it and nothing is masked. A link that was stored as <url>
+     counts as the same, another link does not. Two files that share a
+     name there are told apart once one of them is attached again,
+     whichever it is, in the trie or whole, and whoever saved the session
+     meanwhile. The other one is known again too, and what is in neither
+     stays. A text that this version stored without a path is one file.
  15. Two programs on one conversation: a file updated in one stays
      updated when the other has saved meanwhile, a version both read is
      stored once, it reads in its order, and two files of one name
@@ -91,6 +96,7 @@ Usage:
 import argparse
 import contextlib
 import io
+import itertools
 import json
 import pickle
 import shutil
@@ -107,7 +113,7 @@ if not __debug__:
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from salt.chat import cli
-from salt.engine.chat_text import keep_chat_unit
+from salt.engine.chat_text import keep_chat_unit, without_links
 from salt.engine.compressor import load_bge
 from salt.engine.session_trie import SessionTrie
 from salt.engine.trie_core import get_bge_sentence_embeddings
@@ -318,6 +324,11 @@ def check_files(tmp, tok, mdl, device):
     assert attach(trie, PLAN[1:], moved) == ("plan.txt", 0, 1, 3)
     b.unlink()
     assert attach(trie, MUSEUM, file("d", "plan.txt"))[0] == "b/plan.txt"
+    for k in ("ada", "bob"):            # the same words with other links
+        at = file(k, "links.txt")
+        assert attach(trie, [f"The {w} list is at https://{k}.example/{w}."
+                             for w in ("pump", "valve")], at)[1:] == (2, 0, 0)
+        at.unlink()
     a, b = file("a", "plan.txt"), file("b", "plan.txt")
     assert attach(trie, PLAN, a) == ("a/plan.txt", 4, 0, 0)
     assert trie.name_file("plan.txt", "/x/caf\udce9\nbar/plan.txt",
@@ -327,6 +338,12 @@ def check_files(tmp, tok, mdl, device):
     # assert 14: a session that knows no paths
     trie = session("old")
     attach(trie, PLAN, a)
+    linked = [f"The {k} list is at https://plan.example/{k} since May."
+              for k in ("pump", "valve")]
+    for name, rows in (("shared.txt", PLAN), ("shared.txt", MUSEUM),
+                       ("links.txt", [without_links(r) for r in linked]),
+                       ("whole.txt", linked)):
+        trie.add_turn("", "doc", source=name, sentences=rows, **say)
     sp = trie.cache_dir / "state.pkl"
     state = pickle.loads(sp.read_bytes())
     del state["paths"]
@@ -335,6 +352,37 @@ def check_files(tmp, tok, mdl, device):
     assert attach(trie, MUSEUM, b) == ("b/plan.txt", 3, 0, 0)
     assert held(trie, "plan.txt") == sorted(PLAN)
     assert attach(trie, PLAN_2, a) == ("plan.txt", 2, 2, 2)
+    assert attach(trie, linked, file("links.txt")) == ("links.txt", 2, 2, 0)
+    assert held(trie, "links.txt") == sorted(linked)
+    assert attach(trie, [r.replace("plan.", "bob.") for r in linked],
+                  file("bob", "whole.txt")) == ("bob/whole.txt", 2, 0, 0)
+    assert attach(trie, linked, file("whole.txt")) == ("whole.txt", 0, 0, 2)
+    for rows in (MUSEUM[:1], PLAN[:2]):     # as a program may give them
+        trie.add_turn("", "doc", source="told.txt", sentences=rows, **say)
+    assert attach(trie, MUSEUM, file("b", "told.txt"))[0] == "b/told.txt"
+    # two files that were put together
+    one, two = file("a", "shared.txt"), file("b", "shared.txt")
+    for whole, (first, rows, other, others) in itertools.product(
+            (False, True), ((one, PLAN[1:], two, MUSEUM),
+                            (two, MUSEUM, one, PLAN))):
+        shutil.copytree(trie.cache_dir, tmp / "both ways")
+        both, beside = session("both ways"), session("both ways")
+        beside.add_turn("The caterer comes by at noon.", "user", **say)
+        if whole:       # attach@ gives it its name and stores nothing
+            name = both.name_file(first.name, str(first), " ".join(rows))
+            both.paths[name] = str(first)
+            both.save()
+        for _ in range(2):
+            both = session("both ways") if whole else both
+            assert attach(both, rows, first) == ("shared.txt", 0, 0, 3)
+            whole = True
+        both = session("both ways")
+        assert held(both, "shared.txt") == sorted(rows)
+        assert attach(both, others, other)[0] == "earlier/shared.txt"
+        assert held(both, "earlier/shared.txt") == sorted(others)
+        assert {*PLAN, *MUSEUM} <= {
+            t for t, alive in zip(both.texts, both.alive) if alive}
+        shutil.rmtree(both.cache_dir)
     print("attached files: two of one name stay apart, by the place they "
           "were read from")
 
@@ -392,6 +440,16 @@ def check_files(tmp, tok, mdl, device):
     assert "session cap" not in typed("/stats")
     typed("/scope old plans/plan.txt")
     assert state.scope_names == {"old plans/plan.txt"}
+    # one name for two texts, as an earlier version stored them
+    for rows in (PLAN[:2], MUSEUM[:2]):
+        state.trie.add_turn("", "doc", source="one.txt", sentences=rows, **say)
+    del state.trie.paths["one.txt"]
+    one = file("one.txt")
+    one.write_text(" ".join(PLAN[:2]))
+    for line, note in ((f"attach@{one}", True), (f"/doc {one}", False)):
+        assert ("what else was stored as 'one.txt' is called "
+                "'earlier/one.txt' now" in typed(line)) == note, line
+    assert held(state.trie, "earlier/one.txt") == sorted(MUSEUM[:2])
     bad = Path(tmp, "staged", "caf\udce9.txt")
     bad.parent.mkdir()
     with contextlib.suppress(OSError):  # not every system takes the name
@@ -404,6 +462,7 @@ def check_files(tmp, tok, mdl, device):
     state.trie.save()
     whole = chat().full_attachments
     assert whole == {"plan.txt": " ".join(PLAN_2),
+                     "one.txt": " ".join(PLAN[:2]),
                      "old plans/plan.txt": " ".join(MUSEUM)}, whole
     print("attached files: the chat says what came, went and stayed, and "
           "keeps both whole files of one name")

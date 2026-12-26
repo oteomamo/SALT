@@ -5,7 +5,7 @@ match the git tags on the
 [repository](https://github.com/oteomamo/SALT). The patch versions
 listed under them are not tagged.
 
-## 3.0.0 - 3.0.205
+## 3.0.0 - 3.0.206
 
 The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
@@ -423,10 +423,12 @@ the details, and the 2.11 section below lists each step.
   backslashes before its spaces, or with two spaces in a row.
 - **3.0.131** A line says how many sentences are being indexed while a
   longer file is attached.
-- **3.0.132** Attach a changed file again and its new text takes the
-  place of the old one. A line says how many sentences came, went and
+- **3.0.132, 3.0.206** Attach a changed file again and its new text takes
+  the place of the old one. A line says how many sentences came, went and
   stayed. Two files of the same name from different folders stay apart,
-  and a sentence that stands in two files is remembered for both.
+  and a sentence that stands in two files is remembered for both. In a
+  conversation of an earlier version a file is known by its text, and what
+  else was stored under its name is called `earlier/` and the name.
 - **3.0.133** A file whose name holds bytes that are not UTF-8, as older
   systems leave them, no longer breaks the `salt@` list and can be
   attached. Such a byte is shown as a question mark.

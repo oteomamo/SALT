@@ -64,7 +64,8 @@ from salt.engine.chat_text import (LIST_ROW_WORDS, as_encoded,
                                    is_protected_chat_unit, join_links,
                                    join_short_units, keep_chat_unit,
                                    keep_stops, resolve_chat_urls,
-                                   restates, without_small_talk)
+                                   restates, without_links,
+                                   without_small_talk)
 from salt.engine.embedder import split_sentences as embed_split_sentences
 from salt.engine.sentence_filter import filter_texts
 from salt.engine.trie_core import (
@@ -340,7 +341,9 @@ class SessionTrie:
         self.sources = []               # list[str|None]: None = conversation,
                                         #   else attachment id -> per-file branch
         self.paths = {}                 # dict[str, str]: attachment id -> the
-                                        #   file it was read from, if known
+                                        #   file it was read from, "" for a
+                                        #   text without one, and nothing for
+                                        #   what an earlier version stored
         self.places = {}                # dict[int, int]: where a row stands in
                                         #   its file, if not at its number
         self._attached = set()          # those attached since `_synced`
@@ -587,14 +590,26 @@ class SessionTrie:
                 for i in range(self.n_sentences)
                 if self.sources[i] == source and self.alive[i]}
 
+    def _parts(self, source):
+        """The living rows of an attachment. An earlier version, which
+        noted no path, put all texts of one name together, and those come
+        apart here by the turn they were stored in."""
+        parts = {}
+        for row in self._rows_of(source).values():
+            parts.setdefault(source in self.paths or self.turns[row],
+                             []).append(row)
+        return [*parts.values()] or [[]]
+
     def name_file(self, name, path, text):
         """What the file at `path` is called in this conversation: the name
         it has here already, else `name`, with as much of its folder before
         it as tells it from another file of that name. Where that one is
         not known to be somewhere else (a session of an earlier version, a
         file that was moved), half of its sentences in `text` make it the
-        same file. What a tool returned is no file that can be moved, and
-        a number tells two results of one name apart."""
+        same file. Of several texts that an earlier version put together
+        under that name, all that is not in `text` is called `earlier/` and
+        the name from then on. What a tool returned is no file that can be
+        moved, and a number tells two results of one name apart."""
         for known, there in self.paths.items():
             if there == path:
                 return known
@@ -603,18 +618,50 @@ class SessionTrie:
                       for t in (name, path))
         taken = {*self.attached_sources, *self.paths}
         folders = [" ".join(f.split()) or "_" for f in Path(path).parts[1:-1]]
-        base, text = name.rsplit("/", 1)[-1], text.lower()
+        base = name.rsplit("/", 1)[-1]
         if path.startswith(TOOL_RESULT):
             base, folders = name, []
+        # an earlier version stored <url> for every link
+        held = f"{text}\n{without_links(text)}".lower()
+
+        def missing(rows):
+            """Those that are not in the text. Most are, one after the
+            other, so each is looked for where the last one was found."""
+            out, at = [], 0
+            for i in rows:
+                said = self.texts[i].lower()
+                found = held.find(said, at)
+                if found < 0:
+                    found = held.find(said, 0, at + len(said))
+                if found < 0:
+                    out.append(i)
+                else:
+                    at = found
+            return out
+
         for other in sorted(taken):
             there = self.paths.get(other, "")
-            if (other.rsplit("/", 1)[-1] == base
-                    and not there.startswith(TOOL_RESULT)
-                    and not os.path.isfile(there)):
-                held = [self.texts[i] for i in self._rows_of(other).values()]
-                held = held[::len(held) // 200 + 1]
-                if 2 * sum(t.lower() in text for t in held) >= len(held):
-                    return other
+            if (other.rsplit("/", 1)[-1] != base
+                    or there.startswith(TOOL_RESULT)
+                    or os.path.isfile(there)):
+                continue
+            parts, same, rest = self._parts(other), False, []
+            for part in parts:
+                few = part[::len(part) // 200 + 1]
+                gone = missing(few)
+                near = 2 * len(gone) <= len(few)
+                if len(few) < len(part) and len(parts) > 1:
+                    gone = missing(part) if near else part
+                same, rest = same or near, rest + gone
+            if not same:
+                continue
+            if len(parts) > 1:
+                apart = f"earlier/{other}"
+                while apart in taken:
+                    apart = f"earlier/{apart}"
+                for i in rest:
+                    self.sources[i] = apart
+            return other
         longer = ["/".join((*folders[i:], base))
                   for i in range(len(folders) - 1, -1, -1)]
         counted = [f"{base} ({i})" for i in range(2, len(taken) + 3)]
@@ -882,6 +929,8 @@ class SessionTrie:
         if path is not None:
             self._set_places(source, hashes)
             self._attach(source, path, gone)
+        elif source is not None and not seen:
+            self.paths.setdefault(source, "")
         n_masked = self._evict_if_needed(max_sentences)
         if save:
             self.save()
@@ -2048,9 +2097,6 @@ class SessionTrie:
             have = set(whole.kw_order)
             whole.kw_order += [k for k in self.kw_order if k not in have]
             whole.theme_admitted |= self.theme_admitted
-            for name, path in self.paths.items():
-                if name not in self._attached:
-                    whole.paths.setdefault(name, path)
             whole._n_compress = max(whole._n_compress, self._n_compress)
             for name in ("coverage", "coverage_turn", "row_shown", "row_turn"):
                 shown = getattr(whole, name)
@@ -2060,16 +2106,24 @@ class SessionTrie:
                         shown[key] = max(value, shown.get(key, value))
         there = set(whole.texts)
         # an attachment goes by the name it has there, and holds there what
-        # it holds here
+        # it holds here. The longer names were made for want of the shorter
         seen, names = {None: whole._seen_hashes}, {}
-        for mine in sorted(self._attached):
-            held = self._rows_of(mine)
-            names[mine] = theirs = whole.name_file(
-                mine, self.paths[mine],
-                " ".join(self.texts[i] for i in held.values()))
-            whole._attach(theirs, self.paths[mine],
-                          [i for h, i in whole._rows_of(theirs).items()
-                           if h not in held])
+        for mine, path in sorted(self.paths.items(),
+                                 key=lambda named: len(named[0])):
+            new = mine in self._attached
+            if not new and (not same or mine in whole.paths):
+                continue
+            held, theirs = self._rows_of(mine), mine
+            if path and (new or held):
+                theirs = whole.name_file(
+                    mine, path, " ".join(self.texts[i] for i in held.values()))
+            if new:
+                names[mine] = theirs
+                whole._attach(theirs, path,
+                              [i for h, i in whole._rows_of(theirs).items()
+                               if h not in held])
+            elif path or not whole._rows_of(theirs):
+                whole.paths.setdefault(theirs, path)
         sources = [names.get(s, s) for s in self.sources]
         for s in {*sources[n:], *names.values()} - {None}:
             seen[s] = whole._rows_of(s)
