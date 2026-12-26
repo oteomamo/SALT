@@ -5499,8 +5499,8 @@ def build_parser():
                    default="keep",
                    help="keep short user messages ('go with option B') in "
                         "conversation memory instead of letting the junk "
-                        "filter's length gates drop them. URL-only and "
-                        "junk-shaped lines still drop. 'fuse' additionally "
+                        "filter's length gates drop them. Lines without a "
+                        "letter or a digit still drop. 'fuse' additionally "
                         "stores a bare acknowledgement ('yes', 'the second "
                         "one') together with the question it answers, "
                         "quoted from the previous reply (default: keep; "

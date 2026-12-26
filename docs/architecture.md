@@ -444,9 +444,10 @@ many sentences were left out each turn.
 
 Matching asks for the whole sentence between word boundaries, so a short
 reply never matches inside a longer word. The messages are compared in
-the form their sentences were stored in, with a placeholder for every
-link, and a sentence altered at ingest in any other way simply stays
-selectable. `--no-tail-exclude` restores the old overlapping selection.
+the form their sentences were stored in, with a placeholder for a link of
+200 characters or more, and a sentence altered at ingest in any other way
+simply stays selectable. `--no-tail-exclude` restores the old overlapping
+selection.
 
 Through the first nine messages everything said is still on screen, and
 such a turn has no memory block. The skip used to stand down there and
