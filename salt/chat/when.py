@@ -418,7 +418,10 @@ def days(line, anchor=None):
     unless the line says which."""
     now = datetime.fromtimestamp(time.time() if anchor is None else anchor)
     today, spec, found = _day(now), parse(line, anchor) or {}, {}
-    start, end, _ = spec and window(spec, now.year) or (None, None, "")
+    try:
+        start, end, _ = spec and window(spec, now.year) or (None, None, "")
+    except (OverflowError, ValueError):     # no day after 9999-12-31
+        start = end = None
     if start and not end:           # "since Monday" is up to today
         end = (today + timedelta(days=1)).timestamp()
     short = bool(start and end and end - start < 32 * 24 * 3600)

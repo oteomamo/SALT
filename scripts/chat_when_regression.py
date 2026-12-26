@@ -740,6 +740,8 @@ def check_days():
         "What is on Monday?": {"a Monday": (2026, 9, 14)},
         "What did I do last Monday?": {"a Monday": (2026, 9, 7)},
         "Who comes next Thursday?": {"a Thursday": (2026, 9, 17)},
+        "Which end on 9999-12-31?": {"31 December": (9999, 12, 31)},
+        "Which began on 0001-01-01?": {"1 January": (1, 1, 1)},
         "on 29 February": {"29 February": (None, 2, 29)}}
     for line, want in named.items():
         found, alone = W.days(line, ANCHOR)
@@ -766,6 +768,7 @@ def check_days():
         assert found and not alone, (line, found)
     for line in ("What did we do this year?", "in 2025", "he sat in the sun",
                  "What broke 999999 days ago?", "in 80000 days",
+                 "Which end in December 9999?",
                  "What is new?", "", None):
         assert W.days(line, ANCHOR) == ([], False), line
     print("A. days: a line names the days gone by and to come, each with what "

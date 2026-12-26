@@ -157,9 +157,9 @@ that table or the names of its columns, comes along when it is short.
 Addresses stay in the excerpt.
 
 A number, a version, a file or a day that your question names is looked
-for, and the lines that hold it come first. A day is found however the
-result writes it, `tomorrow` and `last Friday` too, and the model is
-told how it is written there.
+for, and the lines that hold it come first. A day is found in the usual
+English ways to write it, your question may say `tomorrow` or `last
+Friday`, and the model is told how the result writes it.
 
 ## What is remembered
 

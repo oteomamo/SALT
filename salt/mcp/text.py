@@ -242,17 +242,19 @@ def _plain(value, piece):
 
 
 class Day:
-    """Finds a day in a text, in whatever way it is written there, but not
-    where it stands with another year."""
+    """Finds a day in a text, in the usual English ways to write it, but
+    not where it stands with another year."""
 
     def __init__(self, year, month, day):
-        d, m, y = f"0?{day}", f"0?{month}", r"(?:19|20)\d\d"
+        self.day, self.year = str(day), f"{year:04}" if year else ""
+        d, m = f"0?{day}", f"0?{month}"
+        y = rf"(?:(?:19|20)\d\d|{self.year or 2000})"
         name = (rf"(?:{calendar.month_name[month]}|"
                 rf"{calendar.month_abbr[month]}t?)\b\.?").lower()
-        self.day, self.year, self.written = str(day), year, re.compile(
+        self.written = re.compile(
             rf"(?<!\d)({y})[-/]{m}[-/]{d}(?!\d)|(?<!\d)(?<!\d[-/])"
-            rf"(?:{m}[-/]{d}|{d}[-/]{m})(?:[-/]((?:19|20)?\d\d))?(?!\d)"
-            rf"|(?<![\d.]){d}\.{m}\.((?:19|20)?\d\d)?(?!\d)"
+            rf"(?:{m}[-/]{d}|{d}[-/]{m})(?:[-/]({y}|\d\d))?(?!\d)"
+            rf"|(?<![\d.]){d}\.{m}\.({y}|\d\d)?(?!\d)"
             rf"|(?<!\d)({y}){month:02}{day:02}(?!\d)"
             rf"|\b{name} {d}(?:st|nd|rd|th)?\b(?:,? ({y}))?"
             rf"|(?<!\d){d}(?:st|nd|rd|th|\.)?(?: of)?[ -]{name}"
@@ -261,7 +263,7 @@ class Day:
     def every(self, text):
         for found in self.written.finditer(text) if self.day in text else ():
             year = next(filter(None, found.groups()), "")
-            if not (year and self.year) or str(self.year).endswith(year):
+            if not (year and self.year) or self.year.endswith(year):
                 yield found.group().strip(" .")
 
     def search(self, text):

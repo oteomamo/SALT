@@ -365,8 +365,9 @@ into the text as `<data>`. In the answer to a question about a file a
 link stays as it is.
 
 A number, a version, a file or a day that a question names is looked
-for, and the sentences that hold it come first. A day is found however
-the text writes it, `tomorrow` and `last Friday` too.
+for, and the sentences that hold it come first. A day is found in the
+usual English ways to write it, and the question may say `tomorrow` or
+`last Friday`.
 
 A budget too small for any whole sentence is raised to one, so a short
 text comes back as its best sentence. The `word_budget` of the reply is
