@@ -751,6 +751,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../agents/" class="md-nav__link">
         
   
@@ -1256,20 +1284,46 @@ package):</p>
 <span class="w">  </span>--output<span class="w"> </span>out/hotpotqa.jsonl<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--verbose
 </code></pre></div>
-<p>Defaults: 20% token budget (<code>--token-budget-pct</code>), GPU compression
-(<code>--device cpu</code> runs without one), <code>BAAI/bge-small-en-v1.5</code> as the
-compression model (<code>--model</code>).</p>
+<p>Defaults: 20% token budget (<code>--token-budget-pct</code>), GPU compression, or
+the CPU where there is no GPU (<code>--device</code> picks one),
+<code>BAAI/bge-small-en-v1.5</code> as the compression model (<code>--model</code>).</p>
 <p>Each line of the output is one JSON record, with the compressed text in
 its <code>context</code> field. The statistics of the run go beside it, here in
 <code>out/hotpotqa_metadata.jsonl</code>.</p>
+<p>Before it selects, the command cleans each record the way the published
+results were made. The cleaning is meant for English prose. It drops short
+lines, lists and tables, sentences with a link, repeated sentences and
+whatever stands between a <code>&lt;</code> and the next <code>&gt;</code>, most sentences in other
+alphabets, and all of a Chinese or Japanese text. The run says at the end,
+on the error stream, how much that was and which records came out empty.</p>
+<p><code>--whole-text</code> skips that cleaning and reads each record the way <code>--doc</code>
+reads a file. Use it for data of your own, such as notes, chat logs, tables
+or text in another language:</p>
+<div class="highlight"><pre><span></span><code>salt<span class="w"> </span>--data<span class="w"> </span>tickets.jsonl<span class="w"> </span>--output<span class="w"> </span>out/tickets.jsonl<span class="w"> </span>--whole-text
+</code></pre></div>
+<p>A record that cannot be read or compressed is named with its line, the others
+are written, and the exit status is 1. When every record fails, nothing is
+written and an earlier output stays as it was. While a run is going, the
+finished records are also in <code>&lt;output&gt;.partial</code>. A run that is stopped leaves
+that file behind, and one that ends removes it. The next run with the same
+output starts over and replaces it, so move the file first to keep it.</p>
 <h2 id="compress-a-single-file">Compress a single file</h2>
-<p><code>--doc</code> compresses one <code>.pdf</code>, <code>.txt</code>, or <code>.md</code> instead of a dataset. The file
+<p><code>--doc</code> compresses one PDF, web page or text file instead of a dataset. The file
 goes through the same PDF pipeline the chatbot uses (tables and pseudocode
 grouped under their captions, sentences re-joined across figure interruptions,
 headings, equations and short lines preserved), then through the same selector.
-<code>--query</code> biases the selection:</p>
-<div class="highlight"><pre><span></span><code>salt<span class="w"> </span>--doc<span class="w"> </span>paper.pdf<span class="w"> </span>--query<span class="w"> </span><span class="s2">"average accuracy on LongBench?"</span><span class="w"> </span>--output<span class="w"> </span>out/paper.jsonl
+Every sentence takes part, whatever its alphabet, and Chinese, Japanese, Hindi
+and Urdu are cut at their own full stops. A sentence with a very long list is cut
+between two items, so a small budget still has room for some of them. Only the
+reference list of a paper is left out, and a page of a PDF that cannot be read,
+which a note then says. <code>--query</code> biases the selection:</p>
+<div class="highlight"><pre><span></span><code>salt<span class="w"> </span>--doc<span class="w"> </span>paper.pdf<span class="w"> </span>--query<span class="w"> </span><span class="s2">"average accuracy on LongBench?"</span>
 </code></pre></div>
+<p>This prints the compressed text itself, a sentence, heading or list item on each
+line, ready to paste into another chatbot or to keep with <code>&gt; paper.txt</code>. What the
+command says about its run goes to the error stream. With
+<code>--output out/paper.jsonl</code> it writes the JSON record and the statistics that
+<code>--data</code> writes for a dataset.</p>
 <p>When a sample carries a query, its keywords and proper nouns are matched against
 the document as surprisal-weighted lexical terms (rare, discriminative terms get
 more mass) alongside a semantic term scored by BGE query-sentence cosine. Both
@@ -1280,6 +1334,9 @@ best cover it under the budget.</p>
 paragraph label survives compression. <code>--code</code> treats physical lines as records
 with identifier keywords and file/function structure, keeping the completion-site
 tail. Both modes are chosen automatically by <code>scripts/run_datasets.sh</code>.</p>
+<p>A record that is a list of examples, such as pairs of <code>Question:</code> and <code>Type:</code>
+or lines numbered <code>Paragraph 12:</code>, is recognized without a flag. Whole examples
+are kept, evenly spread over the list.</p>
 <h2 id="batch-runs">Batch runs</h2>
 <p>Compress all LongBench tasks present at the data path and evaluate the outputs
 in one command:</p>
@@ -1292,11 +1349,12 @@ in one command:</p>
 (<code>--synthetic</code> for <code>passage_count</code>/<code>passage_retrieval_en</code>, <code>--code</code> for
 <code>lcc</code>/<code>repobench-p</code>, few-shot bypass for <code>trec</code>/<code>triviaqa</code>/<code>samsum</code>,
 standard prose for the rest), then scores the results. Knobs via env
-vars: <code>BUDGET</code> (default <code>0.20</code>), <code>GPU</code> (default <code>0</code>), <code>SALT_DEVICE</code>
-(<code>cuda</code>|<code>cpu</code>), <code>DATA_DIR</code>, <code>OUT_DIR</code>, <code>RUN_EVAL</code> (<code>1</code>|<code>0</code>),
-<code>EVAL_BACKEND</code> (<code>vllm</code>|<code>hf</code>), <code>MAX_INPUT_LEN</code>, <code>SALT_PY</code> (a Python
-interpreter). Outputs land in <code>runs/run_&lt;timestamp&gt;/</code>, scores in
-<code>eval_all.json</code>.</p>
+vars: <code>BUDGET</code> (default <code>0.20</code>), <code>GPU</code> (default: the first card of
+<code>CUDA_VISIBLE_DEVICES</code>, else <code>0</code>), <code>SALT_DEVICE</code> (<code>cuda</code>|<code>cpu</code>),
+<code>DATA_DIR</code>, <code>OUT_DIR</code>, <code>RUN_EVAL</code> (<code>1</code>|<code>0</code>), <code>EVAL_BACKEND</code>
+(<code>vllm</code>|<code>hf</code>), <code>MAX_INPUT_LEN</code>, <code>SALT_ENV</code> (a conda environment),
+<code>SALT_PY</code> (a Python interpreter). Outputs land in
+<code>runs/run_&lt;timestamp&gt;/</code>, scores in <code>eval_all.json</code>.</p>
 <p>It runs in the conda environment <code>salt</code>, or without one under the
 <code>python</code> on the path, such as the one of your active venv, and prints
 which one it took. Without a GPU it compresses on the CPU and leaves the
@@ -1311,8 +1369,29 @@ HF-transformers run that needs no vLLM install:</p>
 <span class="w">  </span>--model<span class="w"> </span>meta-llama/Llama-3.1-8B-Instruct<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--gpu<span class="w"> </span><span class="m">0</span><span class="w"> </span>--max-input-len<span class="w"> </span><span class="m">14000</span>
 </code></pre></div>
+<p>The scores go to <code>eval_all.json</code> in the folder, or beside a single file given
+with <code>--compressed</code>, and are written after each task. A run that is stopped
+keeps those it has. A task that fails is named, the others go on, and the exit
+status is 1. The run also says how many answers came back empty, which points to
+a model that was not loaded right.</p>
+<p>A score file holds the scores of one model. When another model is scored, the
+first one's move to a file with its name in it, such as
+<code>eval_all.meta-llama-Llama-3.1-8B-Instruct.json</code>. <code>--skip-existing</code> scores only
+the tasks that <code>--model</code> has no scores of yet, so it also goes on with a run
+that was stopped. Without it every task is scored again, and an earlier score
+stays until then.</p>
+<p>Records of your own that name no dataset are called <code>custom</code>. Each is asked its
+own question, from its <code>input</code>, and the answer is compared with its <code>answers</code> by
+the words they share. <code>--dataset</code> picks the prompt and the measure of a LongBench
+task instead, such as <code>gov_report</code> for a one-page summary:</p>
+<div class="highlight"><pre><span></span><code>python<span class="w"> </span>eval.py<span class="w"> </span>--compressed<span class="w"> </span>out/tickets.jsonl<span class="w"> </span>--dataset<span class="w"> </span>gov_report
+</code></pre></div>
+<p>The folder given with <code>--data-dir</code> holds one file per LongBench task, named after
+it. The five Chinese tasks have no prompt here and are refused.</p>
 <p>Under vLLM 0.19, score Ministral with <code>--tokenizer-mode hf</code>. The default
-<code>auto</code> loads Mistral's own tokenizer there, which leaves many answers empty.</p>
+<code>auto</code> loads Mistral's own tokenizer there, which leaves many answers empty.
+A model that cannot do without Python code of its own is refused until
+you add <code>--trust-remote-code</code>.</p>
 
 
 

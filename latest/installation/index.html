@@ -659,6 +659,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../agents/" class="md-nav__link">
         
   
@@ -1095,8 +1123,8 @@
 <h1 id="installation">📦 Installation</h1>
 <p>Requires Python 3.10 and a CUDA GPU with an NVIDIA driver 570 or newer,
 since the pinned torch is built for CUDA 12.8. Everything but vLLM also
-runs without one, just slower: <code>saltChat</code> and the quick start switch to
-the CPU on their own, and <code>salt</code> and <code>eval.py --backend hf</code> take
+runs without one, just slower: <code>salt</code>, <code>saltChat</code> and the quick start
+switch to the CPU on their own, and <code>eval.py --backend hf</code> takes
 <code>--device cpu</code>.</p>
 <p><strong>1. Clone the repository</strong></p>
 <div class="highlight"><pre><span></span><code>git<span class="w"> </span>clone<span class="w"> </span>https://github.com/oteomamo/SALT.git
@@ -1123,6 +1151,10 @@ see <a href="../usage/">Usage</a>), <code>saltChat</code> (interactive chat, see
 <p>The first use of <code>salt</code>, <code>saltChat</code> or <code>salt-mcp</code> downloads the encoder,
 about 130 MB. After that it is read from this machine, and all three work
 without the internet.</p>
+<p>The scoring script <code>eval.py</code> and one of the dataset downloads use four
+more packages, two of them under the GPL. They come with
+<code>requirements.txt</code>, and none of the four commands needs them. An install
+that left that file out gets them with <code>pip install -e ".[eval]"</code>.</p>
 <p><strong>4. Authenticate with Hugging Face</strong> - the eval model
 (<code>meta-llama/Llama-3.1-8B-Instruct</code>) is gated:</p>
 <div class="highlight"><pre><span></span><code>hf<span class="w"> </span>auth<span class="w"> </span>login
@@ -1146,7 +1178,8 @@ and can ask a long file a question. Install the extra:</p>
 <div class="highlight"><pre><span></span><code>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span><span class="s2">".[mcp]"</span>
 </code></pre></div>
 <p>Then point a client at the <code>salt-mcp</code> command, see
-<a href="../mcp/">MCP server</a>. It needs no GPU.</p>
+<a href="../mcp/">MCP server</a>. It needs no GPU. The same extra lets <code>saltChat</code> use
+the tools of MCP servers, see <a href="../tools/">Tools</a>.</p>
 <blockquote>
 <p><code>bash scripts/setup_env.sh</code> does steps 2–3 in one shot (add <code>WITH_VLLM=1</code> to
 include vLLM).</p>

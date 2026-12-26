@@ -649,6 +649,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../agents/" class="md-nav__link">
         
   
@@ -1251,7 +1279,7 @@
 <p>Every flag of <code>saltChat</code>, <code>saltServe</code> and <code>salt-mcp</code>, one line each,
 plus the <code>salt</code> flags a normal compression needs. The concepts live on
 the <a href="../chatbot/">Chatbot mode</a>, <a href="../serving/">Serving</a>,
-<a href="../agents/">Agents</a>, <a href="../mcp/">MCP</a> and <a href="../architecture/">Architecture</a>
+<a href="../tools/">Tools</a>, <a href="../agents/">Agents</a>, <a href="../mcp/">MCP</a> and <a href="../architecture/">Architecture</a>
 pages, and the full detail lives in the code. Defaults shown are what a
 plain run uses.</p>
 <h2 id="saltchat-quality-switches">saltChat quality switches</h2>
@@ -1269,7 +1297,7 @@ real session before it is trusted.</p>
 <tbody>
 <tr>
 <td><code>--conversation-map</code></td>
-<td>opens the memory block with a one line per turn index of the conversation</td>
+<td>puts a one line per turn index of the conversation at the top of the memory block</td>
 <td>the model should see a topic came up even when none of its sentences were selected</td>
 </tr>
 <tr>
@@ -1344,7 +1372,7 @@ real session before it is trusted.</p>
 </tr>
 <tr>
 <td><code>--memory-floor auto</code></td>
-<td>reads at least 400 words of memory, or all of it while the session holds less</td>
+<td>raises a short memory block to 400 words, or to all of memory while the session holds less</td>
 <td>a young session answers from a few lines of what it remembers</td>
 </tr>
 <tr>
@@ -1373,7 +1401,7 @@ real session before it is trusted.</p>
 <tr>
 <td><code>--add HF_ID</code></td>
 <td>none</td>
-<td>download and register a model</td>
+<td>download and register a model, or register the one in a local folder by its path</td>
 </tr>
 <tr>
 <td><code>--alias NAME</code></td>
@@ -1382,13 +1410,18 @@ real session before it is trusted.</p>
 </tr>
 <tr>
 <td><code>--dtype T</code></td>
-<td><code>bfloat16</code></td>
+<td><code>bfloat16</code>, or the one already set</td>
 <td>weight dtype at registration</td>
 </tr>
 <tr>
 <td><code>--force</code></td>
 <td>off</td>
-<td>re-register over an existing alias</td>
+<td>re-register over an existing alias, the same model keeps its settings</td>
+</tr>
+<tr>
+<td><code>--remove NAME</code></td>
+<td>none</td>
+<td>take a model out of the registry, its files stay on disk</td>
 </tr>
 <tr>
 <td><code>--list</code></td>
@@ -1415,7 +1448,7 @@ real session before it is trusted.</p>
 <tr>
 <td><code>--doc PATH</code></td>
 <td>none</td>
-<td>ingest a text or PDF into the trie at startup, repeatable</td>
+<td>ingest a PDF, web page or text file into the trie at startup, repeatable. One that is there already is brought up to date. An independent scripted run puts it into every item's session</td>
 </tr>
 <tr>
 <td><code>--tail N</code></td>
@@ -1440,7 +1473,7 @@ real session before it is trusted.</p>
 <tr>
 <td><code>--turns-out FILE</code></td>
 <td>none</td>
-<td>append each <code>--turns</code> answer as JSONL</td>
+<td>write each <code>--turns</code> answer to this file as JSONL. A file that already holds something is never overwritten</td>
 </tr>
 <tr>
 <td><code>--turns-mode conversation\|independent</code></td>
@@ -1455,7 +1488,7 @@ real session before it is trusted.</p>
 <tr>
 <td><code>--turns-resume</code></td>
 <td>off</td>
-<td>keep the <code>--turns-out</code> file and skip the items it already answers, so a stopped run continues</td>
+<td>keep the <code>--turns-out</code> file and skip the items it already answers, so a stopped run continues in the session its rows name</td>
 </tr>
 <tr>
 <td><code>--turns-gold-field KEY</code></td>
@@ -1502,7 +1535,7 @@ real session before it is trusted.</p>
 <tr>
 <td><code>--offload-budget-pct</code></td>
 <td>the session budget</td>
-<td>memory budget for a delegation's context, as a fraction like <code>--budget-pct</code></td>
+<td>memory budget for a delegation's context, <code>0.3</code> or <code>30</code> for 30 percent and <code>0</code> for none</td>
 </tr>
 <tr>
 <td><code>--offload-context-cap N</code></td>
@@ -1601,6 +1634,43 @@ real session before it is trusted.</p>
 </tr>
 </tbody>
 </table>
+<p>Tools:</p>
+<table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Default</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--mcp FILE</code></td>
+<td>none</td>
+<td>offer the chat model the tools of the MCP servers this file names, in the JSON other clients read. A tool runs after a yes at the prompt, or without a question when the file's <code>allow</code> list names it. See <a href="../tools/">Tools</a></td>
+</tr>
+<tr>
+<td><code>--mcp-pick {auto,step,first,off}</code></td>
+<td><code>auto</code></td>
+<td>who sees to it that a tool is used. <code>step</code> asks the model before a turn and after every result which tool could help, and begins the call for it. <code>first</code> asks before the turn alone, <code>auto</code> is <code>first</code> for a Llama model and <code>step</code> for the others, <code>off</code> leaves it to the model. One that reasons before every reply is never asked</td>
+</tr>
+<tr>
+<td><code>--mcp-result-words N</code></td>
+<td><code>1500</code></td>
+<td>the most words of one tool result a prompt carries. A longer one goes through SALT with the question, and the model reads the excerpt</td>
+</tr>
+<tr>
+<td><code>--mcp-max-calls N</code></td>
+<td><code>6</code></td>
+<td>the most tool calls one turn may make</td>
+</tr>
+<tr>
+<td><code>--mcp-timeout SECONDS</code></td>
+<td><code>60</code></td>
+<td>give up on a tool that has not answered for this long</td>
+</tr>
+</tbody>
+</table>
 <p>Memory sizing:</p>
 <table>
 <thead>
@@ -1619,17 +1689,22 @@ real session before it is trusted.</p>
 <tr>
 <td><code>--memory-cap N\|auto\|window\|off</code></td>
 <td><code>auto</code></td>
-<td>absolute ceiling on the block, fitted to the model's window and never above 4096 tokens</td>
+<td>absolute ceiling on the block with its labels, fitted to the model's window and never above 4096 tokens</td>
 </tr>
 <tr>
 <td><code>--memory-floor N\|auto\|off</code></td>
 <td><code>off</code></td>
-<td>the least a turn reads of memory, in words: a young session is read through at least that many, or all of it when it holds less, <code>auto</code> is 400</td>
+<td>the least a memory block holds, in words: a short one is raised to that many, or to all of memory while the session holds less, <code>auto</code> is 400</td>
 </tr>
 <tr>
 <td><code>--memory-hold N\|auto\|off</code></td>
 <td><code>off</code></td>
 <td>the most a turn reads when memory holds nothing for it, in words: a turn the remembered rows do not bear on reads a block of that size in place of the full one, on a memory of 5000 words or more and never on a turn about the memory itself, <code>auto</code> is 400</td>
+</tr>
+<tr>
+<td><code>--query-mass N\|off</code></td>
+<td><code>16</code></td>
+<td>how much the question weighs against all the themes together when the block is chosen. A name that stands in more than a tenth of the lines is left out of the search. <code>off</code> is an even split, with every name</td>
 </tr>
 <tr>
 <td><code>--branch-stats</code></td>
@@ -1696,12 +1771,12 @@ real session before it is trusted.</p>
 <tr>
 <td><code>--no-tail-exclude</code></td>
 <td>off</td>
-<td>let the memory block repeat sentences still shown in the recent messages (<code>--tail-exclude</code> is the default and accepted as a no-op)</td>
+<td>let the memory block repeat sentences still shown in the recent messages, from the second message on (<code>--tail-exclude</code> is the default and accepted as a no-op)</td>
 </tr>
 <tr>
 <td><code>--no-turn-labels</code></td>
 <td>off</td>
-<td>drop the turn and speaker labels from memory excerpts</td>
+<td>drop the turn, the speaker and the time from the labels of memory excerpts</td>
 </tr>
 <tr>
 <td><code>--sync-ingest</code></td>
@@ -1727,7 +1802,7 @@ real session before it is trusted.</p>
 </tr>
 <tr>
 <td><code>--server-url URL</code></td>
-<td>localhost 8000</td>
+<td><code>http://127.0.0.1:8000</code></td>
 <td>the <code>vllm-serve</code> backend's server</td>
 </tr>
 <tr>
@@ -1753,7 +1828,12 @@ real session before it is trusted.</p>
 <tr>
 <td><code>--max-model-len N</code></td>
 <td>model's own</td>
-<td>cap the context window</td>
+<td>with <code>--backend vllm</code>, cap the context window, for a card too small for the model's whole one</td>
+</tr>
+<tr>
+<td><code>--trust-remote-code</code></td>
+<td>off</td>
+<td>run the Python code that some model repositories bring along</td>
 </tr>
 </tbody>
 </table>
@@ -1820,7 +1900,7 @@ the server and its cache outlive individual chats. Everything after
 <tr>
 <td><code>--max-model-len N</code></td>
 <td>model's own</td>
-<td>cap the context window</td>
+<td>cap the context window, for a card too small for the model's whole one</td>
 </tr>
 <tr>
 <td><code>--vllm-bin PATH</code></td>
@@ -1856,9 +1936,14 @@ the server and its cache outlive individual chats. Everything after
 <td>question to bias a <code>--doc</code> selection</td>
 </tr>
 <tr>
+<td><code>--whole-text</code></td>
+<td>off</td>
+<td>select from the whole text of each <code>--data</code> record, the way <code>--doc</code> reads a file, without the cleaning made for English prose</td>
+</tr>
+<tr>
 <td><code>--output FILE</code></td>
-<td>required</td>
-<td>where the compressed records go, with the run's statistics beside them in <code>&lt;name&gt;_metadata.jsonl</code></td>
+<td>required with <code>--data</code></td>
+<td>where the compressed records go, with the run's statistics beside them in <code>&lt;name&gt;_metadata.jsonl</code>. Without it <code>--doc</code> prints the compressed text</td>
 </tr>
 <tr>
 <td><code>--selector coverage\|legacy</code></td>
@@ -1868,21 +1953,21 @@ the server and its cache outlive individual chats. Everything after
 <tr>
 <td><code>--token-budget-pct P</code></td>
 <td><code>0.20</code></td>
-<td>share of the document kept</td>
+<td>share of the document kept, as <code>0.20</code> or as <code>20</code> for 20%</td>
 </tr>
 <tr>
 <td><code>--model NAME</code></td>
-<td>BGE small</td>
+<td><code>BAAI/bge-small-en-v1.5</code></td>
 <td>encoder</td>
 </tr>
 <tr>
 <td><code>--device D</code></td>
-<td><code>cuda</code></td>
+<td><code>cuda</code>, or <code>cpu</code> without a GPU</td>
 <td>encoder device</td>
 </tr>
 <tr>
 <td><code>--theme-percentile P</code></td>
-<td>mode default</td>
+<td><code>0.9</code>, lower under <code>--synthetic</code> and <code>--code</code></td>
 <td>frequency cutoff for theme keywords</td>
 </tr>
 <tr>
@@ -1913,7 +1998,7 @@ the server and its cache outlive individual chats. Everything after
 <tr>
 <td><code>--max-samples N</code></td>
 <td>all</td>
-<td>cap the number of records</td>
+<td>read only the first N records</td>
 </tr>
 <tr>
 <td><code>--verbose</code></td>
@@ -1961,7 +2046,7 @@ the <a href="../mcp/">MCP</a> page.</p>
 </tr>
 <tr>
 <td><code>--doc-root DIR</code></td>
-<td>any PDF or text file the server can read</td>
+<td>any PDF, web page or text file the server can read</td>
 <td>read documents by path only from under this folder</td>
 </tr>
 <tr>

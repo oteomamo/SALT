@@ -642,6 +642,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../agents/" class="md-nav__link">
         
   
@@ -1074,10 +1102,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#300-30103" class="md-nav__link">
+  <a href="#300-30208" class="md-nav__link">
     <span class="md-ellipsis">
       
-        3.0.0 - 3.0.103
+        3.0.0 - 3.0.208
       
     </span>
   </a>
@@ -1270,10 +1298,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#300-30103" class="md-nav__link">
+  <a href="#300-30208" class="md-nav__link">
     <span class="md-ellipsis">
       
-        3.0.0 - 3.0.103
+        3.0.0 - 3.0.208
       
     </span>
   </a>
@@ -1448,7 +1476,7 @@
 match the git tags on the
 <a href="https://github.com/oteomamo/SALT">repository</a>. The patch versions
 listed under them are not tagged.</p>
-<h2 id="300-30103">3.0.0 - 3.0.103</h2>
+<h2 id="300-30208">3.0.0 - 3.0.208</h2>
 <p>The agents release. saltChat plans a turn out over helper models, or
 over personas riding its own chat model when there is one GPU or none,
 grades the reply it wrote against the material it was written from,
@@ -1795,6 +1823,310 @@ the details, and the 2.11 section below lists each step.</p>
   now send each message to <code>salt-mcp</code> on their own, with two hooks that
   the MCP page gives. <code>session_add_turn</code> has a new <code>hook</code> argument for
   them.</li>
+<li><strong>3.0.106</strong> <code>salt</code> runs on the CPU where there is no GPU and says so,
+  instead of ending in an error. A device you name that the machine does
+  not have is refused in a sentence.</li>
+<li><strong>3.0.107</strong> <code>salt --doc</code> keeps every sentence of a document in any
+  alphabet, and sentences in brackets or with a long link.</li>
+<li><strong>3.0.108</strong> <code>salt --data</code> says at the end how many sentences and words
+  its cleaning left out, and which records came out empty and why. The
+  new <code>--whole-text</code> reads a record the way <code>--doc</code> reads a file. Use it
+  for notes, lists, chat logs, tables and text in other languages.</li>
+<li><strong>3.0.109</strong> A text that mentions a "Paragraph" many times, such as a
+  court filing, is compressed for its question again. Only lines
+  numbered <code>Paragraph 12:</code> are taken for a list of examples.</li>
+<li><strong>3.0.110</strong> One bad record no longer costs a whole <code>salt --data</code> run:
+  it is named with its line, the others are written and the exit status
+  is 1. A run that is stopped leaves its finished records in
+  <code>&lt;output&gt;.partial</code>.</li>
+<li><strong>3.0.111</strong> <code>eval.py</code> saves the scores of a task as soon as it has
+  them and keeps those of different models apart. A task that fails no
+  longer costs the others, and <code>--skip-existing</code> scores only what a
+  model has no scores of yet.</li>
+<li><strong>3.0.112</strong> Records that name no dataset are <code>custom</code>, and <code>eval.py</code>
+  asks them their own question instead of a summary of a government
+  report. Unknown dataset names are refused. A model whose answers came
+  back empty is reported, where it only scored 0.</li>
+<li><strong>3.0.113</strong> A QuALITY or LooGLE download that broke off is fetched
+  again instead of ending in a JSON error, and <code>--force</code> fetches the
+  source again too.</li>
+<li><strong>3.0.114</strong> <code>--token-budget-pct 20</code> means 20 percent, as in
+  <code>saltChat</code>, and a number that cannot be a share is refused.
+  <code>--max-samples</code> no longer reads the whole file.</li>
+<li><strong>3.0.115</strong> <code>salt --doc FILE</code> without <code>--output</code> prints the compressed
+  text itself, ready to paste into another chatbot, with a sentence,
+  heading or list item on each line.</li>
+<li><strong>3.0.116</strong> A sentence with a very long list is cut between two items,
+  so a small budget keeps what the list is about and some of its items.
+  This holds for <code>salt --doc</code>, <code>--whole-text</code> and <code>salt_compress</code>.</li>
+<li><strong>3.0.118</strong> The four packages that only the scoring script needs come
+  with <code>pip install -e ".[eval]"</code> or the requirements file now. A plain
+  install no longer brings two of them that are under the GPL.</li>
+<li><strong>3.0.123</strong> A file with a long row of values and no spaces between
+  them, such as a sensor log, no longer makes <code>/doc</code>, <code>salt@</code>, <code>salt
+  --doc</code> or the MCP server hang. Large text files without blank lines
+  and long Markdown tables are read in under a second where they took a
+  minute or more.</li>
+<li><strong>3.0.124</strong> A damaged PDF no longer makes <code>/doc</code>, <code>salt@</code>, <code>attach@</code>,
+  <code>salt --doc</code> or the MCP server hang. A page that cannot be read or
+  takes more than 30 seconds of work is left out and a note says how
+  many are missing, and a file gets 5 minutes in all. A PDF whose font
+  names half a character can be attached too.</li>
+<li><strong>3.0.125</strong> pypdf moves from 6.14.2 to 6.21.4, which is no longer held
+  up by many crafted PDFs. Install the requirements again to get it.</li>
+<li><strong>3.0.126</strong> An answer that is only a number, a date, an amount or a
+  phone number is remembered now, and so is a sentence that reads like a
+  cross reference, such as "For more information call Mr Abels on 0151
+  998877".</li>
+<li><strong>3.0.127</strong> <code>salt@</code>, <code>/doc</code>, <code>attach@</code>, <code>--doc</code>, <code>salt --doc</code> and the
+  MCP server take web pages (<code>.html</code>) and read them without tags,
+  scripts and comments.</li>
+<li><strong>3.0.128</strong> Attached text and Markdown files are read as text. Rules
+  written for papers no longer drop what stands below "References" in a
+  CV or a line such as "15 end users", and one very long message no
+  longer runs a chat export together.</li>
+<li><strong>3.0.129</strong> Text files that are not saved as UTF-8 are read right:
+  UTF-16 as Windows Notepad writes it, old web pages in the charset they
+  name, and other files as Western European text with a note. A file
+  without any text is refused in a clear sentence.</li>
+<li><strong>3.0.130</strong> <code>/doc</code>, <code>salt@</code> and <code>attach@</code> take a path in quotes, with
+  backslashes before its spaces, or with two spaces in a row.</li>
+<li><strong>3.0.131</strong> A line says how many sentences are being indexed while a
+  longer file is attached.</li>
+<li><strong>3.0.132, 3.0.206</strong> Attach a changed file again and its new text takes
+  the place of the old one. A line says how many sentences came, went and
+  stayed. Two files of the same name from different folders stay apart,
+  and a sentence that stands in two files is remembered for both. In a
+  conversation of an earlier version a file is known by its text, and what
+  else was stored under its name is called <code>earlier/</code> and the name.</li>
+<li><strong>3.0.133</strong> A file whose name holds bytes that are not UTF-8, as older
+  systems leave them, no longer breaks the <code>salt@</code> list and can be
+  attached. Such a byte is shown as a question mark.</li>
+<li><strong>3.0.134</strong> <code>--add</code> downloads the weights of a model in one form, so a
+  repository that holds them two or three times no longer fills the
+  disk, and it refuses a model whose weights did not arrive whole. The
+  command shown for missing weights repairs that entry and keeps the
+  settings you edited. A weights folder you put in place yourself is
+  never deleted.</li>
+<li><strong>3.0.135</strong> <code>saltChat --add /path/to/folder</code> registers a model that is
+  already on this machine, without a copy or a network.</li>
+<li><strong>3.0.136</strong> <code>saltChat --remove NAME</code> takes a model off the list. It
+  deletes the entry only and says where the weights stay.</li>
+<li><strong>3.0.137</strong> Models whose chat format has no system role, such as Gemma
+  2, are talked to in their own format again. A model without a chat
+  template is named when it loads, and its reply ends where it starts to
+  write the next speaker itself.</li>
+<li><strong>3.0.139</strong> Generation settings in a model entry that saltChat does
+  not use are named in one line when the model loads.</li>
+<li><strong>3.0.140</strong> Replies of Llama 3.1 on the default backend keep the
+  spaces the model wrote, so a command such as <code>pip install -e .</code> can be
+  copied as shown.</li>
+<li><strong>3.0.141</strong> On <code>--backend vllm</code> Ctrl-C stops the reply and no longer
+  the model. It also ends a load that is still going, <code>/model</code> with the
+  active name loads an engine that stopped, and <code>/exit</code> leaves without a
+  crash report.</li>
+<li><strong>3.0.142</strong> Python code that a model brings along no longer runs on
+  its own. A model that cannot do without it is refused with a sentence
+  that names the new <code>--trust-remote-code</code>, in <code>saltChat</code> and in
+  <code>eval.py</code>.</li>
+<li><strong>3.0.143</strong> When <code>/model</code> cannot load a model because the card is too
+  small, the one you had comes back.</li>
+<li><strong>3.0.144</strong> When a model's context window is too long for the card,
+  <code>saltChat --backend vllm</code> and <code>saltServe</code> name a <code>--max-model-len</code>
+  that should fit. A card that something else has filled is named too.</li>
+<li><strong>3.0.145</strong> <code>saltServe</code> no longer lets every website open in a browser
+  use the server. Pass <code>-- --allowed-origins</code> with the address of a web
+  interface to let it in.</li>
+<li><strong>3.0.146</strong> <code>saltServe</code> says when its port is taken. A <code>--gpu</code> the
+  machine does not have, a server that went away and a <code>--max-model-len</code>
+  that is ignored each get a plain sentence, and <code>--server-url</code> also
+  takes an address without <code>http://</code> or with <code>/v1</code> at its end.</li>
+<li><strong>3.0.147</strong> In a scripted run whose items carry timestamps, how long
+  ago something was said is now counted from the turn's own time instead
+  of the day the run is made.</li>
+<li><strong>3.0.148</strong> A question about two times, such as 'between May and July'
+  or 'from Monday to Wednesday', now searches the whole span between
+  them. 'This morning', 'last night' and 'last weekend' are read as
+  times too, and 'bring me up to date on last week' is taken as a
+  request for a summary.</li>
+<li><strong>3.0.149</strong> A time pinned with <code>/when</code> is read again on every turn, so
+  <code>/when today</code> no longer keeps pointing at the day it was typed on. A
+  time no calendar reaches is refused instead of ending the command with
+  an error. A year or a month alone, as in <code>/when 2024</code>, is taken too.</li>
+<li><strong>3.0.150</strong> /stats counts only the sentences of the recent messages as
+  left out for being on screen, not those of other days a time window
+  held out. A new conversation or chat model no longer starts with the
+  old one's measure of tokens per word.</li>
+<li><strong>3.0.151</strong> A summary of today, or a time you pinned with /when, no
+  longer brings in older days while everything from that time is still
+  among the recent messages.</li>
+<li><strong>3.0.152</strong> The memory a turn reads now opens with today's date and,
+  when only one time was searched, says which. Messages from another day
+  are labeled with the date they were said instead of how many days ago.
+  A scripted item whose timestamp is no date, such as one in
+  milliseconds, is refused when the file is read.</li>
+<li><strong>3.0.153</strong> While the recent messages still hold the whole
+  conversation, through your first nine messages, a turn no longer
+  repeats them in a memory block. With files attached the block comes
+  from the files alone, and --no-tail-exclude brings the old block back.
+  A question that names a day, a week or a month is told today's date
+  all the same.</li>
+<li><strong>3.0.154</strong> Ctrl-C and the time limit of a planned turn now work while
+  a helper is silent, and <code>--agent-max-wall</code> also ends a piece that runs
+  by itself. The prompt is back within about a second instead of after
+  up to five minutes. An answer nobody capped may use a quarter of the
+  model's window instead of half.</li>
+<li><strong>3.0.155</strong> When the planning model breaks its plan twice, the chat
+  model now answers the turn the ordinary way. Before, the broken JSON
+  was shown and remembered as the reply.</li>
+<li><strong>3.0.156</strong> An answer that mentions a <code>&lt;think&gt;</code> tag, in a sentence or
+  in a code block, is now remembered whole.</li>
+<li><strong>3.0.157</strong> A reply that runs out of room inside its reasoning is no
+  longer taken for an answer when the model's chat template opens the
+  <code>&lt;think&gt;</code> block. A helper's is reported as failed, and a planned turn
+  that ends that way is not remembered and says which setting gives it
+  more room.</li>
+<li><strong>3.0.158</strong> The reasoning of Gemma 4, gpt-oss and Mistral's reasoning
+  models is now shown between <code>&lt;think&gt;</code> tags and kept out of the
+  conversation, like that of any other model.</li>
+<li><strong>3.0.159</strong> A loaded checker now says its verdict on lines of its own
+  under the reply, with <code>--agent</code> as well as after <code>/agent</code>, and
+  <code>/stats</code> counts the verdicts. Models that can switch their reasoning
+  off are asked to while they check, so they get as far as a verdict.</li>
+<li><strong>3.0.160</strong> A planned turn now keeps to the session's settings: a
+  piece that is run again on another worker counts in
+  <code>--agent-max-delegations</code> and is in the history,
+  <code>--offload-budget-pct</code> applies to planned pieces, and the planning
+  model is told how many pieces it may ask for. Turns of a session whose
+  only helpers are personas can be routed to planning.</li>
+<li><strong>3.0.161</strong> The line under a turn planned with <code>--agent</code> now also says
+  how many pieces came back without an answer. Long answers are cut to
+  what the write-up has room for, with a note, so its instructions are
+  no longer lost. For route rules, <code>turns_since_round</code> counts turns, and
+  <code>last_round_answered</code> is empty after a turn the planner answered by
+  itself.</li>
+<li><strong>3.0.162</strong> <code>--roster auto</code> counts a model's weights once when its
+  repository ships them twice, as Mistral models do, so those models are
+  fitted instead of refused. Each candidate's tokenizer is also read
+  only once, so the fit is quicker.</li>
+<li><strong>3.0.163</strong> A line that starts with <code>@NAME</code> now sends the worker's own
+  <code>think</code> setting, as <code>/offload</code> and planned pieces do, so a worker told
+  not to reason answers instead of spending its reply on reasoning.</li>
+<li><strong>3.0.164</strong> The persona names that TAB offers, such as <code>@explainer</code>,
+  <code>@coder</code> and <code>@chat</code>, now work when typed, with or without a roster.
+  They answer a turn or take an <code>/offload</code> task, and <code>/worker</code> says
+  whose weights they run on. An entry of a roster can no longer be called
+  <code>chat</code> next to <code>--personas</code>.</li>
+<li><strong>3.0.165</strong> In a planned turn, a piece given to a worker that was
+  never started or never answered is re-run on another worker instead of
+  being lost. When the model a roster names to plan the turns stops, the
+  session's own model takes over in the same turn and says so.</li>
+<li><strong>3.0.166</strong> When a worker's server fails to start, the reason from its
+  log comes first, for example that the card has no memory left, and the
+  end of the log follows once.</li>
+<li><strong>3.0.167</strong> A worker's server that a killed session left running can
+  be used again with <code>/worker probe NAME</code> and stopped with <code>/worker stop
+  NAME</code>, as the message about it says. A server that another running
+  saltChat or another account started can be used but not stopped.</li>
+<li><strong>3.0.168</strong> The examples on the agents page work when copied: the
+  persona loads, the commands name a model, and the demo says what it
+  needs.</li>
+<li><strong>3.0.169</strong> <code>/offload</code> prints the reply as it arrives. <code>/new</code> no
+  longer keeps the last delegated task, and <code>/clear</code> leaves the record
+  and log of a worker that is still running. <code>--offload-budget-pct 30</code>
+  is read as 30 percent, negative limits are refused, <code>--switch-rules</code>,
+  <code>--route-rules</code> and <code>--workers-autostart</code> say which flag they need,
+  and a roster, persona or rules file saved with a byte order mark is
+  read.</li>
+<li><strong>3.0.170</strong> A scripted run of separate items waits until each session
+  is stored before it starts the next one, so a saved session never
+  lacks its reply.</li>
+<li><strong>3.0.171</strong> Ctrl-C now ends a scripted run. An item it cut, or whose
+  reply ended inside its reasoning, came back empty or went to a worker
+  that failed, says why in its row, is counted apart from the wrong
+  answers and runs again with <code>--turns-resume</code>. A row also says when its
+  reply was cut short.</li>
+<li><strong>3.0.172</strong> Every item of an independent scripted run gets a session
+  that did not exist before, so a file run twice under one session id no
+  longer shows the model its earlier answers. <code>--turns-resume</code> goes on
+  in the session the output file names, and every row names its session.</li>
+<li><strong>3.0.173</strong> <code>--doc</code> now reaches every item of an independent scripted
+  run. A run that is missing an answer or a document ends with a line
+  that counts them and exit status 1, and a missing file is named before
+  the model loads.</li>
+<li><strong>3.0.174</strong> Typing a <code>--turns</code> command a second time no longer empties
+  the answers of the first run. The launch stops before the model loads
+  and names <code>--turns-resume</code> and another file as the ways on, and it
+  creates a missing output folder.</li>
+<li><strong>3.0.175</strong> Scoring of a scripted run goes by what an answer settles
+  on. After <code>Answer:</code>, "the answer is" or <code>\boxed{}</code> only what follows
+  counts, so naming the right letter in passing no longer makes a wrong
+  choice right. A reference <code>A</code> can now match, and -5 is no longer 5.</li>
+<li><strong>3.0.176</strong> The kv ledger counts what a reasoning model wrote before
+  its answer as <code>reasoning_tokens</code> next to the usage keys, which stay as
+  they were, and <code>/stats</code> shows it.</li>
+<li><strong>3.0.177</strong> Ctrl-C at the prompt no longer ends the chat. It drops the
+  line you were typing, and a second one at an empty prompt, Ctrl-D or
+  <code>/exit</code> leaves. A line that is not text in the terminal's encoding is
+  refused instead of ending the chat.</li>
+<li><strong>3.0.178</strong> A scripted run with reference answers prints its score
+  without <code>--turns-out</code> too, and a <code>--turns</code> file with a byte order mark
+  is read. <code>/scope</code> takes a file name with spaces, <code>/new</code> names the
+  files that session sends whole, and <code>--tail</code>, <code>--scope-margin</code> and
+  <code>--offload-timeout</code> refuse a value that makes no sense. A line that a
+  crash cut in the ledger or in the output file no longer takes the next
+  one with it.</li>
+<li><strong>3.0.179</strong> A sentence with a short form such as p.m., St. or J. Smith
+  is remembered in one piece. It was cut after the full stop before, and
+  a question could bring back one half without the other.</li>
+<li><strong>3.0.181</strong> A message whose reply was stopped before its first word,
+  or ended inside its reasoning, stays among the recent messages, so a
+  follow-up such as 'answer that in one sentence' is understood.</li>
+<li><strong>3.0.182, 3.0.190</strong> A memory block stays within its limit, 4096
+  tokens or the room a small window has, with its labels counted. In a
+  chat of short messages the labels take more room than the words, so a
+  block took more than twice as much of the prompt, and in a window of
+  4,096 tokens the model read a prompt without its beginning.</li>
+<li><strong>3.0.183, 3.0.189</strong> The question now weighs sixteen times as much as
+  all the themes of a conversation together when the memory of a turn is
+  selected, in <code>session_memory</code> of <code>salt-mcp</code> too. Much of a block went
+  to the main themes before, whatever was asked. <code>--query-mass</code> sets
+  another weight, and <code>off</code> brings the even split back.</li>
+<li><strong>3.0.184</strong> <code>salt</code> refuses to write its output over the file it reads.</li>
+<li><strong>3.0.185</strong> Two chats that start one new conversation with the same
+  <code>--doc</code> no longer say that another program wiped it.</li>
+<li><strong>3.0.186</strong> The links in a conversation or a text file are remembered
+  as they were sent, up to 200 characters. A message with little more
+  than a link was not stored before, and in a longer one the address
+  became <code>&lt;url&gt;</code>.</li>
+<li><strong>3.0.187</strong> <code>/offload</code> and planned pieces hand over at least 400 words
+  of the conversation, or all of a shorter one. In a young chat a helper
+  got nothing before.</li>
+<li><strong>3.0.188</strong> <code>scripts/run_datasets.sh</code> takes the first card that
+  <code>CUDA_VISIBLE_DEVICES</code> allows. <code>GPU=1</code> in front of the command still
+  picks one by hand.</li>
+<li><strong>3.0.193, 3.0.196, 3.0.197, 3.0.199, 3.0.203, 3.0.205</strong>
+  <code>saltChat --mcp FILE</code> gives the chat model the tools of MCP servers,
+  from the same JSON file that other clients read. A tool runs after your
+  yes, or without a question when the file's <code>allow</code> list names it. A long
+  result is read as an excerpt chosen for your question, and the whole of
+  it stays on disk. Before each turn the model is asked which tool could
+  help, and <code>--mcp-pick</code> changes who picks. The results of the tools that
+  a server's <code>remember</code> list names stay in memory like an attached file. A
+  server that runs already is named by its <code>url</code>, and saltChat asks no
+  other one. An odd description of a tool ends neither the start nor a
+  turn.</li>
+<li><strong>3.0.194</strong> JSON given to <code>salt_compress</code> or returned by a tool of the
+  chat is read record by record, so a value that is picked keeps its
+  name, and each part of a long record says which one it is from.</li>
+<li><strong>3.0.198</strong> A file or a paste that holds the words a chat format uses
+  between messages can no longer open a message of its own.</li>
+<li><strong>3.0.200, 3.0.201, 3.0.204</strong> <code>salt_compress</code> and the excerpts of a
+  chat's tool results give the lines that hold a number, a version, a
+  file or a day of the question first. A day is found in the usual
+  English ways to write it, and the question may say <code>tomorrow</code>, <code>last
+  Friday</code> or <code>9999-12-31</code>. The names of a table's columns come along with
+  the rows that are picked from it.</li>
 </ul>
 <h2 id="2110-211123">2.11.0 - 2.11.123</h2>
 <p>The MCP milestone. SALT is a working memory layer for any MCP client:

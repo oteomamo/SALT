@@ -649,6 +649,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../agents/" class="md-nav__link">
         
   
@@ -1727,7 +1755,7 @@ for that.</p>
 </tr>
 <tr>
 <td><code>--doc-root</code></td>
-<td>read documents by path only from under this folder (default: any PDF or text file the server can read)</td>
+<td>read documents by path only from under this folder (default: any PDF, web page or text file the server can read)</td>
 </tr>
 <tr>
 <td><code>--memory-cap</code></td>
@@ -1871,11 +1899,10 @@ has settings already, add the <code>hooks</code> part to them:</p>
 start Codex says that hooks need review. Trust them there, because it runs
 none of them before that. In both, <code>salt</code> is the name you gave the server.</p>
 <p>What you type and paste is saved, a password too, and so is the last answer
-of every turn, but not the steps in between. Web addresses are not saved: a
-long sentence keeps <code>&lt;url&gt;</code> in place of one, and a short one is left out.
-Codex also sends the tasks that it gives to helper agents, as if you had
-typed them. The files stay on this machine, and a lookup gives what it
-finds in them to the model you are talking to.</p>
+of every turn, but not the steps in between. Codex also sends the tasks that
+it gives to helper agents, as if you had typed them. The files stay on this
+machine, and a lookup gives what it finds in them to the model you are
+talking to.</p>
 <p>When you ask for something to be forgotten, that message is not kept
 either, nor is the answer to it. The same holds for something that you say
 and take back in one message.</p>
@@ -1994,7 +2021,7 @@ folder.</p>
 <tbody>
 <tr>
 <td><code>path</code></td>
-<td>the file for the server to read, a <code>.pdf</code>, <code>.txt</code>, <code>.md</code>, <code>.rst</code> or <code>.text</code> one</td>
+<td>the file for the server to read, a <code>.pdf</code>, <code>.html</code>, <code>.txt</code>, <code>.md</code>, <code>.rst</code> or <code>.text</code> one</td>
 </tr>
 <tr>
 <td><code>query</code></td>
@@ -2039,10 +2066,21 @@ still covers. For a file it also names the <code>source</code> and the number of
 <p>The text is split by line and by sentence, the way a chat message is,
 and selected with the defaults of the <code>salt</code> command. Headings, table
 rows and short lines such as "Door code: 4471" stay, and so does what
-stands between <code>&lt;</code> and <code>&gt;</code>. Only a web page loses its tags, and a text
-with five or more closing tags is read as one. A link comes back as
-<code>&lt;url&gt;</code>, and a picture written into the text as <code>&lt;data&gt;</code>. In the answer to
-a question about a file a link stays as it is.</p>
+stands between <code>&lt;</code> and <code>&gt;</code>.</p>
+<p>A JSON document is read one record a line, so a value that is kept keeps
+its name. A long record takes several lines, and each of them says which
+record it is from. Columns that come as lists beside each other are read
+as the rows of a table. What stands beside the records, such as a total,
+the units of a table or the names of its columns, comes along when it is
+short.</p>
+<p>Only a web page loses its tags, and a text with five or more closing
+tags is read as one. A link comes back as <code>&lt;url&gt;</code>, and a picture written
+into the text as <code>&lt;data&gt;</code>. In the answer to a question about a file a
+link stays as it is.</p>
+<p>A number, a version, a file or a day that a question names is looked
+for, and the sentences that hold it come first. A day is found in the
+usual English ways to write it, and the question may say <code>tomorrow</code> or
+<code>last Friday</code>.</p>
 <p>A budget too small for any whole sentence is raised to one, so a short
 text comes back as its best sentence. The <code>word_budget</code> of the reply is
 the budget that was used. A text without a word or a number in it comes
@@ -2076,27 +2114,26 @@ read.</p>
 In the reply <code>added</code> counts the messages the call took in, and
 <code>new_sentences</code> the sentences of theirs that are stored so far, which is
 the final number when <code>sync</code> was set. It is 0 for a message that has no
-words in it or is mostly a link.</p>
+word or number in it.</p>
 <p>A sentence its speaker says again moves to where it was said last, so
 after "we deploy on Monday", "on Thursday" and "on Monday" again, Monday
 is the newest word on it. In an <code>exchange</code> of more than two messages a
 repeat adds nothing instead, since a long list is often a history that was
 sent before.</p>
-<p><code>session_memory</code> is the read. Give it a query and it returns the labeled
-memory block a chat turn would be given: excerpts grouped by where they
-came from, each conversation excerpt marked with the turn and the
-speaker. <code>budget_pct</code> sets how much of the conversation the block may
-spend. Left out, it is the session's own budget and at least 400 words,
-so a short conversation comes back whole. A small fraction of it can be
-less than one sentence, so a read always has room for the one closest to
-the query.</p>
+<p><code>session_memory</code> is the read. Give it a query and it returns a labeled
+memory block like the one a chat turn is given: today's date, then
+excerpts grouped by where they came from, each conversation excerpt marked
+with the turn, the speaker and when it was said. <code>budget_pct</code> sets how much
+of the conversation the block may spend. Left out, it is the session's
+own budget and at least 400 words, so a short conversation comes back
+whole. A small fraction of it can be less than one sentence, so a read
+always has room for the one closest to the query.</p>
 <p>The block stops at the ceiling a chat turn has, however long the
-conversation is and whatever <code>budget_pct</code> asks for. The server has no
-model to count tokens with, so it counts 1.6 tokens a word, which puts
-the default of 4096 tokens at 2560 words. <code>--memory-cap</code> sets another
-ceiling or turns it off. The reply's <code>word_budget</code> says how many words
-the block could spend, and <code>word_budget_capped</code> says whether the
-ceiling cut it.</p>
+conversation is and whatever <code>budget_pct</code> asks for: 4096 tokens with
+its labels. The server counts them with the encoder, a few percent off
+what a chat model counts. <code>--memory-cap</code> sets another ceiling or turns
+it off. The reply's <code>word_budget</code> says how many words the block could
+spend, and <code>word_budget_capped</code> says whether the ceiling cut it.</p>
 <p>A read is a turn. The selection is committed the way a chat turn
 commits it, so what the conversation has already surfaced shapes what
 the next read surfaces. Anything submitted but not yet encoded is
@@ -2135,19 +2172,24 @@ programs open the conversation at the same moment. A read-only server
 leaves the file where it is, and its answers do not know what is in it.</p>
 <h2 id="documents-in-a-conversation">Documents in a conversation</h2>
 <p><code>salt_ingest_document</code> puts a file into a session's memory. Give it a
-<code>path</code> and it reads the file itself, PDF or plain text, or give it
+<code>path</code> and it reads the file itself, PDF, web page or text, or give it
 <code>text</code> you already have. Either way it is filed under a source name and
 becomes its own branch of the session, so a long document and the
 conversation around it never crowd each other out of the memory block.</p>
 <p><code>source_name</code> is what excerpts are labeled with. Only the last part of
 whatever is passed is kept, and on one line, so a name can never point
-somewhere on disk or pass for a heading of the memory block. Ingesting
-twice under one name merges into that same branch, the way attaching a
-file twice does at the prompt.</p>
+somewhere on disk or pass for a heading of the memory block. A file read
+again from the same <code>path</code> takes the place of its older version, the way
+attaching it again does at the prompt, and <code>removed</code> in the reply says how
+many sentences went. Another file of the same name gets its folder in
+front, so the name to use from then on is the <code>source</code> of the reply. A
+<code>text</code> under a name that is there already is added to it. When a page of a
+PDF or some characters of a text file could not be read, the reply has a
+<code>warnings</code> list that says so.</p>
 <p>A document past <code>--max-ingest-chars</code> is refused. A plain text file that
 is far past it is refused by its size, before any of it is read.</p>
-<p>By default a <code>path</code> may name any <code>.pdf</code>, <code>.txt</code>, <code>.md</code>, <code>.rst</code> or <code>.text</code>
-file the server process can read. Other kinds of files are refused.
+<p>By default a <code>path</code> may name any <code>.pdf</code>, <code>.html</code>, <code>.txt</code>, <code>.md</code>, <code>.rst</code>
+or <code>.text</code> file the server process can read. Other kinds are refused.
 <code>--doc-root DIR</code> narrows that to one folder, which is worth setting when
 the client driving the server is a model rather than a person. A path
 that is not a full one is looked up in that folder. A path outside it is

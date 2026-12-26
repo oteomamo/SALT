@@ -16,7 +16,7 @@
         <link rel="prev" href="../chatbot/">
       
       
-        <link rel="next" href="../agents/">
+        <link rel="next" href="../tools/">
       
       
         
@@ -713,10 +713,49 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#long-context-windows" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Long context windows
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -1183,6 +1222,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#long-context-windows" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Long context windows
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -1219,12 +1269,21 @@ compatible API on <code>http://127.0.0.1:8000</code>. Ctrl-C stops it. One serve
 serves one model. Anything after <code>--</code> passes to <code>vllm serve</code> unchanged,
 and <code>--vllm-bin</code> can point at another environment's vllm, so the server
 runs whichever vLLM release fits the hardware while the SALT install
-stays put.</p>
+stays put. A model that cannot do without Python code of its own needs
+the command to end with <code>-- --trust-remote-code</code>, which lets that code
+run.</p>
 <p><code>saltServe</code> always asks vLLM for prefix caching, the reuse that keeps
 a long conversation fast. Some vLLM releases leave it off by default
 for hybrid attention models such as Qwen3.5. To turn it off, for
 example while chasing a server error, end the command with
 <code>-- --no-enable-prefix-caching</code>.</p>
+<p>The server answers programs on this machine, but not web pages. Left
+alone, vLLM lets any website you have open in a browser send it prompts
+and read the replies, so <code>saltServe</code> only lets in pages of
+<code>http://localhost</code>. <code>saltChat</code> is no web page and is not affected. To use
+a web interface with the server, name its address:</p>
+<div class="highlight"><pre><span></span><code>saltServe<span class="w"> </span>qwen05<span class="w"> </span>--<span class="w"> </span>--allowed-origins<span class="w"> </span><span class="s1">'["http://localhost:3000"]'</span>
+</code></pre></div>
 <h2 id="connect-a-chat">Connect a chat</h2>
 <div class="highlight"><pre><span></span><code>saltChat<span class="w"> </span>--model<span class="w"> </span>qwen05<span class="w"> </span>--backend<span class="w"> </span>vllm-serve
 </code></pre></div>
@@ -1233,7 +1292,9 @@ the server caches is exactly the text the kv ledger counts. Exit, come
 back later, resume the conversation by its id: the model is still
 loaded and the stable prompt head is still cached, so the first turn
 only prefills what changed. <code>/stats</code> shows the measured cache reuse
-every turn. <code>--server-url</code> reaches a server on another port or machine.</p>
+every turn. <code>--server-url</code> reaches a server on another port or machine.
+When the server stops, the chat says so with the command that starts one,
+and goes on with your next message once the server is back.</p>
 <h2 id="several-cards">Several cards</h2>
 <div class="highlight"><pre><span></span><code>saltServe<span class="w"> </span>llama-3.1-8b-instruct<span class="w"> </span>--gpu<span class="w"> </span><span class="m">0</span>,1
 </code></pre></div>
@@ -1243,6 +1304,16 @@ headroom. Give the connecting <code>saltChat</code> the same list: it pins the
 same card order and puts its encoder on the last card, inside that
 headroom. Cards older than Ampere are served in <code>float16</code>, which they
 require.</p>
+<h2 id="long-context-windows">Long context windows</h2>
+<p>vLLM keeps room for one conversation as long as the model's whole
+context window. The window of Llama 3.1 8B is 131072 tokens, which takes
+16 GiB on top of 15 GiB of weights, so a 24 GB card needs a shorter one:</p>
+<div class="highlight"><pre><span></span><code>saltServe<span class="w"> </span>llama-3.1-8b-instruct<span class="w"> </span>--max-model-len<span class="w"> </span><span class="m">24576</span>
+</code></pre></div>
+<p>When the whole window looks too long for the card, <code>saltServe</code> prints a
+note with a length that should fit. A card that something else has filled
+gets a note too. These are estimates, and the server is started either
+way.</p>
 <p>Every flag for both sides is on the <a href="../options/">Options</a> page.</p>
 
 
@@ -1296,13 +1367,13 @@ require.</p>
         
         
           
-          <a href="../agents/" class="md-footer__link md-footer__link--next" aria-label="Next: Agents">
+          <a href="../tools/" class="md-footer__link md-footer__link--next" aria-label="Next: Tools">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Agents
+                Tools
               </div>
             </div>
             <div class="md-footer__button md-icon">

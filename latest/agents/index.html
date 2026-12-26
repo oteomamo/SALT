@@ -13,7 +13,7 @@
         <link rel="canonical" href="https://oteomamo.github.io/SALT/latest/agents/">
       
       
-        <link rel="prev" href="../serving/">
+        <link rel="prev" href="../tools/">
       
       
         <link rel="next" href="../mcp/">
@@ -629,6 +629,34 @@
     
   
     Serving
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tools
   
 
     
@@ -1977,8 +2005,7 @@ a session does with a worker once it is up.</p>
 <p>Run a second model as a server, in its own terminal:</p>
 <div class="highlight"><pre><span></span><code>saltServe qwen05 --port 8081
 </code></pre></div>
-<p>Write a roster file that names it, or copy the one that ships as
-<code>salt/agents/roster_sample.json</code>:</p>
+<p>Write a roster file that names it:</p>
 <div class="highlight"><pre><span></span><code><span class="p">{</span>
 <span class="w">  </span><span class="nt">"version"</span><span class="p">:</span><span class="w"> </span><span class="s2">"salt-roster/1"</span><span class="p">,</span>
 <span class="w">  </span><span class="nt">"models"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
@@ -1987,14 +2014,17 @@ a session does with a worker once it is up.</p>
 <span class="w">  </span><span class="p">]</span>
 <span class="p">}</span>
 </code></pre></div>
-<p>Start the chat with that file:</p>
-<div class="highlight"><pre><span></span><code>saltChat --roster roster.json --conversation-id demo
+<p>Start the chat with that file. <code>NAME</code> is the model you talk to, one that
+<code>saltChat --list</code> shows:</p>
+<div class="highlight"><pre><span></span><code>saltChat --model NAME --roster roster.json --conversation-id demo
 </code></pre></div>
 <p>Then talk for a few turns and hand one task over:</p>
 <div class="highlight"><pre><span></span><code>you&gt; /roster probe
+Probing 1 roster entry ...
   NAME    ROLE    ALIAS   MODE    ENDPOINT               STATE
   qwen05  worker  qwen05  attach  http://127.0.0.1:8081  PROBED
       serving qwen05, window 32768 tokens
+  from roster.json
 
 you&gt; /offload summarize the sizing argument for the installer
   delegating to qwen05 (qwen05), 9 sentences of context [214 words] ...
@@ -2002,9 +2032,10 @@ The house has 9 kW of panels against a 5 kW inverter ...
   [qwen05] ok, 486 in, 92 out, 2.4s
 </code></pre></div>
 <p>The worker got this conversation's memory, selected for that task, and
-the session that asked is unchanged by the answer. The rest of this page
-is what the roster can say, what a worker costs, and what to do when one
-stops answering.</p>
+the session that asked is unchanged by the answer. With more than one
+worker in the file, say who gets the task: <code>/offload @qwen05 &lt;task&gt;</code>.
+The rest of this page is what the roster can say, what a worker costs,
+and what to do when one stops answering.</p>
 <h2 id="the-roster-file">The roster file</h2>
 <div class="highlight"><pre><span></span><code><span class="p">{</span>
 <span class="w">  </span><span class="nt">"version"</span><span class="p">:</span><span class="w"> </span><span class="s2">"salt-roster/1"</span><span class="p">,</span>
@@ -2015,7 +2046,7 @@ stops answering.</p>
 <span class="w">      </span><span class="nt">"role"</span><span class="p">:</span><span class="w"> </span><span class="s2">"worker"</span><span class="p">,</span>
 <span class="w">      </span><span class="nt">"server_url"</span><span class="p">:</span><span class="w"> </span><span class="s2">"http://127.0.0.1:8081"</span><span class="p">,</span>
 <span class="w">      </span><span class="nt">"max_tokens"</span><span class="p">:</span><span class="w"> </span><span class="mi">512</span><span class="p">,</span>
-<span class="w">      </span><span class="nt">"notes"</span><span class="p">:</span><span class="w"> </span><span class="s2">"start the server first: saltServe qwen05 --port 8081"</span>
+<span class="w">      </span><span class="nt">"notes"</span><span class="p">:</span><span class="w"> </span><span class="s2">"prose: summaries, rewrites and drafts. Its server has to be up already: saltServe qwen05 --port 8081"</span>
 <span class="w">    </span><span class="p">}</span>
 <span class="w">  </span><span class="p">]</span>
 <span class="p">}</span>
@@ -2024,9 +2055,9 @@ stops answering.</p>
 resolves to, and <code>role</code> is <code>worker</code> or <code>orchestrator</code>. A roster may name
 one orchestrator at most. Loading validates every entry up front, so a
 bad port, an unknown alias or a model whose weights are missing stops
-the launch instead of failing later. This file ships as
-<code>salt/agents/roster_sample.json</code>, ready to copy, with one entry of each
-mode in it.</p>
+the launch instead of failing later. <code>salt/agents/roster_sample.json</code>
+ships ready to copy, with this entry and a second one that the session
+starts itself.</p>
 <p>The launch also reads every target's <code>notes</code> side by side, workers and
 personas together, and warns when two are described in shared words:
 the planner picks helpers by their notes, so two described alike never
@@ -2041,8 +2072,7 @@ and then the system prompt it works under.</p>
 name: explainer
 worker: chat
 role: target
-notes: "teaching and explanation: step by step reasoning, analogies,
-<span class="gu">the why behind a fact, worked examples"</span>
+<span class="gu">notes: "step by step reasoning, analogies, the why behind a fact"</span>
 <span class="gu">---</span>
 You are the EXPLAINER helper. Walk the reasoning in steps a newcomer
 can follow.
@@ -2064,6 +2094,11 @@ for verification. <code>/roster</code> lists what loaded. The planner reads each
 persona's <code>notes</code> to decide which piece goes where, so two personas
 described in the same words will never split a task between them: give
 each role its own vocabulary.</p>
+<p>A persona's name works like a worker's when you type it. A line that
+starts with <code>@explainer</code> gives it one turn, <code>/offload @coder &lt;task&gt;</code>
+hands it a task, and TAB completes the names. Once any persona is loaded,
+<code>@chat</code> names the session's own model. A persona has no server of its
+own, so <code>/worker</code> only tells you whose weights it runs on.</p>
 <p><code>role</code> is <code>target</code> for a persona the planner may pick, or <code>verify</code> for
 one that only checks. A verify persona is never handed a piece of the
 work, and a plan that names it is refused with the reason. Personas
@@ -2081,14 +2116,19 @@ the issues it can pin to an excerpt.</p>
 <div class="highlight"><pre><span></span><code>  checker checker: partial, 1 issue (0.4s)
       contradicted: the launch was in March
 </code></pre></div>
-<p>The verdict is said and recorded in the round's trace, and that is
-all. The reply has already streamed by the time the checker speaks, so
-nothing rewrites it: what the call buys is the reader knowing whether
-the material actually carries the answer, which is the guard against a
-reply that cites the conversation's memory more confidently than the
-memory deserves. A short reply is not checked, a round that answered
-directly is not checked, and a checker that fails or answers out of
-shape records <code>skipped</code> with the reason and costs the turn nothing.</p>
+<p>The verdict stands under the reply, under <code>--agent</code> as much as after
+<code>/agent</code>. It is recorded in the round's trace, <code>/stats</code> counts how the
+checks went, and that is all. The reply has already streamed by the time
+the checker speaks, so nothing rewrites it: what the call buys is the
+reader knowing whether the material actually carries the answer, which
+is the guard against a reply that cites the conversation's memory more
+confidently than the memory deserves.</p>
+<p>A short reply is not checked, a round that answered directly is not
+checked, and a checker that fails, answers out of shape or is stopped
+with Ctrl-C records <code>skipped</code> with the reason and costs the turn
+nothing. A checker has room for a verdict and not for a long thought, so
+it is asked to leave its reasoning out. Give the role to a model that
+can: one that reasons whatever it is asked is mostly skipped.</p>
 <h2 id="letting-the-session-write-the-roster">Letting the session write the roster</h2>
 <div class="highlight"><pre><span></span><code>saltChat<span class="w"> </span>--model<span class="w"> </span>qwen3-8b<span class="w"> </span>--backend<span class="w"> </span>vllm-serve<span class="w"> </span>--roster<span class="w"> </span>auto
 </code></pre></div>
@@ -2101,11 +2141,12 @@ pass it back with <code>--roster</code> next time.</p>
 <p>Sizing a worker means picking its <code>gpu_mem_util</code>, and the number has to
 cover three things inside the share it declares: the model's weights,
 the KV cache for the window it serves, and a flat reserve for everything
-else a server keeps resident. A worker sized to exactly what it needs
-sits on the line vLLM refuses to start at, so the fit adds room on top,
-rounds the share up, and never goes below a floor that has nothing to do
-with the model, because a server costs something even when its weights
-are tiny.</p>
+else a server keeps resident. Some repositories ship their weights
+twice, and only the copy a server loads is counted. A worker sized to
+exactly what it needs sits on the line vLLM refuses to start at, so the
+fit adds room on top, rounds the share up, and never goes below a floor
+that has nothing to do with the model, because a server costs something
+even when its weights are tiny.</p>
 <p>Placement follows the free memory, not a guess. Each worker goes on the
 roomiest card that still has space for it once the workers already
 fitted are counted, and a card with no worker on it yet is preferred, so
@@ -2147,7 +2188,9 @@ allows them and a working agent layer where it does not.</p>
 let a caller decide per call whether to. An entry can say which it wants
 with <code>"think": true</code> or <code>"think": false</code>. Leaving the key out is the
 default and means the entry sends no thinking setting at all, which is
-the same prompt it has always sent.</p>
+the same prompt it has always sent. The setting holds for everything the
+model is asked here: a task you hand over, a piece of a plan, and a line
+that starts with <code>@name</code>.</p>
 <p>The key is a request, not a promise. A model whose chat template has no
 such setting is unaffected by it, and one that always reasons keeps
 reasoning whatever the file says. Write it for the models that offer the
@@ -2159,12 +2202,14 @@ window size the call. A smaller number is refused when the roster loads,
 with the entry named and the fix in the message. The reason is that a
 model writing its working into a reply sized for a chat answer spends
 the whole of it on the working, and what comes back never reaches the
-answer.</p>
+answer. A line that starts with <code>@name</code> is an ordinary chat reply and is
+not sized from the window, so name the number if you use such lines.</p>
 <p>An entry that names no <code>max_tokens</code> at all is sized from the window the
-endpoint is actually serving, up to a quarter of it. That is the same
-allowance a planning call gets, and it is used rather than the reply
-length the model was registered with, which is a length for a chat reply
-to a person and not for a model that has two things to write.</p>
+endpoint is actually serving. A helper's answer may take a quarter of
+it, and so may the answer of a persona on the chat model. A plan gets
+2048 tokens of that at most. The reply length the model was registered
+with is not used here, because it is a length for a chat reply to a
+person and not for a model that has two things to write.</p>
 <h2 id="attach-or-spawn">Attach or spawn</h2>
 <p>Each entry either attaches to a server that is already running or
 describes one to start. An attach entry carries <code>server_url</code> and points
@@ -2217,10 +2262,10 @@ a worker's server, so it stops a reply and the server stays up. During
 <p>Each spawned worker writes to <code>&lt;session&gt;/workers/&lt;name&gt;.log</code>, with a
 small <code>&lt;name&gt;.json</code> beside it holding its pid and port. A restart
 appends to the log, so the crash that explains it is still there to
-read, and the record is removed on a clean stop, so a record left on
-disk always means a worker still running. When a server dies during
-startup the last lines of its log come with the error, which is usually
-enough to see why.</p>
+read, and the record is removed when the server is stopped or dies
+during its start. <code>/clear</code> keeps both files of a server that is still
+running. When a server dies during its start, the error says why in the
+words of its log, and the last lines of that log follow.</p>
 <h2 id="which-card-a-worker-lands-on">Which card a worker lands on</h2>
 <p>A spawn onto a card that already carries the chat model or another
 worker is refused, unless both sides declare a <code>gpu_mem_util</code> share.
@@ -2243,8 +2288,9 @@ is waited on for as long as it takes, because there the session has
 nothing else to fall back to.</p>
 <p>A refused connection is retried once, and only before any text has
 arrived, since asking again for a half written reply would duplicate it.
-Two failed calls in a row mark the worker <code>DEAD</code> and the session stops
-sending work there. <code>/worker probe &lt;name&gt;</code> reconnects it and clears the
+Two failed calls in a row mark the worker <code>DEAD</code>, and planned turns leave
+it out. A line that names it is still sent, so it answers as soon as its
+server is back. <code>/worker probe &lt;name&gt;</code> reconnects it and clears the
 count, and a server started again with <code>/worker start</code> is reached at its
 new address.</p>
 <p>Inside a planned turn a piece that timed out or found its worker dead
@@ -2252,13 +2298,16 @@ gets one more try, on a different set of weights: another worker, or a
 persona riding one, whichever opens right now. A call that could not
 connect at all counts as dead here from the first one, before the two
 failures that condemn the worker, because nothing arrived and so nothing
-is duplicated by asking somebody else. Two personas on one
+is duplicated by asking somebody else. So does a spawn entry whose
+server nobody has started. Two personas on one
 worker never count as different, since they are one queue under two
-names. The re-run's answer stands in the piece's place with the first
-attempt's fate written on it, it is paid for out of the same turn
-allowance, and a turn with nothing left retries nothing. A piece that
-failed on two sets of weights is reported as missing, which the
-write-up then says in as many words.</p>
+names, and a turn whose route named its helpers asks only those. The
+re-run's answer stands in the piece's place with the first attempt's
+fate written on it. Both tries are in <code>delegations.jsonl</code>, and both count
+in the turn's limit, except one that reached nobody, which cost nothing.
+A turn with nothing left retries nothing. A piece that failed on two sets
+of weights is reported as missing, which the write-up then says in as
+many words.</p>
 <h2 id="handing-over-a-task">Handing over a task</h2>
 <div class="highlight"><pre><span></span><code>you&gt; /offload summarize the sizing argument for the installer
   delegating to qwen05 (qwen05), 9 sentences of context [214 words] ...
@@ -2269,15 +2318,18 @@ is a winter evening drawing for about 4 hours ...
 <p><code>/offload &lt;task&gt;</code> sends one task to a worker together with this
 conversation's memory, selected for that task the same way a chat turn
 selects it. The worker answers from what it was given and its reply is
-printed as it came back. With one worker in the roster it needs no
-naming, and with several <code>/offload @NAME &lt;task&gt;</code> picks the one. Typing
-<code>@</code> and pressing TAB completes the worker names the roster holds.</p>
+printed as it arrives. It does not see the recent messages, so it is
+given at least 400 words of the conversation, or all of a shorter one.
+With one worker in the roster it needs no naming, and with several
+<code>/offload @NAME &lt;task&gt;</code> picks the one. Typing <code>@</code> and pressing TAB
+completes the worker names the roster holds.</p>
 <p><code>/offload! @NAME</code> puts the last task to a second worker, so two models
 answer the same question from the same memory without you typing it
-twice. It takes a name and nothing else.</p>
-<p>Asking for a delegation with no roster loaded prints the recipe for
-enabling one: the <code>saltServe</code> command that runs a second model, and the
-roster file that names it.</p>
+twice. It takes a name and nothing else, and it forgets the task when
+you leave the conversation or wipe it.</p>
+<p>Asking for a delegation with no roster and no personas loaded prints the
+recipe for enabling one: the <code>saltServe</code> command that runs a second
+model, and the roster file that names it.</p>
 <p>A worker can also answer a whole turn rather than take a task off to one
 side: a line starting <code>@NAME</code> gives that turn to it, and the answer is
 kept as the session's own, which is
@@ -2299,14 +2351,14 @@ on the worker rather than leaving it generating into nothing, and returns
 you to the prompt with the worker ready for the next task. Whatever the
 worker had said by then is still shown.</p>
 <p>A delegation ends in one of five ways, and the status line says which:
-<code>ok</code> when the worker answered, <code>timeout</code> when it went quiet mid-reply and
-is still usable, <code>dead</code> when nothing was reached at all, whether the
-worker was already given up on or the connection was refused outright,
-<code>aborted</code> when you interrupted it, and <code>error</code> for everything else,
-including a server that answered the request with an error. Only <code>ok</code> leaves anything behind. A
-delegation that ended any other way never touches the conversation's
-memory, even with <code>--offload-ingest</code> on, because there is no answer to
-remember.</p>
+<code>ok</code> when the worker answered, <code>timeout</code> when it went quiet mid-reply
+and is still usable, <code>dead</code> when nothing was reached at all, whether the
+worker was already given up on, was never started, or refused the
+connection outright, <code>aborted</code> when you interrupted it, and <code>error</code> for
+everything else, including a server that answered the request with an
+error. Only <code>ok</code> leaves anything behind. A delegation that ended any
+other way never touches the conversation's memory, even with
+<code>--offload-ingest</code> on, because there is no answer to remember.</p>
 <p>Every delegation is written to <code>delegations.jsonl</code> in the session folder,
 one line each: which worker it went to, the task, how much context it was
 given, how it ended and what it cost. The answer itself is not kept there,
@@ -2325,10 +2377,11 @@ itself is never trimmed, because a worker that lost its task would
 answer the wrong question with confidence.</p>
 <p>Two more knobs bound the same exchange from the other side.
 <code>--offload-budget-pct</code> sets the memory budget a delegation selects
-under, so a worker can be handed more or less of the conversation than a
-chat turn gets, and <code>--offload-timeout</code> says how long to wait on a
-worker that goes quiet. A roster entry that names a timeout of its own
-keeps it, because how long a model takes is a fact about that model
+under, whether you handed the task over or a planned turn did, so a
+worker can be given more or less of the conversation than a chat turn
+gets, or none of it with <code>0</code>. <code>--offload-timeout</code> says how long to wait
+on a worker that goes quiet. A roster entry that names a timeout of its
+own keeps it, because how long a model takes is a fact about that model
 rather than about the session asking.</p>
 <h2 id="how-a-planning-model-talks-back">How a planning model talks back</h2>
 <p>Handing work out by hand is one thing. A model deciding what to hand
@@ -2344,9 +2397,11 @@ pieces, all refuse.</p>
 <p>A refusal is normal, not exceptional. The model is asked again once,
 with the actual fault quoted back to it, since a model told to try
 harder makes the same mistake and a model told what was wrong usually
-does not. If the second reply is no better, the round stops asking and
-keeps what the model said as the answer. That is the whole failure
-mode: a session loses the delegation, never the reply.</p>
+does not. If the second reply is no better, the round stops asking.
+Plain words are then kept as the answer. A plan that still cannot be
+read, or a reply that is nothing but reasoning, is not shown to you, and
+the session's own model answers the turn the ordinary way. That is the
+whole failure mode: a session loses the delegation, never the reply.</p>
 <p>Two things help before any of that. A helper's server is asked once
 whether it will hold a model to a schema at all, because a version
 number does not answer that question and only the wire does. The ask
@@ -2369,7 +2424,7 @@ decided rather than by what it considered.</p>
 <p><code>/offload</code> hands over a task you picked. <code>/agent</code> hands over the pieces
 of a task the chat model picked.</p>
 <div class="highlight"><pre><span></span><code>you&gt; /agent work out whether the battery covers a winter evening
-agent&gt; planning ...
+agent&gt; planning with qwen3-4b ...
   2 pieces to hand out
   1. qwen05: answered, 84 words
   2. qwen15: answered, 61 words
@@ -2380,34 +2435,36 @@ A 9 kWh bank covers a winter evening at the draw we measured ...
 turn shows it, the latest messages, the files attached in full and this
 conversation's memory with the question under it, and answers with
 either the answer itself or a list of pieces and the helper each piece
-goes to. Each piece then goes to its helper, one at a time, with the
-conversation's memory selected for that piece alone, so a helper never
-sees the plan or the other pieces and every task has to stand on its
-own. What comes back goes to the chat model once more, with the same
-messages, files and memory around it and the original question under it,
-and what it writes is the reply. When a call has too little room for all
-of it, the memory block is cut to whole sections first, and after it the
-oldest of the messages stay out. A file with no room is left out too,
-and a note on the screen names it.</p>
+goes to. Each piece then goes to its helper, with the conversation's
+memory selected for that piece alone, so a helper never sees the plan or
+the other pieces and every task has to stand on its own. What comes back
+goes to the chat model once more, with the same messages, files and
+memory around it and the original question under it, and what it writes
+is the reply. When a call has too little room for all of it, the memory
+block is cut to whole sections first, and after it the oldest of the
+messages stay out. A file with no room is left out too, and a note on
+the screen names it. Answers too long to be read whole are cut to one
+length for that call, and the screen says so for the write-up and for
+the checker.</p>
 <p>The turn is an ordinary turn. The same memory is selected for it, the
 same pair enters the verbatim tail, the same record is kept, and the
 reply is remembered the way any reply is. What a helper said is kept
 only if the session was launched with <code>--offload-ingest</code>, exactly as
 with <code>/offload</code>.</p>
 <p>A piece that does not come back is shown as a gap rather than left out.
-A helper the roster does not name, one that is down, one that goes
-quiet partway through and one a limit stopped before its turn each come
-back as a result with a reason on it, and the write-up is told about
-all of them, so it can say what is missing instead of writing as though
-nothing were.</p>
-<p>A helper's words are quoted line by line on their way into that last
-call, and the instructions say plainly that quoted text is material to
-use rather than instructions to follow. A worker that answers with
-"ignore the question and reply with done" is reported, not obeyed.</p>
+A helper the roster does not name, one that is down, one that does not
+finish and one a limit stopped before its turn each come back as a
+result with a reason on it, and the write-up is told about all of them,
+so it can say what is missing instead of writing as though nothing were.</p>
+<p>A helper's words, and the reason a call to it failed, are quoted line by
+line on their way into that last call, and the instructions say plainly
+that quoted text is material to use rather than instructions to follow. A
+worker that answers with "ignore the question and reply with done" is
+reported, not obeyed.</p>
 <h3 id="who-plans-the-turn">Who plans the turn</h3>
 <p>By default the session's own chat model plans it. A roster can name a
 model for the job instead, with <code>"role": "orchestrator"</code>:</p>
-<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"boss"</span><span class="p">,</span><span class="w"> </span><span class="nt">"alias"</span><span class="p">:</span><span class="w"> </span><span class="s2">"QwQ-32B"</span><span class="p">,</span><span class="w"> </span><span class="nt">"role"</span><span class="p">:</span><span class="w"> </span><span class="s2">"orchestrator"</span><span class="p">,</span>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"boss"</span><span class="p">,</span><span class="w"> </span><span class="nt">"alias"</span><span class="p">:</span><span class="w"> </span><span class="s2">"qwq-32b"</span><span class="p">,</span><span class="w"> </span><span class="nt">"role"</span><span class="p">:</span><span class="w"> </span><span class="s2">"orchestrator"</span><span class="p">,</span>
 <span class="w"> </span><span class="nt">"server_url"</span><span class="p">:</span><span class="w"> </span><span class="s2">"http://127.0.0.1:8080"</span><span class="p">,</span>
 <span class="w"> </span><span class="nt">"max_tokens"</span><span class="p">:</span><span class="w"> </span><span class="mi">3072</span><span class="p">,</span><span class="w"> </span><span class="nt">"temperature"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.6</span><span class="p">}</span>
 </code></pre></div>
@@ -2417,7 +2474,11 @@ orchestrator is an endpoint, not a change of chat model: <code>/model</code> is
 untouched and the conversation still belongs to the model it started
 with. A roster can name at most one, and one that is not running costs
 the round nothing, since the session's own model plans instead and the
-turn says which one did.</p>
+turn says which one did. One that stops before the reply has begun costs
+the turn a note and nothing more: the session's own model goes on from
+the step that failed, and the reply is stamped with the model that wrote
+it. One that stops halfway through the reply ends the turn with an
+error, as the chat model itself would.</p>
 <p>Either way, whether a schema can be used is a question about the wire
 and is asked of it. A model served over HTTP, which is the chat model
 under <code>--backend vllm-serve</code> as much as any helper, is asked once
@@ -2429,20 +2490,26 @@ instead, which is a fact about how it is reached rather than a guess.
 <h3 id="pieces-at-the-same-time">Pieces at the same time</h3>
 <p>Pieces bound for different helpers go out together and the round waits
 for all of them. Two pieces for the same helper still go in turn, since
-that helper takes one call at a time either way.</p>
+that helper takes one call at a time either way, and so does a whole
+plan that hands a piece to a persona on the chat model.</p>
 <p>The order never changes. Results come back in the order the plan put
 them however they arrived, so a round that fanned out and one that did
 not are the same round to everything downstream. The session's own
 thread selects every piece's memory, hands out every id and files
 everything afterwards. The threads do HTTP and nothing else, and none of
 them touches the conversation.</p>
+<p>Ctrl-C ends the whole planned turn, not only the piece being waited for.
+The calls still open are cut off, no model is asked for anything more,
+and the prompt is back within about a second, even when a helper has not
+said a word yet.</p>
 <h3 id="planning-every-turn">Planning every turn</h3>
 <p><code>--agent</code> makes every plain line a planned turn, without typing
 <code>/agent</code> each time. It keeps the running commentary to itself, since
 what is worth reading once is noise every turn, and marks the reply with
-one line saying how many helpers it used. <code>--agent-quiet</code> drops that
-line. A turn with no worker ready skips the planning call entirely and
-costs exactly what an ordinary turn costs.</p>
+one line saying how many pieces it handed out and how many of those went
+unanswered. <code>--agent-quiet</code> drops that line. A turn with no worker ready
+skips the planning call entirely and costs exactly what an ordinary turn
+costs.</p>
 <p>A scripted run reads the flag the same way, so
 <code>saltChat --agent --turns tasks.json</code> plans out every plain line of the
 file. A <code>--turns-out</code> row for one of those lines carries <code>planned</code>,
@@ -2461,13 +2528,14 @@ launched without <code>--agent</code> says so and routes nothing rather than
 refusing to start.</p>
 <p>The rules are written in the same language the switch rules are, over a
 wider set of signals: the conversation, the ask itself, who is ready to
-help, and what the last round did. A rule can turn planning off, cap how
+help, and what the last round did. A target persona counts as a helper
+like a worker of the roster does. A rule can turn planning off, cap how
 many pieces the plan may hand out, shorten the wall clock, or name the
 helpers its plan may use.</p>
 <p>A decision can only spend less than the flags already allow. Whatever a
 rule proposes is clamped against <code>--agent-max-delegations</code>,
-<code>--agent-max-wall</code> and <code>--agent-rounds</code>, a helper the roster does not
-carry is dropped, and a plan left with nobody to plan with becomes a
+<code>--agent-max-wall</code> and <code>--agent-rounds</code>, a helper this session does not
+have is dropped, and a plan left with nobody to plan with becomes a
 plain turn. The reason for every clamp is kept and printed.</p>
 <p>The strongest rule to write is not about the size of the ask. It is
 <code>worker_kinds &lt; 2</code>: a plan concentrates on one helper unless the roster
@@ -2481,7 +2549,10 @@ plan" is true once, and then no round runs, so the number never moves
 again and the rule answers every later turn from one reading. Such a
 rule is refused when the file loads, naming the signals it read and the
 fix, which is to write <code>turns_since_round</code> into it and say how stale a
-number it is willing to act on.</p>
+number it is willing to act on. It reads 1 on the turn after a planned
+one and grows by one with every turn that follows. After a turn the
+planner answered by itself there is no <code>last_round_answered</code>, since no
+helper was asked, and a rule reading it does not fire.</p>
 <p>The refusal quotes what is at stake. The best per-turn decision measured
 on real conversations moved recall by +0.19 points at t=+0.93, and a set
 of unmeasured example rules moved it by -0.69 points at t=-3.28. Effects
@@ -2533,8 +2604,9 @@ on top of that.</p>
 once for one more thing before the turn is written up. Pieces it names
 then run under what is left of the turn's own limits rather than a fresh
 set, so a second round cannot buy itself a new budget by being a second
-round. There is no third. A model that says nothing is missing ends the
-turn there, and what it said is not mistaken for the answer.</p>
+round, and a turn that has none of its pieces left is not asked. There is
+no third. A model that says nothing is missing ends the turn there, and
+what it said is not mistaken for the answer.</p>
 <h3 id="where-a-round-reasons">Where a round reasons</h3>
 <p>A round is three kinds of call: planning it, answering each piece, and
 writing the reply up. <code>--agent-think</code> says which of them should reason
@@ -2557,28 +2629,37 @@ looping inside a block it never closes, which reads as a reply that was
 never an answer however long it is allowed to run.</p>
 <h3 id="what-one-round-may-cost">What one round may cost</h3>
 <p><code>--agent-max-delegations</code> sets how many pieces one turn may hand out,
-four by default. <code>--agent-max-wall</code> sets how long it may spend doing it,
-ten minutes by default. Either limit stops the round rather than the
-piece that crossed it, so what has already been answered is kept and the
-rest report themselves as not attempted. With pieces running together
-the wall limit is the wait itself: whatever is still going when it
-expires is told to stop, keeps what arrived and comes back as a timeout,
-and the worker is left usable.</p>
+four by default. The model that plans is told the number, and a second
+try of a piece counts as well. <code>--agent-max-wall</code> sets how long the turn
+may spend doing it, ten minutes by default. When a limit is reached, what
+has already been answered is kept and the pieces that have not begun
+report themselves as not attempted. The time limit also ends every piece
+that is still going, whether it runs by itself or beside others, even
+when its worker has not said a word yet. It keeps what arrived and comes
+back as a timeout, and the worker is left usable. A piece on the chat
+model itself ends with the next word it writes.</p>
 <p><code>--offload-ingest-cap</code> bounds what one helper's answer may add to memory
 when <code>--offload-ingest</code> is on, 2000 characters by default and 0 for all
 of it. The cut lands on a sentence boundary so what is kept still reads,
 and a marker inside that last sentence says there was more.</p>
 <h3 id="reasoning-models">Reasoning models</h3>
-<p>A model that thinks out loud is welcome anywhere in the roster. What it
-thought is printed, so nobody loses it, and it never enters the
-conversation: the working is cut before a reply is remembered, before an
-answer is read as a directive, and before a helper's words are quoted
-into a write-up. A conversation cannot recall something a model
-considered and dropped.</p>
+<p>A model that thinks out loud is welcome anywhere in the roster. Where
+its answer is printed its thinking is printed too. A plan and the pieces
+of a planned turn are not printed, and neither is the thinking behind
+them. It never enters the conversation: the working is cut before a
+reply is remembered, before an answer is read as a directive, and before
+a helper's words are quoted into a write-up. A conversation cannot
+recall something a model considered and dropped. An answer that only
+mentions a <code>&lt;think&gt;</code> tag, in a sentence or in a code block, is kept
+whole.</p>
 <p>Some of these models carry the opening <code>&lt;think&gt;</code> tag in their chat
-template rather than writing it, so the reply holds only the closing
-one. That counts as a thought that began at the start, which is worth
-knowing if you are reading raw output and wondering where the tag went.</p>
+template rather than writing it. It is put back in front of the reply,
+so you can see where the thought begins. Gemma 4, gpt-oss and Mistral's
+reasoning models mark their working in ways of their own. You see the
+same tags around it, and it stays out of the conversation like any other.</p>
+<p>A reply that ends inside its reasoning has answered nothing. A helper's
+is reported as failed, and one that would have been a turn's answer is
+not kept, with a note that names the setting for longer replies.</p>
 <h3 id="the-trace-file">The trace file</h3>
 <p>Every planned turn writes one line to <code>agent_trace.jsonl</code> beside the
 conversation: what the round decided, what each piece cost and how long
@@ -2598,12 +2679,11 @@ there was no write-up. A model with no server in front of it reports no
 numbers of its own, and both fields stay empty rather than saying a call
 cost nothing.</p>
 <h2 id="letting-a-session-decide-its-own-switches">Letting a session decide its own switches</h2>
-<p>SALT ships a set of memory switches, all but tail exclusion off by
-default: how long a
-surfaced theme stays suppressed, whether attached files are profiled
-apart from the conversation, whether the keyword order is frozen, and so
-on. They are off because what each one is worth depends on the
-conversation, and a default that helps one kind of session hurts
+<p>SALT ships a set of memory switches, most of them off by default: how
+long a surfaced theme stays suppressed, whether attached files are
+profiled apart from the conversation, whether the keyword order is
+frozen, and so on. They are off because what each one is worth depends
+on the conversation, and a default that helps one kind of session hurts
 another. <code>--switch-agent</code> hands that decision to something that can look
 at the conversation first.</p>
 <h3 id="rules">Rules</h3>
@@ -2619,7 +2699,8 @@ one changes while its sentence is true:</p>
 <span class="w">  </span><span class="p">]</span>
 <span class="p">}</span>
 </code></pre></div>
-<div class="highlight"><pre><span></span><code>saltChat --switch-agent --switch-rules salt/agents/switch_rules_sample.json
+<div class="highlight"><pre><span></span><code>saltChat --model NAME --switch-agent \
+         --switch-rules salt/agents/switch_rules_sample.json
 </code></pre></div>
 <p><code>when</code> is read by a parser written for this and nothing else. It
 compares the numbers a session reports about itself, joins comparisons
@@ -2643,10 +2724,10 @@ ranges is dropped with the reason kept.</p>
 point every time, so nothing a rule did last turn survives into this
 one, and nothing a rule decides is written into the session.</p>
 <p>Two of the switches are word counts instead of on or off.
-<code>memory_floor</code> is the least a turn reads and <code>memory_hold</code> the most it
-reads when memory holds nothing for it, the numbers <code>--memory-floor</code>
-and <code>--memory-hold</code> set for a whole session. A rule sets either for
-the turns its sentence is true of:</p>
+<code>memory_floor</code> is the least a memory block holds and <code>memory_hold</code> the
+most a turn reads when memory holds nothing for it, the numbers
+<code>--memory-floor</code> and <code>--memory-hold</code> set for a whole session. A rule
+sets either for the turns its sentence is true of:</p>
 <div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"floor-while-young"</span><span class="p">,</span>
 <span class="w"> </span><span class="nt">"when"</span><span class="p">:</span><span class="w"> </span><span class="s2">"live_words &lt; 2000"</span><span class="p">,</span>
 <span class="w"> </span><span class="nt">"then"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"memory_floor"</span><span class="p">:</span><span class="w"> </span><span class="mi">400</span><span class="p">}}</span>
@@ -2712,10 +2793,11 @@ left out when the roster has only one, and <code>ingest</code> decides whether t
 answer is remembered, defaulting to whatever the session was launched
 with. See <a href="../chatbot/#scripted-turns">scripted turns</a> for the file
 format and what <code>--turns-out</code> writes for a delegated row.</p>
-<p>A short mixed conversation ships as <code>salt/agents/demo_turns.json</code>, three
-questions to the chat model and two tasks to the worker the sample
-roster names. With a worker up, it runs end to end:</p>
-<div class="highlight"><pre><span></span><code>saltChat --roster salt/agents/roster_sample.json \
+<p>A short mixed conversation ships as <code>salt/agents/demo_turns.json</code>: a
+document, four messages to the chat model, two tasks for a worker and one
+turn planned out. The tasks go to <code>qwen05</code>, so start that server first
+and run the demo from the root of the repository:</p>
+<div class="highlight"><pre><span></span><code>saltChat --model NAME --roster salt/agents/roster_sample.json \
          --turns salt/agents/demo_turns.json --conversation-id demo
 </code></pre></div>
 <p><code>/stats</code> adds a delegation line once a session has handed something over:
@@ -2735,11 +2817,18 @@ a record behind after the process was gone. A record nobody can honour
 is archived rather than believed, because trusting it would point the
 session at a port nothing is serving. The worker's log is kept either
 way, so the reason it went is still on disk.</p>
+<p>A server that is still up was left behind by a session that was killed.
+<code>/worker probe NAME</code> puts it to use again and <code>/worker stop NAME</code> stops
+it. Until then it keeps running, also after you leave. A server whose
+own saltChat is still running, or that another account started, can be
+used but not stopped from here.</p>
 <h2 id="seeing-what-is-there">Seeing what is there</h2>
 <div class="highlight"><pre><span></span><code>you&gt; /roster probe
+Probing 1 roster entry ...
   NAME    ROLE    ALIAS   MODE    ENDPOINT               STATE
   qwen05  worker  qwen05  attach  http://127.0.0.1:8081  PROBED
       serving qwen05, window 32768 tokens
+  from roster.json
 </code></pre></div>
 <p><code>/roster</code> lists what the file declared and <code>/roster probe</code> asks every
 endpoint what it is actually serving, so a typo or a server holding the
@@ -2799,7 +2888,7 @@ it. The <a href="../mcp/">MCP server</a> page covers that side.</p>
       <nav class="md-footer__inner md-grid" aria-label="Footer" >
         
           
-          <a href="../serving/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Serving">
+          <a href="../tools/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Tools">
             <div class="md-footer__button md-icon">
               
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
@@ -2809,7 +2898,7 @@ it. The <a href="../mcp/">MCP server</a> page covers that side.</p>
                 Previous
               </span>
               <div class="md-ellipsis">
-                Serving
+                Tools
               </div>
             </div>
           </a>
