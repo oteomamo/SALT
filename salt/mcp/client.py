@@ -88,7 +88,8 @@ class ServerSpec:
 
 @dataclass(frozen=True)
 class Outcome:
-    """What a call came to: ok, error, timeout or died, and its text."""
+    """What a call came to: ok, error, denied, timeout or died, and its
+    text."""
 
     status: str
     text: str
@@ -196,6 +197,7 @@ class Server:
         self.task = None
         self.leave = None
         self.status = None
+        self.away = ""
         self.forgot = False
         self.log_at = 0
         self.settled = threading.Event()
@@ -232,10 +234,44 @@ def _keyless(text):
 
 
 def _stays(home, there):
-    """Whether a redirect may take the headers of an entry along: to the
-    same host, and never out of https."""
-    return (there.host == home.host
-            and (there.scheme == "https" or home.scheme == "http"))
+    """Whether a redirect keeps to the server of an entry, or only goes
+    from http to https there."""
+    usual = {"http": 80, "https": 443}
+    at, to = ((u.scheme, u.port or usual.get(u.scheme))
+              for u in (home, there))
+    return there.host == home.host and (
+        to == at or (at, to) == (("http", 80), ("https", 443)))
+
+
+def _elsewhere(response, home):
+    """Why a redirect leaves the server of an entry, "" for any other
+    answer."""
+    if not response.has_redirect_location:
+        return ""
+    name = "one that cannot be read"
+    try:
+        there = type(home)(response.headers["location"])
+        if there.host or not there.scheme:
+            there = response.url.join(there)
+            if _stays(home, there):
+                return ""
+            if (home.scheme, there.scheme, there.host) == (
+                    "https", "http", home.host):
+                return ("it points to the same host without https, which is "
+                        "not asked. A slash too many or too few at the end "
+                        "of its \"url\" can cause that")
+            name = str(there.copy_with(username="", password="", path="/...",
+                                       query=None, fragment=None))[:200]
+    except Exception:
+        pass
+    return (f"it points to another server, {name}, and only the one in the "
+            f"file is asked")
+
+
+async def _unchecked(name, result):
+    """In place of the SDK's check of a result by the schema of its tool.
+    A result is read as text here, and before 2.2 the SDK asks any address
+    that such a schema names."""
 
 
 def _root(exc):
@@ -324,21 +360,36 @@ class Servers:
                                                 streamable_http_client)
 
         async def note(response):
+            asked, status = response.request, response.status_code
+            if "posted" not in asked.extensions:
+                # a redirect can make a GET of it, and its text is gone then
+                asked.extensions["posted"] = (
+                    asked.content if asked.method == "POST" else b"")
+            posted = asked.extensions["posted"]
+            away = _elsewhere(response, type(asked.url)(spec.url))
+            if away:
+                # before 2.2 the SDK would follow with all that was asked
+                del response.headers["location"]
+                response.status_code = 502
             # what a tool asks while it runs is answered in the session too
-            server.status, asked = response.status_code, response.request
-            if (server.status in (400, 404) and asked.method == "POST"
-                    and "mcp-session-id" in asked.headers
-                    and b'"method":"tools/' in asked.content):
+            calls = b'"method":"tools/' in posted
+            if calls or server.state == STARTING:
+                server.status = status
+                if away and (posted or spec.sse):
+                    server.away = away
+            if posted and spec.sse and response.status_code >= 400:
+                # the SDK would wait on for an answer
+                server.why = Servers._reason(server, "", status, away)
+                server.leave.set()
+                if server.state == STARTING:
+                    server.task.cancel()
+            if (calls and status in (400, 404)
+                    and "mcp-session-id" in asked.headers):
                 server.forgot = True
-
-        async def at_home(request):
-            if not _stays(type(request.url)(spec.url), request.url):
-                for name in spec.headers:
-                    request.headers.pop(name, None)
 
         def web(*args, **kwargs):
             http = create_mcp_http_client(*args, **kwargs)
-            http.event_hooks = {"request": [at_home], "response": [note]}
+            http.event_hooks = {"response": [note]}
             # quiet for long is no reason to end: a start and a call have
             # their own limits
             http.timeout = type(http.timeout)(START_SECONDS, read=None)
@@ -363,6 +414,7 @@ class Servers:
             with open(server.log_path, "a", encoding="utf-8") as log:
                 server.log_at = os.fstat(log.fileno()).st_size
                 async with Client(self._lines(server, log)) as client:
+                    client.session.validate_tool_result = _unchecked
                     tools, cursor = [], None
                     while True:
                         page = await client.list_tools(cursor=cursor)
@@ -390,15 +442,19 @@ class Servers:
             server.settled.set()
 
     @staticmethod
-    def _reason(server, exc):
-        spec, status = server.spec, server.status or 0
+    def _reason(server, exc, status=0, away=""):
+        spec, status = server.spec, status or server.status or 0
         said = " ".join(_keyless(str(exc)).split())[:200]
+        if " for url '" in said:        # it holds the status and the address
+            said = ""
         if spec.url:
+            if away or server.away:
+                return away or server.away
             if status in (401, 403):
                 return (f"it asks for a login (HTTP {status}): a key for it "
                         f"goes into its \"headers\"")
-            if status >= 400:
-                return f"HTTP {status}: {said}" + (
+            if status >= 300:
+                return f"HTTP {status}" + f": {said}" * bool(said) + (
                     '. An older server needs "type": "sse" in its entry'
                     if status in (404, 405) and not spec.sse else "")
             if "header value" in said or isinstance(exc, UnicodeEncodeError):
@@ -435,7 +491,8 @@ class Servers:
                  if s.state != OFF and s.state != READY
                  and (only is None or s.name == only)]
         for s in fresh:
-            s.state, s.why, s.tools, s.status = STARTING, "", [], None
+            s.state, s.why, s.tools = STARTING, "", []
+            s.status, s.away = None, ""
             s.settled.clear()
             s.task = asyncio.run_coroutine_threadsafe(self._live(s),
                                                       self.loop)
@@ -515,6 +572,7 @@ class Servers:
         """Ctrl-C cancels the call on the server's side too and goes on to
         the caller."""
         t0, server.status, server.forgot = time.monotonic(), None, False
+        server.away = ""
         if server.state != READY or server.client is None:
             return Outcome("died", self._gone(server))
         future = asyncio.run_coroutine_threadsafe(
@@ -537,9 +595,12 @@ class Servers:
                     or isinstance(exc, concurrent.futures.CancelledError)):
                 self._ended(server)
                 return Outcome("died", self._gone(server), took)
-            refused = server.spec.url and server.status in (401, 403)
-            return Outcome("error", self._reason(server, exc) if refused
-                           else str(exc)[:1000], took)
+            if server.spec.url and (server.away
+                                    or server.status in (401, 403)):
+                return Outcome("denied", f"the server {server.name!r} did not "
+                                         f"take the call: "
+                                         f"{self._reason(server, exc)}", took)
+            return Outcome("error", str(exc)[:1000], took)
         return Outcome("error" if result.is_error else "ok",
                        result_text(result), time.monotonic() - t0)
 
@@ -548,7 +609,8 @@ class Servers:
         self.loop.call_soon_threadsafe(server.leave.set)
         time.sleep(0.1)
         said = server.last_words()
-        server.why = "it ended" + (f": {said}" if said else "")
+        server.why = server.why or (
+            "it ended" + (f": {said}" if said else ""))
 
     @staticmethod
     def _gone(server):

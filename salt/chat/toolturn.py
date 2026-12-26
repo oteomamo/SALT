@@ -375,7 +375,7 @@ class ToolRound:
                   "tool": tool.tool if tool else call.name,
                   "arguments": call.arguments}
         why = call.error or (
-            "" if tool else f"the server of {call.name} gave no answer before")
+            "" if tool else f"the server of {call.name} failed before")
         if why:
             key = tools.CUT if why == tools.CUT else call.raw
             self.stuck |= key in self.made
@@ -426,7 +426,7 @@ class ToolRound:
         record["seconds"] = round(out.seconds, 3)
         if out.status == "died":
             desk.refresh()
-        if out.status in ("died", "timeout"):
+        if out.status in ("died", "timeout", "denied"):
             self.late.add(call.name)
             yield self._line(f"[tool] {name}: {tools.visible(out.text)}")
             why = tools.harmless(out.text, desk.words(state.runner))

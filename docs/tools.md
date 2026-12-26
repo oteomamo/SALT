@@ -64,8 +64,14 @@ its address, with the key it asks for:
 
 An older server that answers with an event stream needs `"type": "sse"` in
 its entry too, unless its address ends in `/sse`. What the model writes
-into a call leaves your machine when the server is elsewhere. A server
-that wants you to log in through a browser does not work here.
+into a call leaves your machine when the server is elsewhere. saltChat
+sends it to the server in the file and asks no other one, but what that
+server does with it is out of sight. When it answers that another server
+is to be asked, the call ends and a line names that server. If it is the
+right one, put its address into the file. A call that is to go from
+`https` to `http` ends too. A slash too many at the end of the address is
+often the cause. A server that wants you to log in through a browser does
+not work here.
 
 A long tool list costs tokens and makes the choice harder, so offer only
 what you need. `"includeTools": [...]` names the tools a server may

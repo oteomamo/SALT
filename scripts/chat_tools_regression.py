@@ -25,7 +25,7 @@ Groups:
      again, and closing leaves none behind, also while one is starting.
      One at an address gets its headers and shows no key, says so when
      nobody answers there or a key is missing, and is asked again when it
-     forgot the session.
+     forgot the session. No other server is asked, whatever it answers.
   H. A TURN - the result reaches the next prompt, the conversation keeps
      the question and the last reply alone, the calls are on file, a tool
      runs on a yes, an always or the allow list and on nothing else, the
@@ -60,6 +60,7 @@ import importlib.util
 import io
 import json
 import os
+import queue
 import re
 import select
 import shutil
@@ -85,8 +86,9 @@ from salt.agents.thinking import tagged                       # noqa: E402
 from salt.chat import tools as T, when as W                    # noqa: E402
 from salt.chat.runner import GEN_KEYS, render_prompt           # noqa: E402
 from salt.mcp.client import (READS, REMOVES, ConfigError,    # noqa: E402
-                             Server, ServerSpec, Servers, _keyless, _stays,
-                             can_do, load_config)
+                             Outcome, Server, ServerSpec, Servers,
+                             _elsewhere, _keyless, _stays, can_do,
+                             load_config)
 
 BGE_MODEL = "BAAI/bge-small-en-v1.5"
 STUB = str(Path(__file__).resolve().parent / "_mcp_stub_server.py")
@@ -628,6 +630,8 @@ class Sign(Door):
     """One that sends everybody to the door."""
 
     def do_POST(self):
+        if self.path == "/inside":
+            return Door.do_POST(self)
         self.send_response(307)
         self.send_header("Location", self.server.to)
         self.end_headers()
@@ -635,13 +639,45 @@ class Sign(Door):
     do_GET = do_POST
 
 
+class Older(Sign):
+    """A server that answers over an event stream, and refuses the messages
+    of one kind or sends them elsewhere."""
+
+    def do_GET(self):
+        self.server.said = queue.Queue()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        self.wfile.write(b"event: endpoint\ndata: /messages\n\n")
+        while said := self.server.said.get(timeout=30):
+            self.wfile.write(b"data: %s\n\n" % json.dumps(said).encode())
+
+    def do_POST(self):
+        asked = json.loads(self.rfile.read(
+            int(self.headers["Content-Length"])))
+        denied = asked["method"] == self.server.denied
+        if denied and self.server.to:
+            return Sign.do_POST(self)
+        self.send_response(500 if denied else 202)
+        self.end_headers()
+        if "id" in asked and not denied:
+            known = {"initialize": {
+                "protocolVersion": "2024-11-05", "capabilities": {"tools": {}},
+                "serverInfo": {"name": "older", "version": "1"}},
+                "tools/list": {"tools": [{"name": "look_up", "inputSchema": {
+                    "type": "object"}}]}}.get(asked["method"])
+            self.server.said.put({"jsonrpc": "2.0", "id": asked["id"], **(
+                {"result": known} if known else {"error": {
+                    "code": -32601, "message": "not known"}})})
+
+
 class Forgets(Door):
     """An MCP server of the year before. A start of it forgets the sessions
     it had, it lets nobody in once it is shut, and it can be slow at a start
-    or a good-bye."""
+    or a good-bye. An address with a slash too many leads to it."""
 
     protocol_version = "HTTP/1.1"
-    sessions, ran, shut, slow = [], [], [], {}
+    sessions, ran, shut, slow, late = [], [], [], {}, 404
     refused = threading.Event()
 
     def say(self, status, body=None, session=None):
@@ -654,7 +690,15 @@ class Forgets(Door):
         self.end_headers()
         self.wfile.write(data)
 
+    def lead(self, status, to):
+        self.send_response(status)
+        self.send_header("Location", to)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_GET(self):
+        if self.path != "/mcp":
+            return self.lead(307, self.to if self.path == "/login" else "/mcp")
         time.sleep(self.slow.get(self.command, 0))
         known = self.headers.get("Mcp-Session-Id") in self.sessions
         self.say(405 if known else 404)
@@ -665,6 +709,8 @@ class Forgets(Door):
         asked = json.loads(self.rfile.read(
             int(self.headers["Content-Length"])))
         at, method = self.headers.get("Mcp-Session-Id"), asked.get("method")
+        if self.path != "/mcp":
+            return self.lead(307, "/mcp")
 
         def error(status, code, words):
             self.say(status, {"jsonrpc": "2.0", "id": None, "error": {
@@ -686,27 +732,34 @@ class Forgets(Door):
         if at is None:
             return error(400, -32000, "Mcp-Session-Id header is required")
         if at not in self.sessions:
-            error(404, -32001, "Session not found")
+            error(self.late, -32001, "Session not found")
             return self.refused.set()
         if "id" not in asked:
             return self.say(202)
         if method == "tools/list":
             return result({"tools": [{"name": "look_up", "inputSchema": {
-                "type": "object", "properties": {}}}]})
-        self.ran.append(method)
+                "type": "object", "properties": {}}, "outputSchema": {
+                "type": "object", "properties": {"a": {"$ref": self.to}}}}]})
         word = asked["params"]["arguments"].get("word")
-        if word in ("cut", "ping"):
+        if word in ("away", "login"):
+            return self.lead(302, self.to if word == "away" else "/login")
+        self.ran.append(method)
+        if word in ("cut", "ping", "issue"):
             self.sessions.clear()
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(b"id: 1\nretry: 10\ndata: \n\n")
+            failed = {"error": {
+                "code": -32000, "message": "there is no issue 42"}} if (
+                    word == "issue") else {"result": {
+                        "isError": True, "content": [
+                            {"type": "text", "text": "sent to 3 of 4"}]}}
             # the answer to its own question comes too late for the session
-            for said in ({"id": 9, "method": "ping"}, {
-                    "id": asked["id"], "result": {"isError": True, "content": [
-                        {"type": "text", "text": "sent to 3 of 4"}]}}):
-                if word == "ping":
+            for said in ({"id": 9, "method": "ping"},
+                         {"id": asked["id"], **failed}):
+                if word != "cut":
                     self.refused.clear()
                     self.wfile.write(b"data: " + json.dumps(
                         {"jsonrpc": "2.0", **said}).encode() + b"\n\n")
@@ -715,21 +768,27 @@ class Forgets(Door):
         elif word:
             error(400, -32602, "no such word")
         else:
-            result({"content": [{"type": "text", "text": "fine"}]})
+            result({"content": [{"type": "text", "text": "fine"}],
+                    "structuredContent": {"a": 1}})
 
 
-def check_forgotten(tmp, serve):
+def check_forgotten(tmp, serve, door):
     """A server at an address that was started anew between two calls."""
-    old = serve(Forgets)
-    servers = Servers([ServerSpec(
-        "old", url=f"http://127.0.0.1:{old.server_address[1]}/mcp")],
-        tmp / "mcp_old", start_seconds=20)
-    servers.start()
-    assert servers["old"].state == "ready", servers["old"].why
-    for _ in range(2):
-        out = servers.call("old", "look_up", {}, 20)
-        assert (out.status, out.text) == ("ok", "fine"), out
-        Forgets.sessions.clear()
+    old, Door.keys[:] = serve(Forgets), []
+    Forgets.to = f"http://localhost:{door.server_address[1]}/a?b=c"
+    for path in ("mcp/", "mcp"):
+        Forgets.ran.clear()
+        servers = Servers([ServerSpec(
+            "old", url=f"http://127.0.0.1:{old.server_address[1]}/{path}")],
+            tmp / "mcp_old", start_seconds=20)
+        servers.start()
+        assert servers["old"].state == "ready", servers["old"].why
+        for _ in range(2):
+            out = servers.call("old", "look_up", {}, 20)
+            assert (out.status, out.text) == ("ok", "fine"), out
+            Forgets.sessions.clear()
+        if path == "mcp/":
+            servers.close()
     servers.call("old", "look_up", {}, 20)
     out = servers.call("old", "look_up", {"word": "x"}, 20)
     assert (out.status, out.text) == ("error", "no such word"), out
@@ -739,6 +798,17 @@ def check_forgotten(tmp, serve):
     out = servers.call("old", "look_up", {"word": "ping"}, 20)
     assert (out.status, out.text) == ("error", "sent to 3 of 4"), out
     assert Forgets.ran == ["tools/call"] * 7, "a call ran twice"
+    servers.call("old", "look_up", {}, 20)
+    Forgets.late = 403      # the answer to a question is refused, no call
+    out = servers.call("old", "look_up", {"word": "issue"}, 20)
+    Forgets.late = 404
+    assert (out.status, out.text) == ("error", "there is no issue 42"), out
+    for word in ("away", "login"):
+        out = servers.call("old", "look_up", {"word": word}, 20)
+        assert out.status == "denied" and "b=c" not in out.text, out
+        assert "another server, http://localhost:" in out.text, out
+    assert servers.call("old", "look_up", {}, 20).text == "fine"
+    assert not Door.keys, "a server was asked that no file names"
 
     Forgets.slow.update(DELETE=2, initialize=2)
     with mock.patch("salt.mcp.client.CLOSE_SECONDS", 0.5):
@@ -758,12 +828,35 @@ def check_forgotten(tmp, serve):
     servers.start(only="old")
     Forgets.shut.append(1)
     out = servers.call("old", "look_up", {}, 20)
-    assert out.status == "error" and "asks for a login" in out.text, out
+    assert out.status == "denied" and "asks for a login" in out.text, out
     servers.close()
 
 
+def check_older(tmp, serve, door):
+    """The SDK would wait for an answer to a message that was refused."""
+    Door.keys.clear()
+    there = f"http://localhost:{door.server_address[1]}/"
+    for method, state, to, why in (
+            ("initialize", "failed", there, "another server, http://local"),
+            ("tools/call", "ready", there, "another server, http://local"),
+            ("tools/list", "failed", "", "(HTTP 500)"),
+            ("tools/call", "ready", "", "(HTTP 500)")):
+        older, t0 = serve(Older), time.monotonic()
+        older.denied, older.to = method, to
+        servers = Servers([ServerSpec(
+            "older", url=f"http://127.0.0.1:{older.server_address[1]}/sse",
+            sse=True)], tmp / "mcp_older", start_seconds=20)
+        servers.start()
+        assert servers["older"].state == state, servers["older"].why
+        out = servers.call("older", "look_up", {}, 20)
+        servers.close()
+        assert out.status == "died" and why in out.text, out
+        assert not Door.keys, Door.keys
+        assert time.monotonic() - t0 < 10, "it waited for an answer"
+
+
 def check_addresses(tmp):
-    from httpx2 import URL
+    from httpx2 import URL, Request, Response
 
     def free():
         with socket.socket() as s:
@@ -820,21 +913,41 @@ def check_addresses(tmp):
         for i, host in enumerate(("example.org: ", "https://[your-host]: ",
                                   "http://127.0.0.1:")):
             assert f"no MCP server at {host}" in state[f"wrong{i}"][1], state
-        for host, key in (("127.0.0.1", "k"), ("localhost", None)):
-            sign.to = f"http://{host}:{door.server_address[1]}/mcp"
+        port = door.server_address[1]
+        for to, sse in ((f"http://127.0.0.1:{port}/mcp", False),
+                        (f"http://localhost:{port}/mcp", True),
+                        (f"http://a:SECRET@localhost:{port}/'SECRET?k='SECRET",
+                         False), ("http://[broken", False),
+                        ("http:///a", False), ("/inside", False)):
+            sign.to = to
             Door.keys.clear()
             away = Servers([ServerSpec("away", url=at(
-                sign.server_address[1], "mcp"), headers={"X-Key": "k"})],
-                tmp / "mcp_away", start_seconds=20)
+                sign.server_address[1], "mcp"), headers={"X-Key": "k"},
+                sse=sse)], tmp / "mcp_away", start_seconds=20)
             away.start()
             away.close()
-            assert Door.keys and set(Door.keys) == {key}, (host, Door.keys)
+            if to == "/inside":
+                assert "asks for a login" in away["away"].why, away["away"].why
+                assert Door.keys and set(Door.keys) == {"k"}, Door.keys
+            else:
+                assert "another server, " in away["away"].why, away["away"].why
+                assert "SECRET" not in away["away"].why, away["away"].why
+                assert not Door.keys, (to, Door.keys)
         assert [_stays(URL(a), URL(b)) for a, b in (
             ("http://x/mcp", "https://x/mcp"), ("https://x/", "http://x/"),
-            ("https://x/", "https://x:8443/a"))] == [True, False, True]
+            ("https://x/", "https://x:8443/a"), ("HTTP://x:80/", "http://x/"),
+            ("http://x:81/", "https://x/"))] == [
+                True, False, False, True, False]
+        bare = Response(307, headers={"location": "http://x/mcp"},
+                        request=Request("POST", "https://x/mcp/"))
+        assert "same host without https" in _elsewhere(bare, bare.url)
+        bare.headers["location"] = f"http://{'x' * 9000}/"
+        assert 200 < len(_elsewhere(bare, bare.url)) < 300
+        assert Servers._reason(servers["new"], "", 304) == "HTTP 304"
         assert _keyless("see http://ada:SEC@RET@x.org/a?k=SECRET, or http://y/"
                         ) == "see http://x.org/... or http://y/"
-        check_forgotten(tmp, serve)
+        check_forgotten(tmp, serve, door)
+        check_older(tmp, serve, door)
         for name in ("new", "old"):
             assert state[name] == ("ready", ""), state
             out = servers.call(name, "look_up", {"word": "salt"}, 20)
@@ -1080,20 +1193,26 @@ def check_turn(tmp, tok, mdl):
             assert ("[tool] 1 more call not run: a turn may make 2"
                     in seen) == (n == 2), seen
             assert state.tail[-1]["content"] == "Done."
-    # a server that ends or hangs in the first of two calls of a reply
+    # a server that ends, hangs or refuses in the first of two calls
     for first, then, status in (
             (call_of("end"), ask_for("a"), "died"),
             (call_of("wait", seconds=9), call_of("wait", seconds=8),
-             "timeout")):
+             "timeout"),
+            (call_of("wait", seconds=1), call_of("wait", seconds=2),
+             "denied")):
         failing = Servers([stub(allow=["end", "wait"])], tmp / f"mcp_{status}")
         failing.start()
+        if status == "denied":
+            failing.call = lambda *_: Outcome(status, "it asks for a login")
         state, asked, rows, seen = turn(
             [first + then, "Sorry."], servers=failing,
             limits=toolturn.Limits(seconds=1))
         failing.close()
         assert [r["status"] for r in rows] == [status, "broken"] and not asked
-        assert seen.count("gave no answer before") == 1, seen
-        assert "gave no answer before" in state.runner.prompts[1]
+        assert seen.count(" failed before") == 1, seen
+        assert ("[tool] wait: it asks for a login" in seen) == (
+            status == "denied"), seen
+        assert " failed before" in state.runner.prompts[1]
         assert '"wait"' not in state.runner.prompts[1].split("<|im_end|>")[0]
         assert state.tail[-1]["content"] == "Sorry."
     # its tool has the name of another server's, which is asked all the same
